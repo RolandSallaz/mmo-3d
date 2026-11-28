@@ -4,15 +4,18 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import modelUrl from "./spaceship.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
+import meteoriteUrl from "./small-meteorite.glb?url";
 
 import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount } from "../shared/ship-geometry.js";
 
 import { WEAPON_MOUNTS } from "../shared/equipment.js";
+import { STARTER_HULL } from "../shared/inventory.js";
+import { createCapsuleModel } from "./capsule-model.js";
 import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
 
-export async function createShipRenderer(spriteSize) {
+export async function createShipRenderer(spriteSize, { includeMeteorite = false } = {}) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("webgl2", {
     alpha: true,
@@ -22,13 +25,15 @@ export async function createShipRenderer(spriteSize) {
   if (!context) return null;
 
   const loader = new GLTFLoader();
-  const [civilian, pirate] = await Promise.all([
+  const [civilian, pirate, meteorite] = await Promise.all([
     loader.loadAsync(modelUrl),
     loader.loadAsync(pirateUrl),
+    includeMeteorite ? loader.loadAsync(meteoriteUrl) : null,
   ]);
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
   const scene = new Scene();
+  const rocks = [];
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1500);
   camera.position.set(0, 9.87 * 60, 8 * 60);
   camera.lookAt(0, 0, 0);
@@ -46,25 +51,31 @@ export async function createShipRenderer(spriteSize) {
 
   const units = SHIP_VIEW_SPAN / spriteSize;
   const weaponModels = createShipWeaponModels();
+  const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
   const updateMissiles = createMissileModels(scene, units);
   const instances = [];
   let previousWidth = 0;
   let previousHeight = 0;
-  let previousRatio = 0;
+  let previousPixelsX = 0;
+  let previousPixelsY = 0;
   let dirty = true;
   canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
 
-  return (entries, width, height, ratio, time, missiles = []) => {
+  return (entries, width, height, ratio, time, missiles = [], meteors = []) => {
     if (context.isContextLost()) return null;
 
-    const pixelRatio = Math.min(ratio, 1.5);
-    if (width !== previousWidth || height !== previousHeight || pixelRatio !== previousRatio) {
+    const pixelsX = Math.max(1, Math.round(width * ratio));
+    const pixelsY = Math.max(1, Math.round(height * ratio));
+    if (pixelsX !== previousPixelsX || pixelsY !== previousPixelsY) {
+      previousPixelsX = pixelsX;
+      previousPixelsY = pixelsY;
+      renderer.setSize(pixelsX, pixelsY, false);
+      dirty = true;
+    }
+    if (width !== previousWidth || height !== previousHeight) {
       previousWidth = width;
       previousHeight = height;
-      previousRatio = pixelRatio;
-      renderer.setPixelRatio(pixelRatio);
-      renderer.setSize(width, height, false);
       camera.left = -width * units / 2;
       camera.right = -camera.left;
       camera.top = height * units / 2;
@@ -108,7 +119,8 @@ export async function createShipRenderer(spriteSize) {
         attitude.position.y = Math.sin(phase * 1.2) * 0.065 * instance.idleBlend;
         if (previous || instance.idleBlend) dirty = true;
       }
-      const source = entry.sprite.model === "pirate" ? pirate.scene : civilian.scene;
+      const isCapsule = entry.sprite.model === STARTER_HULL;
+      const source = isCapsule ? capsule : entry.sprite.model === "pirate" ? pirate.scene : civilian.scene;
       if (instance.source !== source) {
         hull.clear();
         const model = source.clone();
@@ -117,6 +129,7 @@ export async function createShipRenderer(spriteSize) {
         for (const [slotIndex, mount] of mounts.entries()) {
           const { x, y, z } = weaponMount(entry.sprite.model, slotIndex);
           mount.position.set(x, y, z);
+          mount.visible = !isCapsule || slotIndex === 2;
         }
         instance.source = source;
         dirty = true;
@@ -153,6 +166,27 @@ export async function createShipRenderer(spriteSize) {
     }
 
     if (updateMissiles(missiles, width, height)) dirty = true;
+    if (meteorite) {
+      while (rocks.length < meteors.length) {
+        const rock = meteorite.scene.clone();
+        rocks.push(rock);
+        scene.add(rock);
+      }
+      for (const [index, rock] of rocks.entries()) {
+        const meteor = meteors[index];
+        if (rock.visible !== Boolean(meteor)) dirty = true;
+        rock.visible = Boolean(meteor);
+        if (!meteor) continue;
+        const phase = Number(meteor.id) * 1.9;
+        rock.position.set((meteor.x - width / 2) * units, 0, (meteor.y - height / 2) * units / CAMERA_ELEVATION_SINE);
+        const scale = meteor.radius * units;
+        if (meteor.stretch) rock.scale.set(scale * meteor.stretch[0], scale * meteor.stretch[1], scale * meteor.stretch[2]);
+        else rock.scale.setScalar(scale);
+        if (meteor.rotation) rock.rotation.set(...meteor.rotation);
+        else rock.rotation.set(.28 + Math.sin(time / 4100 + phase) * .16, time / 4600 + phase, -.23);
+        dirty = true;
+      }
+    }
 
     if (dirty) {
       renderer.render(scene, camera);

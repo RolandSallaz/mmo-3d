@@ -13,13 +13,13 @@ export function missileSalvos(player, target, readyAt, time, worldSize, budget =
   const salvos = [];
   for (const [slot, weapon] of WEAPON_MOUNTS.map(({ field }) => player[field]).entries()) {
     if (weapon !== "missile" || time < readyAt[slot] || salvos.length + MISSILE_MODEL.salvo > budget) continue;
-    const offset = missileMuzzle(player.heading, slot, [0, 0.34]);
+    const offset = missileMuzzle(player.heading, slot, [0, 0.34], player.model);
     const x = Math.max(0, Math.min(worldSize, player.x + offset.x));
     const y = Math.max(0, Math.min(worldSize, player.y + offset.y));
     if (Math.hypot(target.x - x, target.y - y) > MISSILE_MODEL.range) continue;
     readyAt[slot] = time + MISSILE_MODEL.cooldown;
     for (const [index, tube] of MISSILE_TUBES.entries()) {
-      const muzzle = missileMuzzle(player.heading, slot, tube);
+      const muzzle = missileMuzzle(player.heading, slot, tube, player.model);
       salvos.push({
         x: Math.max(0, Math.min(worldSize, player.x + muzzle.x)),
         y: Math.max(0, Math.min(worldSize, player.y + muzzle.y)),

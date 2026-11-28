@@ -1,36 +1,49 @@
 import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
+import capsuleProfileUrl from "./capsule-profile.webp";
+import scoutProfileUrl from "./ship-profile.webp";
 import {
-  ITEMS, SHIP_SLOTS, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt,
+  ITEMS, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const ICONS = ["engine", "shield", "scanner", "alloy", "pulse", "ion"];
+const ENGINE_ICONS = import.meta.glob("./engine-icons/*.webp", { eager: true, query: "?url", import: "default" });
 
-function itemIcon(item) {
+export function itemIcon(item) {
   const icon = document.createElement("span");
-  const index = ICONS.indexOf(ITEMS[item]?.icon ?? item);
+  const model = ITEMS[item];
+  const engineIcon = ENGINE_ICONS[`./engine-icons/${item}.webp`];
+  const index = ICONS.indexOf(model?.icon ?? item);
   icon.className = item === "missile" ? "inventory-icon missile-icon" : "inventory-icon";
+  if (engineIcon) {
+    icon.classList.add("engine-icon");
+    icon.style.backgroundImage = `url("${engineIcon}")`;
+  }
+  if (item === "starterLaser") icon.classList.add("starter-laser-icon");
   icon.setAttribute("aria-hidden", "true");
-  if (item !== "missile") icon.style.backgroundPosition = `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%`;
+  if (!engineIcon && item !== "missile" && item !== "starterLaser") {
+    icon.style.backgroundPosition = `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%`;
+  }
   return icon;
 }
 
 export function setupInventory(beforeOpen, onSnapshot, onError) {
   const toggle = document.querySelector("#inventory-toggle");
   const dialog = document.querySelector("#inventory");
+  const credits = dialog.querySelector("#inventory-credits");
   const pilot = dialog.querySelector("#inventory-pilot");
   const preview = dialog.querySelector("#inventory-ship-render");
   const previewImage = dialog.querySelector(".ship-preview");
   let previewRenderer;
   let previewVersion = 0;
 
-  async function showShipPreview(equipment) {
+  async function showShipPreview({ equipment, shipModel }) {
     const version = ++previewVersion;
     try {
       previewRenderer ??= import("./ship-model.js").then(({ createShipRenderer }) => createShipRenderer(218));
       const render = await previewRenderer;
       if (!render || version !== previewVersion || !dialog.open) return;
-      const sprite = { heading: 0 };
+      const sprite = { heading: 0, model: shipModel };
       for (const { id, field } of WEAPON_MOUNTS) sprite[field] = equipment[id];
       const source = render([{ x: 120, y: 120, sprite }], 240, 240, 1.5);
       if (!source) return;
@@ -91,7 +104,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
         typeof position === "string" && canMoveInventoryItem(inventory, selection, position));
     }
 
-    const selectedSlot = SHIP_SLOTS.find(({ id }) => id === selection);
+    const selectedSlot = inventorySlots(inventory).find(({ id }) => id === selection);
     title.textContent = item?.name ?? selectedSlot?.name ?? "";
     description.textContent = item?.description ??
       (selectedSlot ? "Свободный слот" : inventory ? "" : "Загружаем инвентарь…");
@@ -198,14 +211,21 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   function render(snapshot) {
     cancelDrag();
     inventory = snapshot;
-    if (dialog.open) void showShipPreview(inventory.equipment);
+    credits.textContent = `Кредиты: ${Number.isInteger(snapshot.credits) ? snapshot.credits.toLocaleString("ru-RU") : "—"}`;
+    if (dialog.open) void showShipPreview(inventory);
+    const capsule = inventory.shipModel === STARTER_HULL;
+    const name = capsule ? "Стартовая капсула" : "Лёгкий разведчик";
+    dialog.querySelector("#ship-title").textContent = name;
+    previewImage.src = capsule ? capsuleProfileUrl : scoutProfileUrl;
+    previewImage.alt = name;
+    dialog.querySelector("#ship-hull").textContent = String(capsule ? STARTER_HP : 100);
     const engine = engineModel(inventory.equipment.engine);
     shipSpeed.textContent = `${engine.speed} ед/с`;
     shipTurn.textContent = `${Math.round(engine.turnSpeed * 180 / Math.PI)}°/с`;
     pending = false;
     itemButtons.clear();
     dropTargets.clear();
-    slots.replaceChildren(...SHIP_SLOTS.map(({ id, name, icon }) => {
+    slots.replaceChildren(...inventorySlots(inventory).map(({ id, name, icon }) => {
       const itemId = inventory.equipment[id];
       const label = itemId ? `${name}: ${ITEMS[itemId].name}` : `${name}: свободен`;
       const slot = itemButton(id, itemId, label, icon);
@@ -330,6 +350,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       previewImage.hidden = false;
       cancelDrag();
       inventory = undefined;
+      credits.textContent = "Кредиты: —";
       selection = undefined;
       pending = false;
       itemButtons.clear();

@@ -10,7 +10,7 @@ export function fireLasers(player, target, readyAt, time, worldSize, hitRadius =
     if (!Object.hasOwn(LASER_MODELS, model) || time < readyAt[index]) continue;
 
     const laser = LASER_MODELS[model];
-    const { muzzle } = laserAim(player.heading, index, model, target.x - player.x, target.y - player.y);
+    const { muzzle } = laserAim(player.heading, index, model, target.x - player.x, target.y - player.y, player.model);
     const x = Math.max(0, Math.min(worldSize, player.x + muzzle.x));
     const y = Math.max(0, Math.min(worldSize, player.y + muzzle.y));
     const dx = target.x - x;

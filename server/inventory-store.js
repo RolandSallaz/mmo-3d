@@ -27,7 +27,7 @@ export async function loadCharacter(characterId, nickname) {
   const { rows: [row] } = await pool.query(
     "SELECT nickname FROM player_inventory WHERE character_id = $1", [characterId],
   );
-  return { nickname: row.nickname, equipment: state.equipment, revision: state.revision };
+  return { nickname: row.nickname, equipment: state.equipment, revision: state.revision, shipModel: state.shipModel };
 }
 export async function getInventory(characterId) {
   const { rows: [row] } = await pool.query(

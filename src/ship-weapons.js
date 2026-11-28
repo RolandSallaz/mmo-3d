@@ -42,6 +42,15 @@ export function createShipWeaponModels() {
       weapons[id] = turret;
       continue;
     }
+    if (id === "starterLaser") {
+      box(turret, casing, [0.23, 0.17, 0.30], [0, 0.33, 0.005]);
+      box(turret, glow, [0.08, 0.028, 0.13], [0, 0.42, -0.01]);
+      cylinder(turret, metal, 0.065, 0.10, reach - 0.09);
+      cylinder(turret, casing, 0.086, reach - 0.11, reach - 0.01);
+      cylinder(turret, glow, 0.047, reach - 0.05, reach);
+      weapons[id] = turret;
+      continue;
+    }
     if (id === "pulse") {
       box(turret, casing, [0.31, 0.2, 0.36], [0, 0.34, 0.02]);
       box(turret, glow, [0.15, 0.028, 0.23], [0, 0.451, 0.005]);

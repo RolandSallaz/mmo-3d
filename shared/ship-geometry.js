@@ -9,10 +9,11 @@ export function shipYaw(heading) {
 }
 
 export const WEAPON_BARREL_HEIGHT = 0.34;
-export const WEAPON_BARREL_REACH = { pulse: 0.78, ion: 0.91, missile: 0.84 };
+export const WEAPON_BARREL_REACH = { starterLaser: 0.62, pulse: 0.78, ion: 0.91, missile: 0.84 };
 export const MISSILE_TUBES = [[-0.18, 0.27], [-0.09, 0.43], [0, 0.27], [0.09, 0.43], [0.18, 0.27]];
 
 export function weaponMount(shipModel, slotIndex) {
+  if (shipModel === "capsule" && slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.56, z: -1.25 };
   if (slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.57, z: -1.65 };
   const side = slotIndex === 0 ? -1 : 1;
   return shipModel === "pirate"
@@ -30,8 +31,8 @@ function projectWeaponPoint(x, y, z, yaw) {
   };
 }
 
-export function missileMuzzle(heading, slotIndex, tube) {
-  const mount = weaponMount(undefined, slotIndex);
+export function missileMuzzle(heading, slotIndex, tube, shipModel) {
+  const mount = weaponMount(shipModel, slotIndex);
   const [x, y] = tube;
   return projectWeaponPoint(mount.x + x, mount.y + y,
     mount.z - WEAPON_BARREL_REACH.missile, shipYaw(heading));

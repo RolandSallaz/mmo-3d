@@ -1,6 +1,7 @@
 import { drawExplosion, EXPLOSION_MS } from "./explosion-effect.js";
+import { sampleMotion } from "./motion.js";
 
-export function syncMissiles(sprites, state) {
+export function syncMissiles(sprites, state, time) {
   for (const id of sprites.keys()) {
     if (!state.has(id)) sprites.delete(id);
   }
@@ -11,16 +12,7 @@ export function syncMissiles(sprites, state) {
       sprites.set(id, sprite);
     }
     sprite.hp = missile.hp;
-    sprite.targetX = missile.x;
-    sprite.targetY = missile.y;
-    sprite.heading = missile.heading;
-  }
-}
-
-export function interpolateMissiles(sprites) {
-  for (const missile of sprites.values()) {
-    missile.x += (missile.targetX - missile.x) * 0.48;
-    missile.y += (missile.targetY - missile.y) * 0.48;
+    sampleMotion(sprite, missile, time);
   }
 }
 

@@ -85,12 +85,13 @@ export async function createPlanetRenderer() {
   let lastFrame = -Infinity;
   return (time, lightX, lightY) => {
     if (gl.isContextLost()) return null;
-    if (time - lastFrame >= 40) {
+    const frameTime = Math.floor(time * .06) / .06;
+    if (frameTime > lastFrame) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(rotation, (time % 90_000) / 90_000);
       gl.uniform2f(sunDirection, lightX, lightY);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      lastFrame = time;
+      lastFrame = frameTime;
     }
     return canvas;
   };

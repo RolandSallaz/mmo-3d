@@ -1,18 +1,21 @@
 import { createHash } from "node:crypto";
 import { fireLasers } from "./laser.js";
 import { advanceMissile, missileSalvos } from "./missiles.js";
+import { createMeteorite, firstMeteoriteImpact, METEORITE_DAMAGE, METEORITE_HP, METEORITE_SPAWN_DISTANCE,
+  randomMeteoriteDestination, steerMeteorite } from "./meteorites.js";
 import { ErrorCode, Room, ServerError, defineRoom, defineServer } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { schema } from "@colyseus/schema";
 import { MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
 import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
-import { SUN_HEAT_RADIUS, planetPosition, sunPosition } from "../shared/world.js";
+import { PLANET_RADIUS, SUN_HEAT_RADIUS, WORLD_SIZE, meteoritePosition, planetPosition, sunPosition } from "../shared/world.js";
 
 import { applyInventoryMove, getInventory, initializeInventoryStore, loadCharacter } from "./inventory-store.js";
 
-const WORLD_SIZE = 65_536;
 const SUN = sunPosition(WORLD_SIZE);
+const METEORITE_CENTER = meteoritePosition(WORLD_SIZE);
 const SOLAR_DAMAGE = 6;
 const SOLAR_DAMAGE_INTERVAL = 500;
 const orbitStartedAt = performance.now();
@@ -36,10 +39,12 @@ function placePirate(pirate, angle, planet) {
   pirate.heading = Math.atan2(-sin, -cos);
 }
 const WEAPON_SLOTS = Object.fromEntries(WEAPON_MOUNTS.map(({ field }) => [field, "string"]));
-const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string" });
+const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", model: "string" });
 const TestShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS });
 const Missile = schema({ x: "float32", y: "float32", heading: "float32", hp: "uint8", owner: "string" });
-const WorldState = schema({ size: "uint32", players: { map: Player }, testShip: TestShip, pirate: TestShip, missiles: { map: Missile }, orbitSeconds: "uint32" });
+const Meteorite = schema({ x: "float32", y: "float32", radius: "float32", vx: "float32", vy: "float32", hp: "uint8", maxHp: "uint8" });
+const WorldState = schema({ size: "uint32", players: { map: Player }, testShip: TestShip, pirate: TestShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32" });
+const METEORITE_COUNT = 2;
 const spawnPoints = Array.from({ length: 36 }, (_, index) => {
   const cell = (index + 14) % 36;
   return {
@@ -80,6 +85,9 @@ class WorldRoom extends Room {
   });
   destinations = new Map();
   approaches = new Map();
+  meteoriteRespawns = new Map();
+  meteoriteTurns = new Map();
+  meteoriteLaunchAxis = Math.random() * 2 * Math.PI;
   laserReadyAt = new Map();
   missileTargets = new Map();
   missileSequence = 0;
@@ -89,6 +97,9 @@ class WorldRoom extends Room {
 
   onCreate() {
     this.updateOrbit(performance.now());
+    for (let index = 0; index < METEORITE_COUNT; index++) {
+      this.spawnMeteorite(String(index));
+    }
     const sendInventory = async (client, read) => {
       try {
         const inventory = await read();
@@ -150,6 +161,11 @@ class WorldRoom extends Room {
     });
 
     this.setSimulationInterval((deltaMs) => {
+      const previousPositions = new Map();
+      for (const ship of [this.state.pirate, ...this.state.players.values()]) {
+        previousPositions.set(ship, { x: ship.x, y: ship.y });
+      }
+      const previousPlanet = this.planet;
       const seconds = Math.min(deltaMs, 100) / 1000;
       this.pirateAngle = (this.pirateAngle + PIRATE_ORBIT_SPEED * seconds) % (2 * Math.PI);
       const now = performance.now();
@@ -175,7 +191,64 @@ class WorldRoom extends Room {
           this.updateAttack(client, player, now);
         }
       }
+      this.updateMeteorites(seconds, now, previousPositions, previousPlanet);
     }, FLIGHT_TICK_MS);
+  }
+
+  spawnMeteorite(id) {
+    const sector = this.meteoriteLaunchAxis + Number(id) * Math.PI;
+    this.state.meteorites.set(id, new Meteorite({
+      ...createMeteorite(METEORITE_CENTER, Math.random, sector), hp: METEORITE_HP, maxHp: METEORITE_HP,
+    }));
+  }
+
+  breakMeteorite(id, rock, x, y, now, surface = false) {
+    rock.hp = 0;
+    this.state.meteorites.delete(id);
+    this.meteoriteTurns.delete(id);
+    this.meteoriteRespawns.set(id, now + 8000);
+    this.broadcast("meteorite:impact", {
+      id, x, y, vx: rock.vx, vy: rock.vy, surface, simulationMs: this.state.simulationMs,
+    });
+  }
+
+  updateMeteorites(seconds, now, previousPositions, previousPlanet) {
+    const targets = [{ ...this.planet, previous: previousPlanet, radius: PLANET_RADIUS, kind: "planet" }];
+    const addShip = (ship, id) => {
+      if (!ship.hp || ship.online === false || ship.landing === "landing" || ship.landing === "landed") return;
+      targets.push({ x: ship.x, y: ship.y, previous: previousPositions.get(ship),
+        radius: ship.model === STARTER_HULL ? 13 : 21, kind: "ship", ship, id });
+    };
+    addShip(this.state.testShip);
+    addShip(this.state.pirate);
+    for (const [id, player] of this.state.players) addShip(player, id);
+
+    for (const [id, rock] of this.state.meteorites) {
+      const dx = rock.x - METEORITE_CENTER.x;
+      const dy = rock.y - METEORITE_CENTER.y;
+      if (!this.meteoriteTurns.has(id) && Math.hypot(dx, dy) > METEORITE_SPAWN_DISTANCE + 450 &&
+          dx * rock.vx + dy * rock.vy > 0) {
+        this.meteoriteTurns.set(id, randomMeteoriteDestination(METEORITE_CENTER));
+      }
+      const turn = this.meteoriteTurns.get(id);
+      if (turn && steerMeteorite(rock, turn, seconds)) this.meteoriteTurns.delete(id);
+      const next = { x: rock.x + rock.vx * seconds, y: rock.y + rock.vy * seconds };
+      const impact = firstMeteoriteImpact(rock, next, rock.radius, targets);
+      if (impact) {
+        const { target, x, y } = impact;
+        this.breakMeteorite(id, rock, x, y, now, target.kind === "planet");
+        if (target.ship && this.damageShip(target, METEORITE_DAMAGE, now)) {
+          this.broadcast("ship:explosion", { x: target.x, y: target.y });
+        }
+      } else {
+        Object.assign(rock, next);
+      }
+    }
+    for (const [id, readyAt] of this.meteoriteRespawns) {
+      if (now < readyAt) continue;
+      this.spawnMeteorite(id);
+      this.meteoriteRespawns.delete(id);
+    }
   }
 
   approachPlanet(client, player, seconds, now) {
@@ -203,12 +276,19 @@ class WorldRoom extends Room {
 
   updateOrbit(now) {
     const elapsed = now - orbitStartedAt;
+    this.state.simulationMs = Math.floor(elapsed);
     this.state.orbitSeconds = Math.floor(elapsed / 1000);
-    placePirate(this.state.pirate, this.pirateAngle, planetPosition(WORLD_SIZE, elapsed));
+    this.planet = planetPosition(WORLD_SIZE, elapsed);
+    placePirate(this.state.pirate, this.pirateAngle, this.planet);
   }
 
   findAttackTarget(attackerId, targetId) {
     if (typeof targetId !== "string" || targetId === attackerId) return;
+    if (targetId.startsWith("meteorite:")) {
+      const meteoriteId = targetId.slice("meteorite:".length);
+      const ship = this.state.meteorites.get(meteoriteId);
+      return ship?.hp ? { meteoriteId, ship, effectId: targetId } : undefined;
+    }
     if (targetId.startsWith("missile:")) {
       const missileId = targetId.slice("missile:".length);
       const ship = this.state.missiles.get(missileId);
@@ -245,7 +325,8 @@ class WorldRoom extends Room {
         this.laserReadyAt.set(client.sessionId, readyAt);
       }
     }
-    const shots = fireLasers(player, target.ship, readyAt, now, WORLD_SIZE, target.missileId !== undefined ? 4 : undefined);
+    const hitRadius = target.meteoriteId !== undefined ? target.ship.radius : target.missileId !== undefined ? 4 : undefined;
+    const shots = fireLasers(player, target.ship, readyAt, now, WORLD_SIZE, hitRadius);
     if (!shots.length) return;
 
     this.laserReadyAt.set(client.sessionId, readyAt);
@@ -255,7 +336,8 @@ class WorldRoom extends Room {
       const destroyed = this.damageShip(target, damage, now, client.sessionId);
       effects.push({
         ...shot, shooterId: client.sessionId, slotIndex, hit: true, destroyed,
-        explosion: destroyed && target.missileId === undefined ? { x: target.ship.x, y: target.ship.y } : undefined,
+        explosion: destroyed && target.missileId === undefined && target.meteoriteId === undefined
+          ? { x: target.ship.x, y: target.ship.y } : undefined,
       });
       if (destroyed) {
         player.attackTarget = "";
@@ -276,7 +358,8 @@ class WorldRoom extends Room {
         const destroyed = this.damageShip(target, MISSILE_MODEL.damage, now, missile.owner);
         impacts.push({
           x: missile.x, y: missile.y,
-          explosion: destroyed && target.missileId === undefined ? { x: target.ship.x, y: target.ship.y } : undefined,
+          explosion: destroyed && target.missileId === undefined && target.meteoriteId === undefined
+            ? { x: target.ship.x, y: target.ship.y } : undefined,
         });
       }
       this.state.missiles.delete(id);
@@ -300,13 +383,14 @@ class WorldRoom extends Room {
     return true;
   }
 
-  damageShip({ ship, id, missileId, effectId }, damage, now, attackerId) {
+  damageShip({ ship, id, missileId, meteoriteId, effectId }, damage, now, attackerId) {
     if (!ship.hp) return false;
 
-    const absorbed = missileId === undefined ? Math.min(ship.shield, damage) : 0;
+    const hasShield = missileId === undefined && meteoriteId === undefined;
+    const absorbed = hasShield ? Math.min(ship.shield, damage) : 0;
     const hull = Math.min(ship.hp, Math.ceil(damage - absorbed));
     ship.hp -= hull;
-    if (missileId === undefined) {
+    if (hasShield) {
       ship.shield -= absorbed;
       this.lastHitAt.set(ship, now);
     }
@@ -317,6 +401,11 @@ class WorldRoom extends Room {
     if (attackerId && attackerId !== id) this.clients.getById(attackerId)?.send("damage:number", hit);
     if (id) this.clients.getById(id)?.send("damage:number", { ...hit, incoming: true });
     if (ship.hp) return false;
+
+    if (meteoriteId !== undefined) {
+      this.breakMeteorite(meteoriteId, ship, ship.x, ship.y, now);
+      return true;
+    }
 
     if (missileId !== undefined) {
       this.state.missiles.delete(missileId);
@@ -365,10 +454,11 @@ class WorldRoom extends Room {
   }
 
   onJoin(client, _options, auth) {
-    const { nickname, characterId } = auth;
+    const { nickname, characterId, shipModel } = auth;
+    const hp = shipModel === STARTER_HULL ? STARTER_HP : PLAYER_HP;
     const player = new Player({
       nickname, ...this.findSpawn(), heading: 0, online: true, attackTarget: "",
-      hp: PLAYER_HP, maxHp: PLAYER_HP, shield: 0, maxShield: 0,
+      hp, maxHp: hp, shield: 0, maxShield: 0, model: shipModel ?? "",
     });
     if (!activeLoadouts.has(characterId)) {
       activeLoadouts.set(characterId, { revision: -1, players: new Set() });

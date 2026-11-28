@@ -24,6 +24,7 @@
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
           <h2 id="inventory-title">Инвентарь</h2>
+              <span id="inventory-credits" class="credit-balance">Кредиты: —</span>
           <form method="dialog"><button type="submit" autofocus>Закрыть</button></form>
         </header>
         <div class="inventory-layout">
@@ -32,6 +33,7 @@
               <h3 id="ship-title">Лёгкий разведчик</h3>
               <dl class="ship-stats">
                 <div><dt>Пилот</dt><dd id="inventory-pilot"></dd></div>
+                <div><dt>Прочность корпуса</dt><dd id="ship-hull"></dd></div>
                 <div><dt>Макс. скорость</dt><dd id="ship-speed"></dd></div>
                 <div><dt>Скорость разворота</dt><dd id="ship-turn-speed"></dd></div>
               </dl>
@@ -75,17 +77,42 @@
       <section id="planet-surface" aria-labelledby="planet-title" hidden>
         <div class="planet-surface-scene" aria-hidden="true"></div>
         <div class="planet-surface-panel">
-          <h2 id="planet-title">Люмена</h2>
+          <header class="planet-dock-header">
+            <p>Космопорт</p>
+            <h2 id="planet-title">Люмена</h2>
+          </header>
           <div class="planet-actions">
-            <button id="planet-buy" type="button" aria-controls="planet-market" aria-expanded="false"><span class="planet-action-icon" aria-hidden="true">↓</span>Купить</button>
-            <button id="planet-sell" type="button" aria-controls="planet-market" aria-expanded="false"><span class="planet-action-icon" aria-hidden="true">↑</span>Продать</button>
-            <button id="planet-launch" type="button"><span aria-hidden="true">↗</span> Взлететь</button>
+            <button id="planet-trade" type="button" aria-controls="planet-market" aria-expanded="false">Торговля</button>
+            <button id="planet-quests" type="button" aria-controls="planet-quest-board" aria-expanded="false">Квесты</button>
+            <button id="planet-launch" type="button">Взлететь<span class="dock-launch-arrow" aria-hidden="true"></span></button>
           </div>
-          <section id="planet-market" aria-labelledby="planet-market-title" hidden>
-            <h3 id="planet-market-title"></h3>
-            <p id="planet-market-status" role="status"></p>
-            <ul id="planet-market-items"></ul>
-            <p>Сделки пока недоступны.</p>
+          <dialog id="planet-market" aria-labelledby="planet-market-heading">
+            <header class="market-header">
+              <h3 id="planet-market-heading">Торговля</h3>
+              <span id="market-credits" class="credit-balance">Кредиты: —</span>
+              <button id="planet-market-close" type="button" aria-label="Закрыть торговлю">×</button>
+            </header>
+            <div class="planet-trade-actions" aria-label="Раздел торговли">
+              <button id="planet-buy" type="button" aria-pressed="true">Купить</button>
+              <button id="planet-sell" type="button" aria-pressed="false">Продать</button>
+            </div>
+            <div class="market-content">
+              <div class="market-toolbar">
+                <h4 id="planet-market-title"></h4>
+              </div>
+              <div id="market-categories" class="market-categories" aria-label="Тип предметов">
+                <button type="button" data-market-category="weapon" aria-pressed="true">Оружие</button>
+                <button type="button" data-market-category="engine" aria-pressed="false">Двигатели</button>
+                <button type="button" data-market-category="equipment" aria-pressed="false">Оборудование</button>
+              </div>
+              <p id="planet-market-status" role="status"></p>
+              <ul id="planet-market-items"></ul>
+            </div>
+            <footer class="market-footer">Сделки пока недоступны.</footer>
+          </dialog>
+          <section id="planet-quest-board" class="planet-dock-drawer" aria-labelledby="planet-quest-title" hidden>
+            <h3 id="planet-quest-title">Доска контрактов</h3>
+            <p>Доступных заданий пока нет.</p>
           </section>
         </div>
       </section>
@@ -93,7 +120,7 @@
         <strong id="object-name"></strong>
         <span id="object-health" hidden></span>
       </div>
-      <canvas id="minimap" width="168" height="168" aria-label="Миникарта. Нажмите, чтобы задать курс" hidden></canvas>
+      <canvas id="minimap" width="168" height="168" aria-label="Миникарта. Клик — курс, колесо — масштаб миникарты" title="Клик — курс · Колесо — масштаб миникарты" hidden></canvas>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

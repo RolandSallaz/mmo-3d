@@ -1,11 +1,16 @@
+export const WORLD_SIZE = 655_360;
 export const PLANET_RADIUS = 144;
-export const SUN_RADIUS = 350;
-export const SUN_HEAT_RADIUS = 465;
-export const PLANET_ORBIT_RADIUS = 820;
-export const PLANET_ORBIT_MS = 12 * 60_000;
+export const SUN_RADIUS = 700;
+export const SUN_HEAT_RADIUS = 930;
+export const PLANET_ORBIT_RADIUS = 4_100;
+export const PLANET_ORBIT_MS = 60 * 60_000;
+
+export function meteoritePosition(worldSize) {
+  return { x: worldSize / 2 + 215, y: worldSize / 2 - 235 };
+}
 
 export function sunPosition(worldSize) {
-  return { x: worldSize / 2 - 460, y: worldSize / 2 - 130 };
+  return { x: worldSize / 2 + 360 - PLANET_ORBIT_RADIUS, y: worldSize / 2 - 130 };
 }
 
 export function planetPosition(worldSize, elapsedMs) {
