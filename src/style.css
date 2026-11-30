@@ -254,7 +254,7 @@ h1, #status {
   transform: rotate(45deg);
 }
 
-.quest-layout {
+.quest-layout:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(10rem, 30%) minmax(0, 1fr);
 }
@@ -266,15 +266,24 @@ h1, #status {
   list-style: none;
 }
 
-.quest-list li {
+.quest-list-button {
   display: grid;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--console-text);
+  cursor: pointer;
   justify-items: start;
   gap: .4rem;
   padding: .65rem .75rem;
   border: 1px solid var(--console-edge);
-  border-left: 2px solid var(--console-accent);
+  border-left: 2px solid transparent;
   background: var(--console-control);
 }
+
+.quest-list-button:hover { background: var(--console-hover); }
+.quest-list-button[aria-current="true"] { border-left-color: var(--console-accent); }
+.quest-list li + li { margin-top: .45rem; }
 
 .quest-state {
   color: var(--console-accent);
@@ -282,7 +291,7 @@ h1, #status {
 }
 
 .quest-state[data-state="accepted"] { color: #ffc77a; }
-.quest-state[data-state="completed"] { color: #92e6ae; }
+#quest-empty { margin: 0; padding: 1.25rem; color: var(--console-muted); }
 
 .quest-detail {
   padding: clamp(.85rem, 4vw, 1.5rem);
@@ -300,7 +309,7 @@ h1, #status {
   line-height: 1.45;
 }
 
-.quest-route {
+.quest-route:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   gap: .4rem .9rem;
@@ -550,21 +559,181 @@ h1, #status {
   }
 }
 
-#minimap {
+.map-window {
   position: fixed;
-  top: 72px;
+  box-sizing: border-box;
+  top: min(72px, 12dvh);
   right: 16px;
-  z-index: 1;
-  width: min(168px, 32vw);
-  height: auto;
+  z-index: 2;
+  width: min(200px, calc(100vw - 24px), max(160px, 55dvh));
+  padding-bottom: 14px;
+  border: 1px solid #344461;
   border-radius: var(--console-radius);
-  outline: 1px solid var(--console-edge);
-  background: var(--console-panel);
+  background: linear-gradient(135deg, #161f35, #0c1221 74%);
+  box-shadow: 0 4px 18px #0008;
+}
+
+#world-map-hud {
+  --map-size: min(600px, calc(100vw - 24px), max(156px, 74dvh));
+  top: min(60px, 9dvh);
+  right: auto;
+  left: calc((100vw - var(--map-size)) / 2);
+  z-index: 3;
+  width: var(--map-size);
+}
+
+.minimap-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px 4px 8px;
+  color: var(--console-accent);
+  font-size: .72rem;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.minimap-header:active { cursor: grabbing; }
+.minimap-header strong { margin-right: auto; }
+
+.minimap-header button, #quest-tracker-close, #chat-close {
+  flex: none;
+  width: 23px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-control);
+  color: var(--console-text);
+  font: 1rem/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.minimap-header button:hover:not(:disabled), #quest-tracker-close:hover, #chat-close:hover { background: var(--console-hover); }
+.minimap-header button:disabled { opacity: .4; cursor: default; }
+
+.minimap-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.minimap-tabs button {
+  padding: .3rem .1rem;
+  border: 0;
+  border-top: 1px solid var(--console-edge);
+  background: var(--console-control);
+  color: var(--console-muted);
+  font: inherit;
+  font-size: .72rem;
+  cursor: pointer;
+}
+
+.minimap-tabs button[aria-pressed="true"] {
+  background: var(--console-hover);
+  color: var(--console-accent);
+}
+
+.minimap-view {
+  position: relative;
+  border-block: 1px solid #344461;
+}
+
+.map-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  background: #070b15;
   cursor: crosshair;
 }
 
-#minimap:not([hidden]) {
-  display: block;
+.map-window[data-map-mode="location"] .minimap-view {
+  background: linear-gradient(145deg, #050a16aa, #080b1840), url("./nebula.webp") center / cover no-repeat;
+}
+
+.map-window[data-map-mode="location"] .map-canvas {
+  background: transparent;
+}
+
+.map-tooltip {
+  position: absolute;
+  z-index: 1;
+  max-width: calc(100% - 8px);
+  box-sizing: border-box;
+  padding: .25rem .4rem;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: var(--console-text);
+  font-size: .7rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.map-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--console-radius);
+  background: linear-gradient(135deg, transparent 55%, var(--console-edge) 56% 62%, transparent 63% 73%, var(--console-accent) 74% 80%, transparent 81%);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.minimap-icon { color: var(--console-accent); font-size: 1.8rem; line-height: 1; }
+.map-window[data-folding],
+#world-map-hud[data-folding],
+main #quest-tracker[data-folding],
+main #world-chat[data-folding] {
+  z-index: 7;
+  pointer-events: none;
+}
+
+.ship-tool[hidden] { display: none; }
+
+#quest-tracker {
+  position: fixed;
+  right: 16px;
+  bottom: 112px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: min(200px, calc(100vw - 32px));
+  border: 1px solid var(--console-edge);
+  border-left: 2px solid var(--console-accent);
+  border-radius: var(--console-radius);
+  background: var(--console-surface);
+  color: var(--console-text);
+  overflow-wrap: anywhere;
+  font-size: .8rem;
+}
+
+main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #quest-tracker { z-index: 5; }
+
+.quest-window-header, .chat-window-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 6px 5px 10px;
+  border-bottom: 1px solid var(--console-edge);
+  color: var(--console-accent);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.quest-window-header:active, .chat-window-header:active { cursor: grabbing; }
+
+.quest-window-body { padding: 9px 10px; }
+
+#quest-tracker p {
+  margin: .3rem 0 0;
+  color: var(--console-muted);
+  line-height: 1.35;
 }
 
 #object-tooltip {
@@ -582,7 +751,7 @@ h1, #status {
   pointer-events: none;
 }
 
-#inventory-toggle,
+.ship-tool,
 #inventory :is(.inventory-header, .inventory-layout) button:not(.inventory-item) {
   border: 1px solid var(--console-edge);
   border-radius: var(--console-radius);
@@ -594,81 +763,53 @@ h1, #status {
   cursor: pointer;
 }
 
-#inventory-toggle {
+.ship-tools {
   position: fixed;
   z-index: 2;
   top: 50%;
   left: max(16px, env(safe-area-inset-left));
   transform: translateY(-50%);
+  gap: 6px;
+}
+
+.ship-tools:not([hidden]) { display: grid; }
+main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools { z-index: 5; }
+
+.ship-tool {
+  position: relative;
+  display: grid;
+  place-items: center;
   width: 48px;
   height: 48px;
   padding: 0;
-  color: #bcecff;
 }
 
-#inventory-toggle:not([hidden]) {
-  display: grid;
-  place-items: center;
+.ship-tool img {
+  object-fit: contain;
 }
 
-#inventory-toggle:hover, #inventory-toggle:focus-visible {
+.ship-tool:hover, .ship-tool:focus-visible {
   border-color: var(--console-accent);
   background: var(--console-hover);
 }
 
-.cargo-icon {
-  position: relative;
-  box-sizing: border-box;
-  width: 23px;
-  height: 18px;
-  margin-top: 3px;
-  border: 2px solid currentColor;
-  border-radius: 3px;
-  background: linear-gradient(currentColor, currentColor) 0 4px / 100% 1px no-repeat;
-}
-
-.cargo-icon::before, .cargo-icon::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.cargo-icon::before {
-  inset-block-start: -6px;
-  width: 7px;
-  height: 4px;
-  border: 1px solid currentColor;
-  border-bottom: 0;
-  border-radius: 2px 2px 0 0;
-}
-
-.cargo-icon::after {
-  top: 3px;
-  width: 4px;
-  height: 4px;
-  border: 1px solid currentColor;
-  border-radius: 1px;
-  background: #14223c;
-}
-
-.inventory-toggle-tooltip {
+.ship-tool-tooltip {
   visibility: hidden;
   position: absolute;
   top: 50%;
   left: calc(100% + 8px);
   transform: translateY(-50%);
-  border: 1px solid #86a4db66;
-  border-radius: 6px;
-  background: #101b31;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-surface);
   padding: 6px 9px;
-  color: #eef6ff;
+  color: var(--console-text);
   white-space: nowrap;
   pointer-events: none;
 }
 
-#inventory-toggle:hover .inventory-toggle-tooltip,
-#inventory-toggle:focus-visible .inventory-toggle-tooltip {
+.ship-tool:hover .ship-tool-tooltip,
+.ship-tool:focus-visible .ship-tool-tooltip {
   visibility: visible;
 }
 
@@ -1187,7 +1328,7 @@ h1, #status {
 }
 
 #inventory button:focus-visible,
-#inventory-toggle:focus-visible {
+.ship-tool:focus-visible {
   outline: 2px solid #91e2ff;
   outline-offset: 2px;
 }
@@ -1297,4 +1438,65 @@ h1, #status {
 
 .ship-preview[hidden] {
   display: none;
+}
+#quest-tracker-open {
+  margin-top: .5rem;
+  padding: .3rem .42rem;
+  font-size: .72rem;
+}
+
+#world-chat {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 2;
+  width: min(330px, calc(100vw - 32px));
+  box-sizing: border-box;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-surface);
+  color: var(--console-text);
+  font-size: .8rem;
+}
+
+main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat { z-index: 5; }
+
+#chat-log {
+  box-sizing: border-box;
+  height: clamp(3rem, 15dvh, 8rem);
+  margin: 0;
+  padding: .35rem .65rem;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #03091170;
+  overflow-wrap: anywhere;
+}
+
+#chat-log li + li { margin-top: .28rem; }
+#chat-log strong { margin-right: .42rem; color: var(--console-accent); }
+
+#chat-form {
+  display: flex;
+  gap: .35rem;
+  padding: .45rem;
+}
+
+#chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: .38rem .45rem;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: inherit;
+  font: inherit;
+}
+
+#chat-send { padding: .35rem .5rem; font-size: inherit; }
+#chat-status { margin: 0 .6rem .45rem; color: var(--console-muted); }
+#chat-status:empty { display: none; }
+
+@media (max-width: 510px) {
+  #world-chat { bottom: calc(3.6rem + env(safe-area-inset-bottom)); }
 }

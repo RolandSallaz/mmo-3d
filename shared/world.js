@@ -1,6 +1,6 @@
 export const WORLD_SIZE = 655_360;
 export const PLANET_RADIUS = 144;
-export const FREIGHT_STATION_RADIUS = 78;
+export const FREIGHT_STATION_RADIUS = 104;
 export const SUN_RADIUS = 700;
 export const SUN_HEAT_RADIUS = 930;
 export const PLANET_ORBIT_RADIUS = 4_100;

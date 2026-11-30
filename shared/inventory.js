@@ -7,6 +7,10 @@ export const STARTER_HP = 20;
 export const DELIVERY_CARGO = "lumenaFreight";
 export const DELIVERY_REWARD = 150;
 export const DELIVERY_REWARD_WEAPON = "starterLaser";
+export const WEAPON_TRAINING_ALIEN = "npc:noctil";
+export const WEAPON_TRAINING_ALIEN_NAME = "Ноктил";
+export const WEAPON_FITMENT_REWARD = 75;
+export const WEAPON_FITMENT_ENGINE = "engine20";
 
 export const SHIP_SLOTS = [
   { id: "engine", type: "engine", name: "Двигатель", icon: "engine" },
@@ -38,6 +42,11 @@ export const CAPSULE_SLOTS = SHIP_SLOTS.filter(({ type, id }) => type !== "weapo
 
 export function inventorySlots(inventory) {
   return inventory?.shipModel === STARTER_HULL ? CAPSULE_SLOTS : SHIP_SLOTS;
+}
+
+export function hasMountedLaser(inventory) {
+  return inventorySlots(inventory).some(({ type, id }) =>
+    type === "weapon" && Object.hasOwn(LASER_MODELS, inventory?.equipment[id]));
 }
 
 function shipSlot(inventory, position) {

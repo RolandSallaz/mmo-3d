@@ -11,10 +11,8 @@ export function randomMeteoriteDestination(center, random = Math.random) {
   return { x: center.x + Math.cos(direction) * distance, y: center.y + Math.sin(direction) * distance };
 }
 
-export function createMeteorite(center, random = Math.random, sector) {
-  const angle = sector === undefined
-    ? random() * 2 * Math.PI
-    : sector + (random() - .5) * Math.PI / 2;
+export function createMeteorite(center, random = Math.random) {
+  const angle = random() * 2 * Math.PI;
   const x = center.x + METEORITE_SPAWN_DISTANCE * Math.cos(angle);
   const y = center.y + METEORITE_SPAWN_DISTANCE * Math.sin(angle);
   const destination = randomMeteoriteDestination(center, random);

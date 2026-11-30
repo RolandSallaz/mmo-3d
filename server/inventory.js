@@ -1,6 +1,7 @@
 import {
   DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_WEAPON, STARTER_CARGO_SIZE, STARTER_HULL,
-  canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
+  WEAPON_FITMENT_ENGINE, WEAPON_FITMENT_REWARD,
+  canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const STARTING_CREDITS = 0;
@@ -82,6 +83,28 @@ export function completeFirstDelivery(inventory) {
   inventory.cargo[slot] = DELIVERY_REWARD_WEAPON;
   inventory.credits += DELIVERY_REWARD;
   inventory.firstDelivery = "completed";
+  return true;
+}
+
+export function acceptWeaponFitment(inventory) {
+  if (inventory.firstDelivery !== "completed" || inventory.weaponFitment) return false;
+  inventory.weaponFitment = "accepted";
+  return true;
+}
+
+export function recordWeaponFitmentKill(inventory) {
+  if (inventory.weaponFitment !== "accepted" || inventory.weaponFitmentAlienDefeated) return false;
+  inventory.weaponFitmentAlienDefeated = true;
+  return true;
+}
+
+export function completeWeaponFitment(inventory) {
+  const slot = inventory.cargo.indexOf(null);
+  if (inventory.weaponFitment !== "accepted" || !inventory.weaponFitmentAlienDefeated ||
+      slot === -1 || !hasMountedLaser(inventory)) return false;
+  inventory.cargo[slot] = WEAPON_FITMENT_ENGINE;
+  inventory.credits += WEAPON_FITMENT_REWARD;
+  inventory.weaponFitment = "completed";
   return true;
 }
 

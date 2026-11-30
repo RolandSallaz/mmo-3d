@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import {
-  acceptFirstDelivery, completeFirstDelivery, createInventory, moveInventoryItem, switchInventoryShip, upgradeInventory,
+  createInventory, moveInventoryItem, recordWeaponFitmentKill, switchInventoryShip, upgradeInventory,
 } from "./inventory.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -29,8 +29,8 @@ export async function loadCharacter(characterId, nickname) {
   const { rows: [row] } = await pool.query(
     "SELECT nickname FROM player_inventory WHERE character_id = $1", [characterId],
   );
-  const { equipment, revision, shipModel, activeShipId } = state;
-  return { nickname: row.nickname, equipment, revision, shipModel, activeShipId };
+  const { equipment, revision, shipModel, activeShipId, weaponFitment, weaponFitmentAlienDefeated } = state;
+  return { nickname: row.nickname, equipment, revision, shipModel, activeShipId, weaponFitment, weaponFitmentAlienDefeated };
 }
 
 function inventorySnapshot(inventory, revision) {
@@ -53,11 +53,15 @@ export function selectInventoryShip(characterId, message) {
   return updateInventory(characterId, message, (inventory) => switchInventoryShip(inventory, message.shipId));
 }
 
-export function updateFirstDelivery(characterId, message, destination) {
-  return updateInventory(characterId, message, destination === "planet" ? acceptFirstDelivery : completeFirstDelivery);
+export function updateQuest(characterId, message, change) {
+  return updateInventory(characterId, message, change);
 }
 
-async function updateInventory(characterId, message, change) {
+export function saveWeaponFitmentKill(characterId) {
+  return updateInventory(characterId, undefined, recordWeaponFitmentKill, { authoritative: true });
+}
+
+async function updateInventory(characterId, message, change, { authoritative = false } = {}) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -67,7 +71,7 @@ async function updateInventory(characterId, message, change) {
     const { inventory } = row;
     let { revision } = row;
     const upgraded = upgradeInventory(inventory);
-    const changed = !upgraded && message?.revision === revision && change(inventory);
+    const changed = (authoritative || (!upgraded && message?.revision === revision)) && change(inventory);
     if (changed || upgraded) {
       if (changed) upgradeInventory(inventory);
       revision++;

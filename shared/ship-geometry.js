@@ -1,6 +1,7 @@
 export const SHIP_SPRITE_SIZE = 64;
 export const SHIP_VIEW_SPAN = 5.25;
 export const SHIP_HULL_Y = -0.13;
+export const PIRATE_NOZZLE = { x: .74, y: SHIP_HULL_Y + .03, z: 1.99 };
 export const CAMERA_ELEVATION_SINE = 9.87 / Math.hypot(8, 9.87);
 const CAMERA_ELEVATION_COSINE = 8 / Math.hypot(8, 9.87);
 
@@ -29,6 +30,14 @@ function projectWeaponPoint(x, y, z, yaw) {
     x: (x * cos + z * sin) * scale,
     y: ((z * cos - x * sin) * CAMERA_ELEVATION_SINE - y * CAMERA_ELEVATION_COSINE) * scale,
   };
+}
+
+export function pirateExhaustOffsets(heading) {
+  const yaw = shipYaw(heading);
+  return [-PIRATE_NOZZLE.x, PIRATE_NOZZLE.x].map((x) => {
+    const point = projectWeaponPoint(x, PIRATE_NOZZLE.y, PIRATE_NOZZLE.z, yaw);
+    return [point.x / SHIP_SPRITE_SIZE, point.y / SHIP_SPRITE_SIZE];
+  });
 }
 
 export function missileMuzzle(heading, slotIndex, tube, shipModel) {

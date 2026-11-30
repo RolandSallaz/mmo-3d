@@ -6,6 +6,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import modelUrl from "./spaceship.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
 import meteoriteUrl from "./small-meteorite.glb?url";
+import trainingAlienUrl from "../assets/abyssal-alien.glb?url";
 import stationUrl from "./lumena-freight-station.glb?url";
 
 import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount } from "../shared/ship-geometry.js";
@@ -37,6 +38,8 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   renderer.setClearColor(0, 0);
   const scene = new Scene();
   const rocks = [];
+  let trainingAlien;
+  let requestedTrainingAlien = false;
   const stationModel = station?.scene;
   const stationTop = stationModel ? new Box3().setFromObject(stationModel).max.y : 0;
   if (stationModel) {
@@ -67,29 +70,43 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   const instances = [];
   let previousWidth = 0;
   let previousHeight = 0;
+  let previousLeft = 0;
+  let previousTop = 0;
+  let previousRight = 0;
+  let previousBottom = 0;
   let previousPixelsX = 0;
   let previousPixelsY = 0;
   let dirty = true;
   canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
 
-  return (entries, width, height, ratio, time, missiles = [], meteors = [], stationEntry) => {
+  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stationEntry, region, alien) => {
     if (context.isContextLost()) return null;
 
-    const pixelsX = Math.max(1, Math.round(width * ratio));
-    const pixelsY = Math.max(1, Math.round(height * ratio));
+    const left = region?.left ?? 0;
+    const top = region?.top ?? 0;
+    const right = region?.right ?? width;
+    const bottom = region?.bottom ?? height;
+    const pixelsX = Math.max(1, Math.round((right - left) * ratio));
+    const pixelsY = Math.max(1, Math.round((bottom - top) * ratio));
     if (pixelsX !== previousPixelsX || pixelsY !== previousPixelsY) {
       previousPixelsX = pixelsX;
       previousPixelsY = pixelsY;
       renderer.setSize(pixelsX, pixelsY, false);
       dirty = true;
     }
-    if (width !== previousWidth || height !== previousHeight) {
+    if (width !== previousWidth || height !== previousHeight ||
+        left !== previousLeft || top !== previousTop || right !== previousRight || bottom !== previousBottom) {
       previousWidth = width;
       previousHeight = height;
-      camera.left = -width * units / 2;
-      camera.right = -camera.left;
-      camera.top = height * units / 2;
-      camera.bottom = -camera.top;
+      previousLeft = left;
+      previousTop = top;
+      previousRight = right;
+      previousBottom = bottom;
+      // Keep the same world-to-screen transform while trimming the empty part of the target.
+      camera.left = (left - width / 2) * units;
+      camera.right = (right - width / 2) * units;
+      camera.top = (height / 2 - top) * units;
+      camera.bottom = (height / 2 - bottom) * units;
       camera.updateProjectionMatrix();
       dirty = true;
     }
@@ -188,10 +205,13 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         const scale = stationEntry.radius * units / 6.4;
         const elevation = -1.8 - stationTop * scale;
         // Shift along the camera axis to keep the lowered model aligned with its map position.
-        stationModel.position.set((stationEntry.x - width / 2) * units, elevation,
-          (stationEntry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y);
-        stationModel.scale.setScalar(scale);
-        dirty = true;
+        const x = (stationEntry.x - width / 2) * units;
+        const z = (stationEntry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y;
+        if (stationModel.position.x !== x || stationModel.position.z !== z || stationModel.scale.x !== scale) {
+          stationModel.position.set(x, elevation, z);
+          stationModel.scale.setScalar(scale);
+          dirty = true;
+        }
       }
     }
     if (meteorite) {
@@ -216,10 +236,33 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
       }
     }
 
+    if (includeWorldModels && alien && !requestedTrainingAlien) {
+      requestedTrainingAlien = true;
+      loader.loadAsync(trainingAlienUrl).then(({ scene: creature }) => {
+        trainingAlien = creature;
+        trainingAlien.visible = false;
+        scene.add(trainingAlien);
+        dirty = true;
+      }).catch(console.warn);
+    }
+    if (trainingAlien) {
+      if (trainingAlien.visible !== Boolean(alien)) dirty = true;
+      trainingAlien.visible = Boolean(alien);
+      if (alien) {
+        trainingAlien.position.set((alien.x - width / 2) * units, 0,
+          (alien.y - height / 2) * units / CAMERA_ELEVATION_SINE);
+        trainingAlien.rotation.y = alien.angle;
+        trainingAlien.scale.setScalar(alien.radius * units / 2.3);
+        dirty = true;
+      }
+    }
+
     if (dirty) {
       renderer.render(scene, camera);
       dirty = false;
     }
     return canvas;
   };
+  draw.hasTrainingAlien = () => Boolean(trainingAlien);
+  return draw;
 }

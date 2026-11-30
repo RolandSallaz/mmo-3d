@@ -1,5 +1,7 @@
 import surfaceUrl from "./planet-surface.webp";
 
+const PLANET_FRAME_MS = 1000 / 24;
+
 const vertexSource = `
   attribute vec2 position;
   varying vec2 point;
@@ -82,17 +84,23 @@ export async function createPlanetRenderer() {
 
   const rotation = gl.getUniformLocation(program, "rotation");
   const sunDirection = gl.getUniformLocation(program, "sunDirection");
+  const cached = document.createElement("canvas");
+  cached.width = canvas.width;
+  cached.height = canvas.height;
+  const paint = cached.getContext("2d");
   let lastFrame = -Infinity;
   return (time, lightX, lightY) => {
     if (gl.isContextLost()) return null;
-    const frameTime = Math.floor(time * .06) / .06;
+    const frameTime = Math.floor(time / PLANET_FRAME_MS);
     if (frameTime > lastFrame) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(rotation, (time % 90_000) / 90_000);
       gl.uniform2f(sunDirection, lightX, lightY);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      paint.clearRect(0, 0, cached.width, cached.height);
+      paint.drawImage(canvas, 0, 0);
       lastFrame = frameTime;
     }
-    return canvas;
+    return cached;
   };
 }

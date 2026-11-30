@@ -30,7 +30,8 @@ export function itemIcon(item) {
 }
 
 export function setupInventory(beforeOpen, onSnapshot, onError) {
-  const toggle = document.querySelector("#inventory-toggle");
+  const tools = document.querySelector(".ship-tools");
+  const toggle = tools.querySelector("#inventory-toggle");
   const dialog = document.querySelector("#inventory");
   const dialogTitle = dialog.querySelector("#inventory-title");
   const closeForm = dialog.querySelector("#inventory-close");
@@ -38,8 +39,10 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   const dockTabs = dialog.querySelector("#dock-tabs");
   const tabs = [...dockTabs.querySelectorAll('[role="tab"]')];
   const panels = tabs.map(tab => dialog.querySelector(`#${tab.getAttribute("aria-controls")}`));
+  const questPanel = dialog.querySelector("#planet-quest-board");
   const hangarPanel = dialog.querySelector("#dock-hangar");
   let activeTab = 0;
+  let dockDestination;
   const fleet = dialog.querySelector("#hangar-fleet");
   const shipList = dialog.querySelector("#hangar-ships");
   const credits = dialog.querySelector("#inventory-credits");
@@ -409,8 +412,19 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     cancelDrag();
     clearSelection();
   });
-  dialog.addEventListener("cancel", (event) => {
-    if (dialog.classList.contains("dock-services")) event.preventDefault();
+  function onBackdrop(event) {
+    if (event.target !== dialog) return false;
+    const { left, top, right, bottom } = dialog.getBoundingClientRect();
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+  }
+
+  let pressedBackdrop = false;
+  dialog.addEventListener("pointerdown", (event) => {
+    pressedBackdrop = event.button === 0 && onBackdrop(event);
+  });
+  dialog.addEventListener("click", (event) => {
+    if (pressedBackdrop && onBackdrop(event)) dialog.close();
+    pressedBackdrop = false;
   });
 
   function selectTab(index, focus = false) {
@@ -439,16 +453,21 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     selectTab(event.key === "Home" ? 0 : event.key === "End" ? last : (activeTab + direction + tabs.length) % tabs.length, true);
   });
 
-  function openDialog(destination) {
-    if (!room || dialog.open) return;
+  function openDialog(destination, panel) {
+    if (!room) return;
+    if (dialog.open) {
+      if (!destination || dialog.classList.contains("dock-services")) return;
+      dialog.close();
+    }
     beforeOpen();
     selection = undefined;
     showSelection();
     const services = Boolean(destination);
+    const quests = panel === questPanel;
     const atStation = destination === "freight-station";
-    dialogTitle.textContent = atStation ? "Грузовая станция Люмены" : services ? "Космопорт Люмены" : "Инвентарь";
+    dialogTitle.textContent = atStation ? "Грузовая станция Люмены" : services ? "Космопорт Люмены" : quests ? "Журнал квестов" : "Корабль";
     dockTabs.hidden = !services;
-    closeForm.hidden = services;
+    closeForm.hidden = false;
     launch.hidden = !services;
     launch.querySelector("#dock-launch-label").textContent = atStation ? "Отстыковаться" : "Взлететь";
     dialog.classList.toggle("dock-services", services);
@@ -456,11 +475,15 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     if (services) {
       hangarPanel.setAttribute("role", "tabpanel");
       hangarPanel.setAttribute("aria-labelledby", "dock-tab-hangar");
-      selectTab(activeTab);
+      questPanel.setAttribute("role", "tabpanel");
+      questPanel.setAttribute("aria-labelledby", "dock-tab-quests");
+      selectTab(panel ? panels.indexOf(panel) : activeTab);
     } else {
       hangarPanel.removeAttribute("role");
       hangarPanel.removeAttribute("aria-labelledby");
-      for (const panel of panels) panel.hidden = panel !== hangarPanel;
+      questPanel.removeAttribute("role");
+      questPanel.removeAttribute("aria-labelledby");
+      for (const panel of panels) panel.hidden = panel !== (quests ? questPanel : hangarPanel);
     }
     if (!fleet.hidden) renderFleet();
     dialog.showModal();
@@ -470,11 +493,22 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     room.send("inventory:get");
   }
 
-  toggle.addEventListener("click", () => openDialog());
+  toggle.addEventListener("click", () => openDialog(dockDestination, hangarPanel));
+  const openQuests = () => openDialog(dockDestination, questPanel);
+  document.querySelector("#quest-tracker-open").addEventListener("click", openQuests);
 
   action.addEventListener("click", () => moveItem(selection));
 
   return {
+    toggleQuests() {
+      if (!dialog.open) openQuests();
+      else if (!questPanel.hidden) dialog.close();
+      else if (dockDestination) selectTab(panels.indexOf(questPanel), true);
+      else {
+        dialog.close();
+        openQuests();
+      }
+    },
     inspectItem(id, button) {
       const alreadyOpen = inspectedItem?.button === button;
       clearSelection();
@@ -484,11 +518,18 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       itemMenu.hidden = false;
       showSelection();
     },
-    openServices: openDialog,
-    close: () => dialog.close(),
+    openServices(destination) {
+      dockDestination = destination;
+      openDialog(destination);
+    },
+    close() {
+      dockDestination = undefined;
+      dialog.close();
+    },
     bind(nextRoom) {
       room = nextRoom;
-      toggle.hidden = true;
+      dockDestination = undefined;
+      tools.hidden = true;
       dialog.close();
       stopShipPreview();
       preview.hidden = true;
@@ -519,7 +560,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
         if (!fleet.hidden) renderFleet();
         showSelection();
         weaponStats.hidden = true;
-        title.textContent = "Инвентарь";
+        title.textContent = "Корабль";
         description.textContent = message;
         itemMenu.hidden = false;
         itemMenu.style.left = "16px";
@@ -531,7 +572,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     },
     setPilot(name) {
       pilot.textContent = name;
-      toggle.hidden = false;
+      tools.hidden = false;
     },
   };
 }

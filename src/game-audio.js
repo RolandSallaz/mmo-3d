@@ -22,6 +22,7 @@ const SAMPLES = {
 export function createGameAudio(button) {
   let context, master, noiseBuffer, atmosphere, engine, enginePitch, music;
   let inGame = false;
+  let suspendTimer;
   let thrusting = false;
   let muted = localStorage.getItem(STORAGE_KEY) === "true";
   const recent = new Map();
@@ -50,6 +51,18 @@ export function createGameAudio(button) {
     }
   }
 
+  function updateContextActivity() {
+    if (!context) return;
+    clearTimeout(suspendTimer);
+    if (muted || document.hidden) {
+      suspendTimer = setTimeout(() => {
+        if (muted || document.hidden) void context.suspend().catch(() => {});
+      }, 240);
+    } else if (context.state !== "running") {
+      void context.resume().catch(() => {});
+    }
+  }
+
   function unlock() {
     if (muted) return;
     if (!context) {
@@ -62,7 +75,9 @@ export function createGameAudio(button) {
       limiter.threshold.value = -16;
       limiter.ratio.value = 6;
       master.connect(limiter).connect(context.destination);
-      music = new Audio(musicUrl);
+      music = new Audio();
+      music.preload = "none";
+      music.src = musicUrl;
       music.loop = true;
       const musicGain = context.createGain();
       musicGain.gain.value = 0.28;
@@ -94,7 +109,7 @@ export function createGameAudio(button) {
       loopNoise(420, 0.48, engine);
       updateMix();
     }
-    if (context.state !== "running") void context.resume().catch(() => {});
+    updateContextActivity();
     updateMusic();
   }
 
@@ -234,11 +249,16 @@ export function createGameAudio(button) {
     muted = !muted;
     localStorage.setItem(STORAGE_KEY, String(muted));
     if (!muted) unlock();
+    else updateContextActivity();
     updateButton();
     updateMix();
     updateMusic();
   });
-  document.addEventListener("visibilitychange", () => { updateMix(); updateMusic(); });
+  document.addEventListener("visibilitychange", () => {
+    updateMix();
+    updateMusic();
+    updateContextActivity();
+  });
   return {
     unlock,
     play,

@@ -17,13 +17,31 @@
       <p id="status" role="status"></p>
       <p id="flight-help" hidden>ЛКМ — цель или курс · Shift + ЛКМ — прямой курс · Пробел — огонь · Колесо — зум</p>
       <p id="target-status" hidden></p>
-      <button id="inventory-toggle" type="button" aria-label="Инвентарь" aria-haspopup="dialog" aria-controls="inventory" hidden>
-        <span class="cargo-icon" aria-hidden="true"></span>
-        <span class="inventory-toggle-tooltip" aria-hidden="true">Инвентарь</span>
-      </button>
+      <nav class="ship-tools" aria-label="Панели корабля" hidden>
+        <button id="inventory-toggle" class="ship-tool" type="button" aria-label="Корабль" aria-haspopup="dialog" aria-controls="inventory">
+          <img src="/src/ship-hud.webp" alt="" width="38" height="38">
+          <span class="ship-tool-tooltip" aria-hidden="true">Корабль</span>
+        </button>
+        <button id="quests-toggle" class="ship-tool" type="button" aria-label="Открыть окно квестов" aria-controls="quest-tracker" hidden>
+          <img src="/src/quests-hud.webp" alt="" width="38" height="38">
+          <span class="ship-tool-tooltip" aria-hidden="true">Квесты</span>
+        </button>
+        <button id="minimap-open" class="ship-tool" type="button" aria-label="Открыть миникарту" aria-controls="map-hud" hidden>
+          <span class="minimap-icon" aria-hidden="true">▦</span>
+          <span class="ship-tool-tooltip" aria-hidden="true">Миникарта</span>
+        </button>
+        <button id="world-map-open" class="ship-tool" type="button" aria-keyshortcuts="M" aria-label="Открыть карту" aria-controls="world-map-hud" hidden>
+          <span class="minimap-icon" aria-hidden="true">◎</span>
+          <span class="ship-tool-tooltip" aria-hidden="true">Карта · M</span>
+        </button>
+        <button id="chat-open" class="ship-tool" type="button" aria-label="Открыть чат" aria-controls="world-chat" hidden>
+          <img src="/src/chat-hud.webp" alt="" width="38" height="38">
+          <span class="ship-tool-tooltip" aria-hidden="true">Чат</span>
+        </button>
+      </nav>
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
-          <h2 id="inventory-title">Инвентарь</h2>
+          <h2 id="inventory-title">Корабль</h2>
           <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
           <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
           <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
@@ -53,22 +71,31 @@
           <footer class="market-footer">Сделки пока недоступны.</footer>
         </section>
         <section id="planet-quest-board" role="tabpanel" aria-labelledby="dock-tab-quests" hidden>
+          <p id="quest-empty" role="status" hidden>Новых заданий пока нет.</p>
           <div class="quest-layout">
             <ul class="quest-list" aria-label="Контракты">
-              <li aria-current="true">
-                <strong>Первая доставка</strong>
-                <span id="delivery-quest-state" class="quest-state"></span>
+              <li>
+                <button class="quest-list-button" type="button" data-quest="firstDelivery" aria-current="true">
+                  <strong>Первая доставка</strong>
+                  <span id="delivery-quest-state" class="quest-state"></span>
+                </button>
+              </li>
+              <li>
+                <button class="quest-list-button" type="button" data-quest="weaponFitment">
+                  <strong>Первое вооружение</strong>
+                  <span id="fitment-quest-state" class="quest-state"></span>
+                </button>
               </li>
             </ul>
             <article class="quest-detail" aria-labelledby="delivery-quest-title">
               <h4 id="delivery-quest-title">Первая доставка</h4>
-              <p>Заберите контейнер в космопорту Люмены и сдайте его на грузовой станции.</p>
-              <ol class="quest-route" aria-label="Маршрут">
+              <p id="quest-description"></p>
+              <ol id="quest-route" class="quest-route" aria-label="Маршрут">
                 <li>Космопорт Люмены</li>
                 <li>Грузовая станция Люмены</li>
               </ol>
               <dl class="quest-details">
-                <div>
+                <div id="quest-cargo">
                   <dt>Груз</dt>
                   <dd>
                     <button id="delivery-cargo-item" class="quest-item" type="button" aria-controls="item-menu" aria-expanded="false"></button>
@@ -84,6 +111,7 @@
               </dl>
               <footer class="quest-footer">
                 <p id="delivery-status" role="status"></p>
+                <button id="delivery-track" class="console-action" type="button" aria-pressed="false" hidden>Отслеживать</button>
                 <button id="delivery-accept" class="console-action" type="button" disabled>Принять</button>
                 <button id="delivery-submit" class="console-action" type="button" disabled hidden>Сдать груз</button>
               </footer>
@@ -154,7 +182,59 @@
         <strong id="object-name"></strong>
         <span id="object-health" hidden></span>
       </div>
-      <canvas id="minimap" width="168" height="168" aria-label="Миникарта. Клик — курс, колесо — масштаб миникарты" title="Клик — курс · Колесо — масштаб миникарты" hidden></canvas>
+      <aside id="map-hud" class="map-window" aria-labelledby="minimap-title" hidden>
+        <header class="minimap-header">
+          <strong id="minimap-title">Миникарта</strong>
+          <button id="minimap-zoom-out" data-zoom-out type="button" aria-label="Отдалить миникарту" title="Отдалить">−</button>
+          <button id="minimap-zoom-in" data-zoom-in type="button" aria-label="Приблизить миникарту" title="Приблизить">+</button>
+          <button id="minimap-close" data-map-close type="button" aria-label="Закрыть миникарту" title="Закрыть">×</button>
+        </header>
+        <div class="minimap-view">
+          <canvas id="minimap" class="map-canvas" width="168" height="168" aria-label="Миникарта. Клик по метке — выбрать объект, клик по пустому месту — проложить курс"></canvas>
+          <span id="minimap-tooltip" class="map-tooltip" role="tooltip" hidden></span>
+        </div>
+        <button id="minimap-resize" data-map-resize class="map-resize" type="button" aria-label="Изменить размер миникарты" title="Потяните за угол или используйте стрелки"></button>
+      </aside>
+      <aside id="world-map-hud" class="map-window" aria-labelledby="world-map-title" hidden>
+        <header class="minimap-header">
+          <strong id="world-map-title">Карта</strong>
+          <button data-zoom-out type="button" aria-label="Отдалить карту" title="Отдалить">−</button>
+          <button data-zoom-in type="button" aria-label="Приблизить карту" title="Приблизить">+</button>
+          <button data-map-close type="button" aria-label="Закрыть карту" title="Закрыть">×</button>
+        </header>
+        <div class="minimap-tabs" role="group" aria-label="Вид карты">
+          <button type="button" data-map-mode="location" aria-pressed="true">Локация</button>
+          <button type="button" data-map-mode="galaxy" aria-pressed="false">Галактика</button>
+        </div>
+        <div class="minimap-view">
+          <canvas id="world-map" class="map-canvas" width="450" height="450" aria-label="Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс"></canvas>
+          <span class="map-tooltip" role="tooltip" hidden></span>
+        </div>
+        <button data-map-resize class="map-resize" type="button" aria-label="Изменить размер карты" title="Потяните за угол или используйте стрелки"></button>
+      </aside>
+      <aside id="quest-tracker" aria-labelledby="quest-window-title" hidden>
+        <header class="quest-window-header">
+          <strong id="quest-window-title">Квесты</strong>
+          <button id="quest-tracker-close" type="button" aria-label="Закрыть окно квестов" title="Закрыть">×</button>
+        </header>
+        <div class="quest-window-body">
+          <strong id="quest-tracker-title" hidden></strong>
+          <p id="quest-objective">Нет отслеживаемого квеста.</p>
+          <button id="quest-tracker-open" class="console-action" type="button" aria-keyshortcuts="J" aria-haspopup="dialog" aria-controls="inventory">Открыть журнал</button>
+        </div>
+      </aside>
+      <aside id="world-chat" aria-labelledby="chat-title" hidden>
+        <header class="chat-window-header">
+          <strong id="chat-title">Чат комнаты</strong>
+          <button id="chat-close" type="button" aria-label="Закрыть чат" title="Закрыть">×</button>
+        </header>
+        <ol id="chat-log" role="log" aria-label="Сообщения чата"></ol>
+        <form id="chat-form">
+          <input id="chat-input" type="text" aria-label="Сообщение" placeholder="Сообщение…" autocomplete="off" required>
+          <button id="chat-send" class="console-action" type="submit">Отправить</button>
+        </form>
+        <p id="chat-status" role="status"></p>
+      </aside>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>
