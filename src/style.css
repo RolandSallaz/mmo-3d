@@ -1,6 +1,18 @@
 :root {
   color-scheme: dark;
-  color: #fff;
+  --console-edge: #33505c;
+  --console-accent: #80e1e9;
+  --console-panel: #0b171e;
+  --console-control: #15272f;
+  --console-hover: #203942;
+  --console-text: #e8f2f4;
+  --console-muted: #a9bec5;
+  --console-credit: #ffdc9e;
+  --console-radius: 4px;
+  --console-type: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --console-surface: linear-gradient(135deg, #1c3744, transparent 40%),
+    repeating-linear-gradient(0deg, #7bc9de09 0 1px, transparent 1px 5px), #091217;
+  color: var(--console-text);
   background: #03050d url("./nebula.webp") center / cover no-repeat fixed;
 }
 
@@ -20,16 +32,62 @@ h1, #menu, #status, #fullscreen {
 
 h1 {
   margin: 0;
-  font-size: 1.25rem;
+  color: var(--console-accent);
+  font: 700 1.25rem var(--console-type);
+  letter-spacing: .09em;
 }
 
 #menu {
+  width: min(100%, 22rem);
+  box-sizing: border-box;
   margin-top: 1rem;
+  padding: 16px;
+  border: 1px solid var(--console-edge);
+  border-top-color: var(--console-accent);
+  border-radius: var(--console-radius);
+  background: var(--console-surface);
+}
+
+#menu:not([hidden]) {
+  display: grid;
+  gap: 10px;
+}
+
+#nickname {
+  min-width: 0;
+  padding: .7rem .8rem;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: inherit;
+  font: inherit;
+}
+
+#join {
+  min-height: 44px;
+  padding: .55rem .8rem;
+  border: 1px solid var(--console-accent);
+  border-radius: var(--console-radius);
+  background: var(--console-accent);
+  color: #0b252c;
+  font: 700 .9rem var(--console-type);
+  cursor: pointer;
+}
+
+#join:not(:disabled):hover { background: #b3f4f6; }
+#join:disabled { opacity: .65; }
+
+:is(button, input):focus-visible {
+  outline: 2px solid var(--console-accent);
+  outline-offset: 2px;
 }
 
 #status {
   margin: 0.5rem 0 0;
+  color: var(--console-muted);
 }
+
+#status:empty { display: none; }
 
 h1, #status {
   width: fit-content;
@@ -42,13 +100,18 @@ h1, #status {
   right: 16px;
   bottom: 16px;
   padding: 0.55rem 0.8rem;
-  border: 1px solid #8fa4d866;
-  border-radius: 6px;
-  background: #10182be6;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-control);
   color: inherit;
   font: inherit;
   font-size: 0.875rem;
   cursor: pointer;
+}
+
+:is(#fullscreen, #sound-toggle):hover {
+  border-color: var(--console-accent);
+  background: var(--console-hover);
 }
 
 #sound-toggle {
@@ -73,7 +136,7 @@ h1, #status {
   animation: landing-zoom 1.7s cubic-bezier(.45, .02, .82, .98) both;
 }
 
-#landing-transition, #planet-surface {
+#landing-transition, #planet-surface, #station-dock {
   position: fixed;
   inset: 0;
   z-index: 4;
@@ -85,6 +148,15 @@ h1, #status {
   animation: landing-atmosphere 1.7s ease-in both;
 }
 
+#landing-transition.station-approach {
+  background: radial-gradient(ellipse at 50% 44%, #ffd49d, #6c4e42 40%, #121b2b 83%);
+}
+
+#station-dock {
+  background: radial-gradient(ellipse at 50% 28%, #1c46536b, #080e14df 75%),
+    url("./nebula.webp") center / cover no-repeat;
+}
+
 #landing-transition p {
   position: absolute;
   right: 1rem;
@@ -92,7 +164,12 @@ h1, #status {
   left: 1rem;
   margin: 0;
   text-align: center;
-  font-weight: 650;
+  padding: .7rem 1rem;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: var(--console-accent);
+  font: 650 .9rem var(--console-type);
   text-shadow: 0 1px 12px #10142c;
 }
 
@@ -130,7 +207,7 @@ h1, #status {
   position: relative;
   z-index: 1;
   width: min(33rem, calc(100% - 2rem));
-  color: #f7f3e8;
+  color: var(--console-text);
 }
 
 .planet-dock-header {
@@ -145,7 +222,8 @@ h1, #status {
   justify-content: center;
   gap: .72rem;
   margin: 0 0 .65rem;
-  color: #f6d6aa;
+  color: var(--console-accent);
+  font-family: var(--console-type);
   font-size: .7rem;
   font-weight: 700;
   letter-spacing: .23em;
@@ -156,84 +234,17 @@ h1, #status {
   content: "";
   width: 1.4rem;
   height: 1px;
-  background: #e4bb80a8;
+  background: var(--console-accent);
 }
 
 .planet-dock-header h2 {
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(3rem, 8vw, 5.5rem);
-  font-weight: 400;
-  line-height: .95;
-  letter-spacing: -.055em;
+  font-family: var(--console-type);
+  font-size: clamp(1.8rem, 6vw, 3.6rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -.045em;
 }
-
-.planet-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
-  border: 1px solid #f1d7ad56;
-  border-radius: 4px;
-  background: #e2c69c48;
-  box-shadow: 0 5px 30px #0507115e;
-  backdrop-filter: blur(14px);
-}
-
-.planet-actions button, .planet-trade-actions button {
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.planet-actions button {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .6rem;
-  min-width: 0;
-  min-height: clamp(46px, 9vw, 61px);
-  border: 0;
-  border-radius: 0;
-  background: #121923ef;
-  padding: .55rem .25rem;
-  color: #f4f1e9;
-  font-size: clamp(.81rem, 3vw, 1rem);
-  transition: background-color 150ms, color 150ms;
-}
-
-.planet-actions button:first-child { border-radius: 3px 0 0 3px; }
-.planet-actions button:last-child { border-radius: 0 3px 3px 0; }
-
-.planet-actions button:hover, .planet-actions button[aria-expanded="true"] {
-  background: #2b2f38;
-  color: #ffe1b5;
-}
-
-.planet-actions button[aria-expanded="true"]::after {
-  content: "";
-  position: absolute;
-  right: 22%;
-  bottom: 0;
-  left: 22%;
-  height: 2px;
-  background: #edbd7c;
-}
-
-.planet-actions button:focus-visible, .planet-trade-actions button:focus-visible {
-  z-index: 1;
-  outline: 2px solid #f1d3a5;
-  outline-offset: -4px;
-}
-
-#planet-launch {
-  background: #eed0a2;
-  color: #2b2017;
-}
-
-#planet-launch:hover { background: #ffe0b3; }
-#planet-launch:focus-visible { outline-color: #402916; }
-#planet-launch:disabled { opacity: .6; }
 
 .dock-launch-arrow {
   width: .48rem;
@@ -243,77 +254,195 @@ h1, #status {
   transform: rotate(45deg);
 }
 
-.planet-dock-drawer {
-  position: absolute;
-  top: calc(100% + .6rem);
-  left: 0;
-  right: 0;
-  max-height: max(5rem, calc(50dvh - 3.8rem));
-  overflow-y: auto;
-  padding: .85rem 1.05rem;
-  border: 1px solid #f1d7ad45;
-  border-radius: 4px;
-  background: #101722f3;
-  color: #d4d2cf;
-  box-shadow: 0 12px 30px #090c1690;
+.quest-layout {
+  display: grid;
+  grid-template-columns: minmax(10rem, 30%) minmax(0, 1fr);
 }
 
-.planet-dock-drawer h3 { margin: 0 0 .4rem; color: #f7f3e8; font-size: 1rem; }
-.planet-dock-drawer p { margin: .55rem 0 0; }
-#planet-market-status:empty, #planet-market-items:empty { display: none; }
-#planet-market {
-  box-sizing: border-box;
-  width: min(46rem, calc(100% - 1.5rem));
-  height: min(36rem, calc(100dvh - 1.5rem));
+.quest-list {
+  margin: 0;
+  padding: .85rem;
+  border-right: 1px solid var(--console-edge);
+  list-style: none;
+}
+
+.quest-list li {
+  display: grid;
+  justify-items: start;
+  gap: .4rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--console-edge);
+  border-left: 2px solid var(--console-accent);
+  background: var(--console-control);
+}
+
+.quest-state {
+  color: var(--console-accent);
+  font: 600 .75rem var(--console-type);
+}
+
+.quest-state[data-state="accepted"] { color: #ffc77a; }
+.quest-state[data-state="completed"] { color: #92e6ae; }
+
+.quest-detail {
+  padding: clamp(.85rem, 4vw, 1.5rem);
+  background: var(--console-panel);
+}
+
+.quest-detail h4 {
+  margin: 0;
+  font: 700 clamp(1.25rem, 4vw, 1.7rem) var(--console-type);
+}
+
+.quest-detail p {
+  margin: .6rem 0;
+  color: var(--console-muted);
+  line-height: 1.45;
+}
+
+.quest-route {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .9rem;
+  margin: 1rem 0;
   padding: 0;
-  overflow: hidden;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  border: 1px solid #b4a28580;
-  border-radius: 8px;
-  background: #141b26;
-  color: #f4efe7;
-  box-shadow: 0 24px 100px #03050bbb;
+  list-style: none;
 }
 
-#planet-market[open] { display: grid; }
-#planet-market::backdrop { background: #080d17bb; backdrop-filter: blur(6px); }
-
-.market-header, .market-toolbar {
+.quest-route li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: .4rem;
+  color: var(--console-accent);
+  font-size: .85rem;
 }
 
-.market-header {
-  padding: .85rem clamp(.85rem, 3vw, 1.6rem);
-  border-bottom: 1px solid #b9a88733;
+.quest-route li + li::before {
+  content: "→";
+  color: var(--console-muted);
+}
+
+.quest-details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: .6rem;
+  margin: 0;
+}
+
+.quest-details > div {
+  padding: .55rem .65rem;
+  border: 1px solid var(--console-edge);
+  background: var(--console-control);
+}
+
+.quest-details dt { color: var(--console-muted); font-size: .75rem; }
+.quest-details dd { margin: .15rem 0 0; font-size: .85rem; }
+
+.quest-rewards {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .25rem;
+}
+
+.quest-rewards .credit-balance,
+.quest-item {
+  display: inline-grid;
+  grid-template-columns: 1.7rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: .35rem;
+  max-width: 100%;
+  padding: .15rem .55rem;
+  border: 1px solid transparent;
+}
+
+.quest-rewards .credit-balance {
+  margin-inline-start: 0;
+}
+
+.quest-rewards .credit-balance::before {
+  width: 1.7rem;
+  height: 1.7rem;
+  background-size: 1.4rem;
+}
+
+.quest-item {
+  border-radius: var(--console-radius);
+  background: transparent;
+  color: var(--console-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quest-item:hover, .quest-item[aria-expanded="true"] {
+  border-color: var(--console-edge);
+  color: var(--console-accent);
+  background: var(--console-hover);
+}
+
+.quest-item .inventory-icon {
+  width: 1.7rem;
+  height: 1.7rem;
+  flex: none;
+}
+
+.quest-footer {
+  margin-top: 1rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--console-edge);
+}
+
+.quest-footer p:empty { display: none; }
+:is(#delivery-accept, #delivery-submit) { background: var(--console-accent); color: #0b252c; }
+:is(#delivery-accept, #delivery-submit):hover:not(:disabled) { background: #b3f4f6; }
+
+@media (max-width: 540px) {
+  .quest-layout { grid-template-columns: 1fr; }
+  .quest-list { border-right: 0; border-bottom: 1px solid var(--console-edge); }
+}
+
+.console-action {
+  min-height: 44px;
+  padding: .45rem .8rem;
+  border: 1px solid var(--console-accent);
+  border-radius: var(--console-radius);
+  background: var(--console-control);
+  color: var(--console-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.console-action:hover:not(:disabled) { background: var(--console-hover); }
+.console-action:disabled { opacity: .55; cursor: default; }
+#planet-market-status:empty, #planet-market-items:empty { display: none; }
+#planet-market, #planet-quest-board {
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
 }
 
 .credit-balance {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
   margin-inline-start: auto;
-  color: #f0cf99;
+  color: var(--console-credit);
   font-size: .82rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.market-header h3 { margin: 0; font: 400 clamp(1.55rem, 4vw, 2.25rem) Georgia, serif; }
-.market-toolbar h4 { margin: 0 0 .7rem; color: #e9d4b3; font-size: .92rem; }
-
-#planet-market-close {
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: #e9d4b3;
-  font: 400 1.5rem system-ui;
-  cursor: pointer;
+.credit-balance::before {
+  width: 1.4rem;
+  height: 1.4rem;
+  flex: none;
+  background: url("./credit-k.webp") center / contain no-repeat;
+  content: "";
 }
 
-#planet-market-close:hover { background: #f4dfb317; }
+.market-toolbar h4 { margin: 0 0 .7rem; color: var(--console-text); font-size: .92rem; }
 
 .planet-trade-actions, .market-categories:not([hidden]) {
   display: flex;
@@ -323,13 +452,13 @@ h1, #status {
 
 .planet-trade-actions {
   padding-inline: clamp(.75rem, 3vw, 1.6rem);
-  border-bottom: 1px solid #b9a88733;
+  border-bottom: 1px solid var(--console-edge);
 }
 
 .planet-trade-actions button, .market-categories button {
   border: 0;
   background: transparent;
-  color: #bbc4d1;
+  color: var(--console-muted);
   font-family: inherit;
   font-weight: 650;
   cursor: pointer;
@@ -342,21 +471,21 @@ h1, #status {
 }
 
 .planet-trade-actions button[aria-pressed="true"] {
-  border-color: #edbd7c;
-  color: #ffe1b5;
+  border-color: var(--console-accent);
+  color: var(--console-accent);
 }
 
 .market-categories:not([hidden]) { margin: 0 0 .8rem; gap: .35rem; }
 .market-categories button {
   min-height: 40px;
   padding: .34rem .65rem;
-  border: 1px solid #b9a88735;
+  border: 1px solid var(--console-edge);
   border-radius: 3px;
   font-size: .81rem;
 }
 
-.market-categories button[aria-pressed="true"] { background: #ecbd7d; color: #26190e; border-color: transparent; }
-.market-categories button:hover:not([aria-pressed="true"]) { border-color: #edbd7c; }
+.market-categories button[aria-pressed="true"] { background: var(--console-accent); color: #0b252c; border-color: transparent; }
+.market-categories button:hover:not([aria-pressed="true"]) { border-color: var(--console-accent); }
 .market-content { overflow-y: auto; padding: 1rem clamp(.75rem, 3vw, 1.6rem); }
 #planet-market-items {
   display: grid;
@@ -364,8 +493,8 @@ h1, #status {
   gap: 1px;
   margin: 0;
   padding: 0;
-  border: 1px solid #a5b7cf2d;
-  background: #a5b7cf2d;
+  border: 1px solid var(--console-edge);
+  background: var(--console-edge);
   list-style: none;
 }
 
@@ -376,18 +505,18 @@ h1, #status {
   gap: .65rem;
   min-height: 58px;
   padding: .35rem .55rem;
-  background: #1b2634;
+  background: var(--console-control);
 }
 
-.market-item-icon { display: grid; place-items: center; width: 44px; aspect-ratio: 1; background: #131c28; }
+.market-item-icon { display: grid; place-items: center; width: 44px; aspect-ratio: 1; background: var(--console-panel); }
 #planet-market-items strong, #planet-market-items small { display: block; }
 #planet-market-items strong { font-size: .88rem; }
-#planet-market-items small { margin-top: .18rem; color: #bac7d6; font-size: .73rem; }
-.market-item-count { color: #efcf9d; font-variant-numeric: tabular-nums; font-size: .83rem; }
+#planet-market-items small { margin-top: .18rem; color: var(--console-muted); font-size: .73rem; }
+.market-item-count { color: var(--console-text); font-variant-numeric: tabular-nums; font-size: .83rem; }
 .market-footer {
-  border-top: 1px solid #b9a88733;
+  border-top: 1px solid var(--console-edge);
   padding: .7rem clamp(.75rem, 3vw, 1.6rem);
-  color: #b9b6b0;
+  color: var(--console-muted);
   font-size: .76rem;
 }
 
@@ -395,11 +524,9 @@ h1, #status {
 @media (max-height: 420px) {
   .planet-dock-header { margin-bottom: .75rem; }
   .planet-dock-header h2 { font-size: 2.6rem; }
-  .planet-surface-panel:has(.planet-dock-drawer:not([hidden])) { transform: translateY(-2rem); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .planet-actions button { transition: none; }
 }
 
 @keyframes landing-zoom {
@@ -430,9 +557,9 @@ h1, #status {
   z-index: 1;
   width: min(168px, 32vw);
   height: auto;
-  border-radius: 8px;
-  outline: 1px solid #91a7d46b;
-  background: #080f20e6;
+  border-radius: var(--console-radius);
+  outline: 1px solid var(--console-edge);
+  background: var(--console-panel);
   cursor: crosshair;
 }
 
@@ -445,10 +572,10 @@ h1, #status {
   z-index: 2;
   max-width: min(15rem, calc(100vw - 24px));
   padding: 0.35rem 0.55rem;
-  border: 1px solid #82b5da80;
-  border-radius: 6px;
-  background: #081223f2;
-  color: #e4f6ff;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: var(--console-text);
   font-size: 0.8125rem;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -456,11 +583,11 @@ h1, #status {
 }
 
 #inventory-toggle,
-#inventory button:not(.inventory-item) {
-  border: 1px solid #86a4db66;
-  border-radius: 7px;
-  background: #14223c;
-  color: #eef6ff;
+#inventory :is(.inventory-header, .inventory-layout) button:not(.inventory-item) {
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-control);
+  color: var(--console-text);
   padding: 0.55rem 0.8rem;
   font: inherit;
   font-size: 0.875rem;
@@ -485,8 +612,8 @@ h1, #status {
 }
 
 #inventory-toggle:hover, #inventory-toggle:focus-visible {
-  border-color: #80d9f4;
-  background: #1e3655;
+  border-color: var(--console-accent);
+  background: var(--console-hover);
 }
 
 .cargo-icon {
@@ -551,15 +678,88 @@ h1, #status {
   width: min(720px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
   padding: clamp(14px, 3vw, 24px);
-  border: 1px solid #698bc47a;
-  border-radius: 14px;
-  background: linear-gradient(140deg, #172846, #0b1425 60%);
-  color: #edf5ff;
-  box-shadow: 0 28px 90px #000a;
+  border: 1px solid var(--console-edge);
+  border-top-color: #68b6c1;
+  border-radius: var(--console-radius);
+  background: var(--console-surface);
+  color: var(--console-text);
+  box-shadow: 0 28px 90px #000c, 0 0 26px #72d8e91f;
 }
 
 #inventory::backdrop {
   background: #030711bd;
+}
+
+#inventory.dock-services {
+  width: min(920px, calc(100vw - 24px));
+  height: min(47rem, calc(100dvh - 24px));
+}
+
+#inventory.dock-services::backdrop {
+  backdrop-filter: blur(6px);
+}
+
+.dock-tabs:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: 12px;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-edge);
+}
+
+.dock-tabs button {
+  min-height: 44px;
+  padding: .4rem .25rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: var(--console-control);
+  color: var(--console-muted);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.dock-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--console-accent);
+  background: var(--console-panel);
+  color: var(--console-accent);
+}
+
+.dock-tabs button:hover { color: var(--console-text); }
+
+.dock-tabs button[data-quest-alert] {
+  position: relative;
+  padding-inline: 1.35rem;
+  border-bottom-color: var(--console-credit);
+  color: var(--console-credit);
+  background-color: #392819;
+  box-shadow: inset 0 0 0 1px #eaaa4c99;
+}
+
+.dock-tabs button[data-quest-alert]::after {
+  position: absolute;
+  top: calc(50% - 4px);
+  right: .65rem;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--console-credit);
+  box-shadow: 0 0 0 2px #f1ae5560, 0 0 8px #ffb343;
+  content: "";
+  animation: active-contract-pulse 1.35s ease-in-out infinite;
+}
+
+@keyframes active-contract-pulse {
+  50% {
+    transform: scale(1.35);
+    box-shadow: 0 0 0 5px #f1ae5540, 0 0 16px 3px #ffb343;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-tabs button[data-quest-alert]::after { animation: none; }
 }
 
 .inventory-header,
@@ -571,8 +771,48 @@ h1, #status {
 }
 
 .inventory-header {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--console-edge);
 }
+
+.inventory-header h2 {
+  color: var(--console-accent);
+  font-family: var(--console-type);
+  font-size: clamp(1rem, 3.3vw, 1.45rem);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.inventory-header .credit-balance {
+  padding: 4px 8px;
+  border: 1px solid #b4885555;
+  border-radius: 3px;
+  background: #241c13;
+}
+
+#inventory :is(.inventory-header, .inventory-layout) button:not(.inventory-item) {
+  border-color: #456871;
+  border-radius: 3px;
+  background: var(--console-control);
+}
+
+#inventory :is(.inventory-header, .inventory-layout) button:not(.inventory-item):not(:disabled):hover {
+  border-color: var(--console-accent);
+  background: var(--console-hover);
+}
+
+#inventory #dock-launch:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  border-color: var(--console-accent);
+  background: var(--console-accent);
+  color: #0b252c;
+  font-weight: 700;
+}
+
+#inventory #dock-launch:hover:not(:disabled) { background: #b3f4f6; }
 
 .inventory-header h2,
 .inventory-layout h3,
@@ -581,21 +821,73 @@ h1, #status {
 }
 
 .inventory-layout h3 {
+  color: #d1e7eb;
   font-size: 1rem;
+  letter-spacing: .025em;
 }
 
-.inventory-layout {
+.inventory-layout:not([hidden]) {
   display: grid;
   gap: 12px;
 }
 
+#inventory:has(.hangar-fleet:not([hidden])) {
+  width: min(920px, calc(100vw - 24px));
+}
+
+.hangar-fleet ul {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#inventory .hangar-fleet button {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding-inline: 6px;
+  text-align: left;
+}
+
+.hangar-ship-icon {
+  display: block;
+  object-fit: contain;
+}
+
+#inventory .hangar-fleet button[aria-current="true"] {
+  border-color: #79dce5;
+  background: #16323b;
+  opacity: 1;
+}
+
+.hangar-fleet small {
+  display: block;
+  margin-top: 3px;
+  color: #a9b9d5;
+}
+
+@media (min-width: 701px) {
+  .inventory-layout:has(.hangar-fleet:not([hidden])) {
+    grid-template-columns: 165px minmax(0, 1fr);
+  }
+
+  .hangar-fleet:not([hidden]) {
+    grid-row: span 2;
+  }
+}
+
 .ship-panel,
-.cargo-panel {
+.cargo-panel,
+.hangar-fleet {
   min-width: 0;
   padding: clamp(10px, 2vw, 16px);
-  border: 1px solid #7594d34d;
-  border-radius: 10px;
-  background: #090f1ed1;
+  border: 1px solid var(--console-edge);
+  border-radius: 4px;
+  background: var(--console-panel);
 }
 
 .ship-brief {
@@ -614,8 +906,8 @@ h1, #status {
 .ship-stats div {
   min-width: 0;
   padding: 5px 8px;
-  border-left: 2px solid #6f9fd077;
-  background: #19284480;
+  border-left: 2px solid #58a6aa;
+  background: #142930;
 }
 
 .ship-stats dt,
@@ -628,13 +920,14 @@ h1, #status {
   margin: 2px 0 0;
   color: #f0f7ff;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .ship-schematic {
   position: relative;
   display: grid;
   grid-template-columns: minmax(75px, 1fr) minmax(110px, 2.25fr) minmax(75px, 1fr);
-  grid-template-rows: auto repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
   align-items: center;
   gap: 8px 14px;
   margin-top: 10px;
@@ -645,7 +938,7 @@ h1, #status {
   position: relative;
   display: grid;
   place-items: center;
-  grid-area: 2 / 2 / 5 / 3;
+  grid-area: 1 / 2 / 4 / 3;
   width: min(100%, 226px);
   aspect-ratio: 1;
   justify-self: center;
@@ -656,13 +949,13 @@ h1, #status {
   position: absolute;
   inset: 7%;
   z-index: -1;
-  border: 1px solid #6287b96b;
+  border: 1px solid #74d3d48a;
   border-radius: 50%;
   background:
-    repeating-linear-gradient(0deg, #527ba825 0 1px, transparent 1px 16px),
-    repeating-linear-gradient(90deg, #527ba825 0 1px, transparent 1px 16px),
-    radial-gradient(circle, #243c6466, #15294380 58%, #0c192d);
-  box-shadow: inset 0 0 0 6px #0c172e99, 0 0 22px #477fb328;
+    repeating-linear-gradient(0deg, #78d4d525 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(90deg, #78d4d525 0 1px, transparent 1px 16px),
+    radial-gradient(circle, #284e56, #132f38 58%, #0b1c23);
+  box-shadow: inset 0 0 0 6px #0b182099, 0 0 24px #55cfd22d;
   content: "";
 }
 
@@ -682,24 +975,43 @@ h1, #status {
   width: var(--inventory-cell-size);
   height: var(--inventory-cell-size);
   aspect-ratio: 1;
-  border: 1px solid #7095cb99;
-  border-radius: 7px;
-  background: radial-gradient(ellipse at top, #28406a, #12223b 74%);
+  border: 1px solid #527985;
+  border-radius: 4px;
+  background: linear-gradient(150deg, #203d47, #101e26 74%);
 }
 
-.ship-slot[data-slot="weapon-left"] { grid-area: 2 / 1;
+.ship-slot[data-slot="weapon-left"] { grid-area: 1 / 1;
 }
 
-.ship-slot[data-slot="weapon-right"] { grid-area: 2 / 3;
+.ship-slot[data-slot="weapon-right"] { grid-area: 1 / 3;
 }
 
-.ship-slot[data-slot="engine"] { grid-area: 3 / 1;
+.ship-slot[data-slot="engine"] { grid-area: 2 / 1;
 }
 
-.ship-slot[data-slot="shield"] { grid-area: 3 / 3;
+.ship-slot[data-slot="shield"] { grid-area: 2 / 3;
 }
 
-.ship-slot[data-slot="module"] { grid-area: 4 / 1;
+.ship-slot[data-slot="module"] { grid-area: 3 / 1;
+}
+
+.ship-slot[data-slot="weapon-nose"] { grid-area: 4 / 2;
+  justify-self: center;
+}
+
+.ship-schematic:has([data-slot="weapon-right"]) .ship-slot[data-slot="weapon-nose"] {
+  grid-area: 3 / 3;
+  justify-self: start;
+}
+
+.ship-schematic:not(:has([data-slot="weapon-right"])) .ship-slot[data-slot="weapon-nose"]::after {
+  top: auto;
+  bottom: 100%;
+  right: 50%;
+  width: 0;
+  height: 8px;
+  border: 0;
+  border-left: 1px dashed #79a7d081;
 }
 
 .ship-slot[data-slot="weapon-left"],
@@ -747,15 +1059,19 @@ h1, #status {
   margin: 12px auto;
 }
 
+.cargo-grid:has(.cargo-cell:nth-child(4):last-child) {
+  grid-template-columns: repeat(4, var(--inventory-cell-size));
+}
+
 .cargo-cell {
   box-sizing: border-box;
   width: var(--inventory-cell-size);
   height: var(--inventory-cell-size);
   aspect-ratio: 1;
   min-width: 0;
-  border: 1px solid #6585bd49;
-  border-radius: 6px;
-  background: #141e32;
+  border: 1px solid #34535d;
+  border-radius: 4px;
+  background: #101f27;
 }
 
 .inventory-item {
@@ -765,8 +1081,8 @@ h1, #status {
   height: 100%;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 5px;
-  background: #233c60;
+  border-radius: 3px;
+  background: #1b333e;
   color: #bceaff;
   font: inherit;
   cursor: pointer;
@@ -798,9 +1114,9 @@ h1, #status {
   gap: 10px;
   width: min(248px, calc(100vw - 16px));
   padding: 12px 38px 12px 12px;
-  border: 1px solid #73a3cc9e;
-  border-radius: 9px;
-  background: #101e34;
+  border: 1px solid #619da8;
+  border-radius: 4px;
+  background: #10232b;
   box-shadow: 0 6px 25px #000b;
   font-size: 0.875rem;
 }
@@ -877,6 +1193,11 @@ h1, #status {
 }
 
 @media (max-width: 620px) {
+  .inventory-header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
   .ship-schematic {
     grid-template-columns: minmax(62px, 1fr) minmax(82px, 1.6fr) minmax(62px, 1fr);
     column-gap: 7px;
@@ -932,14 +1253,17 @@ h1, #status {
   z-index: 1;
   width: fit-content;
   margin: 0.4rem 0 0;
-  color: #adbedc;
+  padding: .28rem .50rem;
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: var(--console-muted);
   font-size: 0.75rem;
   pointer-events: none;
 }
 
 #target-status {
-  color: #bcecff;
-  text-shadow: 0 1px 4px #000;
+  border-left: 2px solid var(--console-accent);
+  color: var(--console-accent);
 }
 
 #object-health:not([hidden]) {
@@ -957,23 +1281,13 @@ h1, #status {
   background: url("./starter-laser-icon.webp") center / contain no-repeat;
 }
 
+.lumena-freight-icon {
+  background: url("./lumena-freight-icon.webp") center / contain no-repeat;
+}
+
 .engine-icon {
   background-position: center;
   background-size: contain;
-}
-
-.ship-slot[data-slot="weapon-nose"] {
-  grid-area: 1 / 2;
-  justify-self: center;
-}
-
-.ship-slot[data-slot="weapon-nose"]::after {
-  top: 100%;
-  right: 50%;
-  width: 0;
-  height: 9px;
-  border: 0;
-  border-left: 1px dashed #79a7d081;
 }
 
 #inventory-ship-render {

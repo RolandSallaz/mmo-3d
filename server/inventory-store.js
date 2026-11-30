@@ -1,5 +1,7 @@
 import { Pool } from "pg";
-import { createInventory, upgradeInventory, moveInventoryItem } from "./inventory.js";
+import {
+  acceptFirstDelivery, completeFirstDelivery, createInventory, moveInventoryItem, switchInventoryShip, upgradeInventory,
+} from "./inventory.js";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("Set DATABASE_URL before starting the game server.");
@@ -27,16 +29,35 @@ export async function loadCharacter(characterId, nickname) {
   const { rows: [row] } = await pool.query(
     "SELECT nickname FROM player_inventory WHERE character_id = $1", [characterId],
   );
-  return { nickname: row.nickname, equipment: state.equipment, revision: state.revision, shipModel: state.shipModel };
+  const { equipment, revision, shipModel, activeShipId } = state;
+  return { nickname: row.nickname, equipment, revision, shipModel, activeShipId };
 }
+
+function inventorySnapshot(inventory, revision) {
+  return { ...inventory, revision, ownedShips: inventory.ownedShips.map(({ id, model }) => ({ id, model })) };
+}
+
 export async function getInventory(characterId) {
   const { rows: [row] } = await pool.query(
     "SELECT inventory, revision FROM player_inventory WHERE character_id = $1", [characterId],
   );
-  return { ...row.inventory, revision: row.revision };
+  return inventorySnapshot(row.inventory, row.revision);
 }
 
-export async function applyInventoryMove(characterId, message) {
+export function applyInventoryMove(characterId, message) {
+  return updateInventory(characterId, message, (inventory) =>
+    moveInventoryItem(inventory, message.source, message.destination));
+}
+
+export function selectInventoryShip(characterId, message) {
+  return updateInventory(characterId, message, (inventory) => switchInventoryShip(inventory, message.shipId));
+}
+
+export function updateFirstDelivery(characterId, message, destination) {
+  return updateInventory(characterId, message, destination === "planet" ? acceptFirstDelivery : completeFirstDelivery);
+}
+
+async function updateInventory(characterId, message, change) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -45,9 +66,10 @@ export async function applyInventoryMove(characterId, message) {
     );
     const { inventory } = row;
     let { revision } = row;
-    const moved = message?.revision === revision && moveInventoryItem(inventory, message.source, message.destination);
     const upgraded = upgradeInventory(inventory);
-    if (moved || upgraded) {
+    const changed = !upgraded && message?.revision === revision && change(inventory);
+    if (changed || upgraded) {
+      if (changed) upgradeInventory(inventory);
       revision++;
       await client.query(
         "UPDATE player_inventory SET inventory = $2, revision = $3 WHERE character_id = $1",
@@ -55,7 +77,7 @@ export async function applyInventoryMove(characterId, message) {
       );
     }
     await client.query("COMMIT");
-    return { ...inventory, revision };
+    return inventorySnapshot(inventory, revision);
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

@@ -1,4 +1,4 @@
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial } from "three";
+import { BoxGeometry, CylinderGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, Vector2 } from "three";
 import { WEAPON_MODELS } from "../shared/equipment.js";
 import { MISSILE_TUBES, WEAPON_BARREL_HEIGHT, WEAPON_BARREL_REACH } from "../shared/ship-geometry.js";
 
@@ -26,11 +26,38 @@ export function createShipWeaponModels() {
     box(socket, metal, [0.075, 0.07, 0.43], [side * 0.2, 0.115, 0]);
   }
 
+  const bellySocket = new Group();
+  box(bellySocket, casing, [0.28, 0.21, 0.37], [0, 0.48, 0.15]);
+  box(bellySocket, metal, [0.42, 0.085, 0.43], [0, 0.55, 0.15]);
+  for (const x of [-0.14, 0.14]) {
+    box(bellySocket, inset, [0.06, 0.13, 0.27], [x, 0.445, 0.10]);
+  }
+
   const weapons = {};
   for (const [id, model] of Object.entries(WEAPON_MODELS)) {
     const turret = new Group();
     const glow = new MeshStandardMaterial({ color: model.color, emissive: model.color, emissiveIntensity: 0.85 });
     const reach = WEAPON_BARREL_REACH[id];
+    if (id === "starterLaser") {
+      const profile = [
+        [0, -0.16], [0.095, -0.16], [0.12, -0.11], [0.12, 0.10], [0.09, 0.15],
+        [0.069, 0.18], [0.069, 0.43], [0.088, 0.47], [0.088, reach - 0.03],
+        [0.074, reach], [0.049, reach], [0.049, reach - 0.07], [0, reach - 0.07],
+      ];
+      const barrel = new Mesh(new LatheGeometry(profile.map(([r, z]) => new Vector2(r, z)), 16), metal);
+      barrel.rotation.x = -Math.PI / 2;
+      barrel.position.y = WEAPON_BARREL_HEIGHT;
+      turret.add(barrel);
+      box(turret, casing, [0.19, 0.10, 0.28], [0, 0.22, 0.02]);
+      for (const x of [-0.113, 0.113]) {
+        box(turret, inset, [0.035, 0.11, 0.24], [x, 0.34, 0.025]);
+        box(turret, glow, [0.012, 0.022, 0.075], [x * 1.16, 0.355, 0.025]);
+      }
+      for (const z of [0.23, 0.29, 0.35]) cylinder(turret, casing, 0.08, z, z + 0.025);
+      cylinder(turret, glow, 0.036, reach - 0.069, reach - 0.06);
+      weapons[id] = turret;
+      continue;
+    }
     box(turret, metal, [0.35, 0.19, 0.43], [0, 0.2, 0.025]);
     if (id === "missile") {
       box(turret, casing, [0.56, 0.39, 0.63], [0, 0.34, -0.32]);
@@ -39,15 +66,6 @@ export function createShipWeaponModels() {
         cylinder(turret, inset, 0.056, reach - 0.018, reach + 0.003, x, y);
         cylinder(turret, glow, 0.022, reach - 0.02, reach + 0.005, x, y);
       }
-      weapons[id] = turret;
-      continue;
-    }
-    if (id === "starterLaser") {
-      box(turret, casing, [0.23, 0.17, 0.30], [0, 0.33, 0.005]);
-      box(turret, glow, [0.08, 0.028, 0.13], [0, 0.42, -0.01]);
-      cylinder(turret, metal, 0.065, 0.10, reach - 0.09);
-      cylinder(turret, casing, 0.086, reach - 0.11, reach - 0.01);
-      cylinder(turret, glow, 0.047, reach - 0.05, reach);
       weapons[id] = turret;
       continue;
     }
@@ -67,5 +85,5 @@ export function createShipWeaponModels() {
     cylinder(turret, glow, 0.077, reach - 0.08, reach);
     weapons[id] = turret;
   }
-  return { socket, weapons };
+  return { socket, bellySocket, weapons };
 }

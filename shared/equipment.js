@@ -1,8 +1,7 @@
 const BASE_SPEED = 220;
-export const STARTER_ENGINE = "engine20";
 
 const ENGINE_TIERS = [
-  [STARTER_ENGINE, "Импульс ИД‑20", 20, "#5dbcff", "#d9f4ff"],
+  ["engine20", "Импульс ИД‑20", 20, "#5dbcff", "#d9f4ff"],
   ["engine30", "Факел ИД‑30", 30, "#59d6f5", "#c8fcff"],
   ["engine40", "Стриж ИД‑40", 40, "#46dfbc", "#d4fff1"],
   ["engine50", "Комета ИД‑50", 50, "#91e56e", "#ebffce"],

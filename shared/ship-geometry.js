@@ -13,7 +13,7 @@ export const WEAPON_BARREL_REACH = { starterLaser: 0.62, pulse: 0.78, ion: 0.91,
 export const MISSILE_TUBES = [[-0.18, 0.27], [-0.09, 0.43], [0, 0.27], [0.09, 0.43], [0.18, 0.27]];
 
 export function weaponMount(shipModel, slotIndex) {
-  if (shipModel === "capsule" && slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.56, z: -1.25 };
+  if (shipModel === "capsule" && slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.89, z: -1.01 };
   if (slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.57, z: -1.65 };
   const side = slotIndex === 0 ? -1 : 1;
   return shipModel === "pirate"

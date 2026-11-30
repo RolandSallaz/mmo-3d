@@ -1,10 +1,12 @@
 import {
-  DirectionalLight, Group, HemisphereLight, OrthographicCamera, Scene, WebGLRenderer,
+  Box3, DirectionalLight, Group, HemisphereLight, OrthographicCamera, Scene, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import modelUrl from "./spaceship.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
 import meteoriteUrl from "./small-meteorite.glb?url";
+import stationUrl from "./lumena-freight-station.glb?url";
 
 import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount } from "../shared/ship-geometry.js";
 
@@ -15,7 +17,7 @@ import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
 
-export async function createShipRenderer(spriteSize, { includeMeteorite = false } = {}) {
+export async function createShipRenderer(spriteSize, { includeWorldModels = false, cameraHeight = 9.87 } = {}) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("webgl2", {
     alpha: true,
@@ -24,18 +26,26 @@ export async function createShipRenderer(spriteSize, { includeMeteorite = false 
   });
   if (!context) return null;
 
-  const loader = new GLTFLoader();
-  const [civilian, pirate, meteorite] = await Promise.all([
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const [civilian, pirate, meteorite, station] = await Promise.all([
     loader.loadAsync(modelUrl),
     loader.loadAsync(pirateUrl),
-    includeMeteorite ? loader.loadAsync(meteoriteUrl) : null,
+    includeWorldModels ? loader.loadAsync(meteoriteUrl) : null,
+    includeWorldModels ? loader.loadAsync(stationUrl) : null,
   ]);
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
   const scene = new Scene();
   const rocks = [];
+  const stationModel = station?.scene;
+  const stationTop = stationModel ? new Box3().setFromObject(stationModel).max.y : 0;
+  if (stationModel) {
+    stationModel.visible = false;
+    stationModel.rotation.y = -.35;
+    scene.add(stationModel);
+  }
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1500);
-  camera.position.set(0, 9.87 * 60, 8 * 60);
+  camera.position.set(0, cameraHeight * 60, 8 * 60);
   camera.lookAt(0, 0, 0);
   scene.add(new HemisphereLight(0xd7e5ff, 0x34415d, 1.8));
 
@@ -62,7 +72,7 @@ export async function createShipRenderer(spriteSize, { includeMeteorite = false 
   let dirty = true;
   canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
 
-  return (entries, width, height, ratio, time, missiles = [], meteors = []) => {
+  return (entries, width, height, ratio, time, missiles = [], meteors = [], stationEntry) => {
     if (context.isContextLost()) return null;
 
     const pixelsX = Math.max(1, Math.round(width * ratio));
@@ -88,7 +98,7 @@ export async function createShipRenderer(spriteSize, { includeMeteorite = false 
       const group = new Group();
       const attitude = new Group();
       const hull = new Group();
-      const mounts = WEAPON_MOUNTS.map(() => weaponModels.socket.clone());
+      const mounts = WEAPON_MOUNTS.map(() => new Group());
       const jets = engineEffects.create();
       attitude.add(hull, jets, ...mounts);
       group.add(attitude);
@@ -130,6 +140,11 @@ export async function createShipRenderer(spriteSize, { includeMeteorite = false 
           const { x, y, z } = weaponMount(entry.sprite.model, slotIndex);
           mount.position.set(x, y, z);
           mount.visible = !isCapsule || slotIndex === 2;
+          const socket = mount.getObjectByName("socket");
+          if (socket) mount.remove(socket);
+          const replacement = (isCapsule ? weaponModels.bellySocket : weaponModels.socket).clone();
+          replacement.name = "socket";
+          mount.add(replacement);
         }
         instance.source = source;
         dirty = true;
@@ -166,6 +181,19 @@ export async function createShipRenderer(spriteSize, { includeMeteorite = false 
     }
 
     if (updateMissiles(missiles, width, height)) dirty = true;
+    if (stationModel) {
+      if (stationModel.visible !== Boolean(stationEntry)) dirty = true;
+      stationModel.visible = Boolean(stationEntry);
+      if (stationEntry) {
+        const scale = stationEntry.radius * units / 6.4;
+        const elevation = -1.8 - stationTop * scale;
+        // Shift along the camera axis to keep the lowered model aligned with its map position.
+        stationModel.position.set((stationEntry.x - width / 2) * units, elevation,
+          (stationEntry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y);
+        stationModel.scale.setScalar(scale);
+        dirty = true;
+      }
+    }
     if (meteorite) {
       while (rocks.length < meteors.length) {
         const rock = meteorite.scene.clone();

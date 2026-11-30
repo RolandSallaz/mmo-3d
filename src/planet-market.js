@@ -12,21 +12,14 @@ function itemDetail(item) {
 }
 
 export function setupPlanetMarket(requestInventory) {
-  const trade = document.querySelector("#planet-trade");
-  const quests = document.querySelector("#planet-quests");
-  const questBoard = document.querySelector("#planet-quest-board");
   const buy = document.querySelector("#planet-buy");
   const sell = document.querySelector("#planet-sell");
-  const panel = document.querySelector("#planet-market");
   const title = document.querySelector("#planet-market-title");
   const status = document.querySelector("#planet-market-status");
-  const credits = document.querySelector("#market-credits");
   const list = document.querySelector("#planet-market-items");
   const categories = document.querySelector("#market-categories");
   const categoryButtons = [...categories.querySelectorAll("button")];
-  const close = document.querySelector("#planet-market-close");
   let mode;
-  let section;
   let category = "weapon";
 
   function showItems(items) {
@@ -76,26 +69,6 @@ export function setupPlanetMarket(requestInventory) {
     }
   }
 
-  function open(nextSection) {
-    section = section === nextSection ? undefined : nextSection;
-    if (section === "trade" && !panel.open) panel.showModal();
-    if (section !== "trade" && panel.open) panel.close();
-    questBoard.hidden = section !== "quests";
-    trade.setAttribute("aria-expanded", String(section === "trade"));
-    quests.setAttribute("aria-expanded", String(section === "quests"));
-    show(section === "trade" ? "buy" : undefined);
-    if (section === "trade") {
-      credits.textContent = "Кредиты: —";
-      requestInventory();
-    }
-  }
-
-  trade.addEventListener("click", () => open("trade"));
-  quests.addEventListener("click", () => open("quests"));
-  close.addEventListener("click", () => open(undefined));
-  panel.addEventListener("close", () => {
-    if (!panel.open && section === "trade") open(undefined);
-  });
   for (const button of categoryButtons) {
     button.addEventListener("click", () => {
       category = button.dataset.marketCategory;
@@ -105,17 +78,17 @@ export function setupPlanetMarket(requestInventory) {
   }
   buy.addEventListener("click", () => show("buy"));
   sell.addEventListener("click", () => show("sell"));
+  show("buy");
 
   return {
-    close: () => open(undefined),
-    update({ cargo, credits: balance }) {
-      credits.textContent = `Кредиты: ${Number.isInteger(balance) ? balance.toLocaleString("ru-RU") : "—"}`;
+    update({ cargo }) {
       if (mode !== "sell") return;
       const quantities = new Map();
       for (const id of cargo) {
-        if (id && Object.hasOwn(ITEMS, id)) quantities.set(id, (quantities.get(id) ?? 0) + 1);
+        if (!id || !Object.hasOwn(ITEMS, id) || ITEMS[id].questItem) continue;
+        quantities.set(id, (quantities.get(id) ?? 0) + 1);
       }
-      status.textContent = quantities.size ? "" : "Грузовой отсек пуст.";
+      status.textContent = quantities.size ? "" : "Нет предметов для продажи.";
       showItems([...quantities]);
     },
     showError(message) {

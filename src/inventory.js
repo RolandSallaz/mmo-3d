@@ -1,4 +1,5 @@
 import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { getShipSpeed } from "../shared/flight.js";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
 import {
@@ -20,6 +21,7 @@ export function itemIcon(item) {
     icon.style.backgroundImage = `url("${engineIcon}")`;
   }
   if (item === "starterLaser") icon.classList.add("starter-laser-icon");
+  if (model?.icon === "lumena-freight") icon.classList.add("lumena-freight-icon");
   icon.setAttribute("aria-hidden", "true");
   if (!engineIcon && item !== "missile" && item !== "starterLaser") {
     icon.style.backgroundPosition = `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%`;
@@ -30,29 +32,60 @@ export function itemIcon(item) {
 export function setupInventory(beforeOpen, onSnapshot, onError) {
   const toggle = document.querySelector("#inventory-toggle");
   const dialog = document.querySelector("#inventory");
+  const dialogTitle = dialog.querySelector("#inventory-title");
+  const closeForm = dialog.querySelector("#inventory-close");
+  const launch = dialog.querySelector("#dock-launch");
+  const dockTabs = dialog.querySelector("#dock-tabs");
+  const tabs = [...dockTabs.querySelectorAll('[role="tab"]')];
+  const panels = tabs.map(tab => dialog.querySelector(`#${tab.getAttribute("aria-controls")}`));
+  const hangarPanel = dialog.querySelector("#dock-hangar");
+  let activeTab = 0;
+  const fleet = dialog.querySelector("#hangar-fleet");
+  const shipList = dialog.querySelector("#hangar-ships");
   const credits = dialog.querySelector("#inventory-credits");
   const pilot = dialog.querySelector("#inventory-pilot");
   const preview = dialog.querySelector("#inventory-ship-render");
   const previewImage = dialog.querySelector(".ship-preview");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let previewRenderer;
   let previewVersion = 0;
+  let previewFrame = 0;
+  let previewStartedAt = 0;
+
+  function stopShipPreview() {
+    previewVersion++;
+    cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+  }
 
   async function showShipPreview({ equipment, shipModel }) {
-    const version = ++previewVersion;
+    stopShipPreview();
+    const version = previewVersion;
     try {
-      previewRenderer ??= import("./ship-model.js").then(({ createShipRenderer }) => createShipRenderer(218));
+      previewRenderer ??= import("./ship-model.js")
+        .then(({ createShipRenderer }) => createShipRenderer(218, { cameraHeight: 8 }));
       const render = await previewRenderer;
-      if (!render || version !== previewVersion || !dialog.open) return;
+      if (!render || version !== previewVersion || !dialog.open || hangarPanel.hidden) return;
       const sprite = { heading: 0, model: shipModel };
       for (const { id, field } of WEAPON_MOUNTS) sprite[field] = equipment[id];
-      const source = render([{ x: 120, y: 120, sprite }], 240, 240, 1.5);
-      if (!source) return;
       const canvas = preview.getContext("2d");
-      canvas.clearRect(0, 0, 240, 240);
-      canvas.drawImage(source, 0, 0, 240, 240);
-      preview.hidden = false;
-      previewImage.hidden = true;
+      const entries = [{ x: 120, y: 120, sprite }];
+      function draw(time) {
+        previewFrame = 0;
+        if (!dialog.open || version !== previewVersion || hangarPanel.hidden) return;
+        sprite.heading = reducedMotion.matches ? 0 : ((time - previewStartedAt) / 10_000 % 1) * 2 * Math.PI;
+        const source = render(entries, 240, 240, 1.5);
+        preview.hidden = !source;
+        previewImage.hidden = Boolean(source);
+        if (source) {
+          canvas.clearRect(0, 0, 240, 240);
+          canvas.drawImage(source, 0, 0, 240, 240);
+        }
+        if (!reducedMotion.matches) previewFrame = requestAnimationFrame(draw);
+      }
+      draw(performance.now());
     } catch {
+      if (version !== previewVersion) return;
       preview.hidden = true;
       previewImage.hidden = false;
     }
@@ -76,18 +109,56 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   dialog.append(ghost);
 
   const shipSpeed = dialog.querySelector("#ship-speed");
-  const shipTurn = dialog.querySelector("#ship-turn-speed");
 
   let room;
   let inventory;
   let selection;
   let pending = false;
+
+  function shipName(model) {
+    return model === STARTER_HULL ? "Кедр К‑1" : "Лёгкий разведчик";
+  }
+
+  function renderFleet() {
+    shipList.replaceChildren(...(inventory?.ownedShips ?? []).map(({ id, model }) => {
+      const row = document.createElement("li");
+      const active = id === inventory.activeShipId;
+      const button = document.createElement("button");
+      button.type = "button";
+      const icon = document.createElement("img");
+      icon.className = "hangar-ship-icon";
+      icon.src = model === STARTER_HULL ? capsuleProfileUrl : scoutProfileUrl;
+      icon.alt = "";
+      icon.width = 36;
+      icon.height = 36;
+      const caption = document.createElement("span");
+      caption.textContent = shipName(model);
+      button.append(icon, caption);
+      button.disabled = active || pending;
+      if (active) {
+        button.setAttribute("aria-current", "true");
+        const label = document.createElement("small");
+        label.textContent = "Активный";
+        caption.append(label);
+      }
+      button.addEventListener("click", () => {
+        if (!room || pending) return;
+        pending = true;
+        clearSelection();
+        for (const option of shipList.querySelectorAll("button")) option.disabled = true;
+        room.send("hangar:select", { shipId: id, revision: inventory.revision });
+      });
+      row.append(button);
+      return row;
+    }));
+  }
   let drag;
   let dropSlot;
   let ignoreClick = false;
   const itemButtons = new Map();
   const dropTargets = new Map();
   const positions = new WeakMap();
+  let inspectedItem;
 
   function setPosition(element, position) {
     element.dataset.inventorySlot = "";
@@ -96,7 +167,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   }
 
   function showSelection() {
-    const item = ITEMS[inventoryItemAt(inventory, selection)];
+    const item = ITEMS[inspectedItem?.id ?? inventoryItemAt(inventory, selection)];
     const destination = defaultInventoryDestination(inventory, selection);
     for (const [position, button] of itemButtons) {
       button.setAttribute("aria-pressed", String(position === selection));
@@ -116,14 +187,14 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       weaponRange.textContent = `${item.range} ед.`;
       weaponCooldown.textContent = `${formatSeconds.format(item.cooldown / 1000)} с`;
     }
-    action.hidden = !item || (typeof selection === "number" && !item.slot);
+    action.hidden = Boolean(inspectedItem) || !item || (typeof selection === "number" && !item.slot);
     action.disabled = pending || destination === undefined;
     action.textContent = typeof selection === "number" ? "Установить" : "Снять в грузовой отсек";
     if (!itemMenu.hidden) positionItemMenu();
   }
 
   function positionItemMenu() {
-    const button = itemButtons.get(selection);
+    const button = inspectedItem?.button ?? itemButtons.get(selection);
     if (!button) {
       itemMenu.hidden = true;
       return;
@@ -148,6 +219,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   }
   function closeItemMenu() {
     itemMenu.hidden = true;
+    inspectedItem?.button.setAttribute("aria-expanded", "false");
+    inspectedItem = undefined;
   }
 
   function clearSelection(blur = false) {
@@ -157,11 +230,15 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     showSelection();
   }
 
-  dialog.querySelector("#item-menu-close").addEventListener("click", () => clearSelection(true));
+  dialog.querySelector("#item-menu-close").addEventListener("click", () => {
+    const anchor = inspectedItem?.button;
+    clearSelection(true);
+    anchor?.focus();
+  });
   dialog.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || itemMenu.hidden) return;
     event.preventDefault();
-    const anchor = itemButtons.get(selection);
+    const anchor = inspectedItem?.button ?? itemButtons.get(selection);
     clearSelection();
     anchor?.focus();
   });
@@ -211,18 +288,18 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   function render(snapshot) {
     cancelDrag();
     inventory = snapshot;
-    credits.textContent = `Кредиты: ${Number.isInteger(snapshot.credits) ? snapshot.credits.toLocaleString("ru-RU") : "—"}`;
-    if (dialog.open) void showShipPreview(inventory);
+    credits.textContent = Number.isInteger(snapshot.credits) ? snapshot.credits.toLocaleString("ru-RU") : "—";
+    if (dialog.open && !hangarPanel.hidden) void showShipPreview(inventory);
     const capsule = inventory.shipModel === STARTER_HULL;
-    const name = capsule ? "Стартовая капсула" : "Лёгкий разведчик";
+    const name = shipName(inventory.shipModel);
     dialog.querySelector("#ship-title").textContent = name;
     previewImage.src = capsule ? capsuleProfileUrl : scoutProfileUrl;
     previewImage.alt = name;
     dialog.querySelector("#ship-hull").textContent = String(capsule ? STARTER_HP : 100);
     const engine = engineModel(inventory.equipment.engine);
-    shipSpeed.textContent = `${engine.speed} ед/с`;
-    shipTurn.textContent = `${Math.round(engine.turnSpeed * 180 / Math.PI)}°/с`;
+    shipSpeed.textContent = `${getShipSpeed(inventory.shipModel, engine.speed)} ед/с`;
     pending = false;
+    if (!fleet.hidden) renderFleet();
     itemButtons.clear();
     dropTargets.clear();
     slots.replaceChildren(...inventorySlots(inventory).map(({ id, name, icon }) => {
@@ -242,7 +319,9 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       if (itemId) cell.append(itemButton(index, itemId, ITEMS[itemId].name));
       return cell;
     }));
-    count.textContent = `${inventory.cargo.filter(Boolean).length} / ${inventory.cargo.length}`;
+    const stored = inventory.storedCargo?.length ?? 0;
+    count.textContent = `${inventory.cargo.filter(Boolean).length} / ${inventory.cargo.length}` +
+      (stored ? ` · В резерве: ${stored}` : "");
     showSelection();
   }
 
@@ -315,7 +394,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       event.stopImmediatePropagation();
       return;
     }
-    if (!event.target.closest(".inventory-item, #item-menu") &&
+    if (!event.target.closest(".inventory-item, .quest-item, #item-menu") &&
         (selection !== undefined || !itemMenu.hidden)) clearSelection(event.detail > 0);
   }, true);
   for (const type of ["pointercancel", "lostpointercapture"]) {
@@ -325,44 +404,111 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     });
   }
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    stopShipPreview();
     cancelDrag();
     clearSelection();
   });
+  dialog.addEventListener("cancel", (event) => {
+    if (dialog.classList.contains("dock-services")) event.preventDefault();
+  });
 
-  toggle.addEventListener("click", () => {
-    if (!room) return;
+  function selectTab(index, focus = false) {
+    activeTab = index;
+    cancelDrag();
+    clearSelection();
+    for (const [tabIndex, tab] of tabs.entries()) {
+      const selected = tabIndex === index;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panels[tabIndex].hidden = !selected;
+    }
+    if (hangarPanel.hidden) stopShipPreview();
+    else if (dialog.open && inventory) void showShipPreview(inventory);
+    if (focus) tabs[index].focus();
+  }
+
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => selectTab(index, true));
+  }
+  dockTabs.addEventListener("keydown", (event) => {
+    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!direction && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const last = tabs.length - 1;
+    selectTab(event.key === "Home" ? 0 : event.key === "End" ? last : (activeTab + direction + tabs.length) % tabs.length, true);
+  });
+
+  function openDialog(destination) {
+    if (!room || dialog.open) return;
     beforeOpen();
     selection = undefined;
     showSelection();
+    const services = Boolean(destination);
+    const atStation = destination === "freight-station";
+    dialogTitle.textContent = atStation ? "Грузовая станция Люмены" : services ? "Космопорт Люмены" : "Инвентарь";
+    dockTabs.hidden = !services;
+    closeForm.hidden = services;
+    launch.hidden = !services;
+    launch.querySelector("#dock-launch-label").textContent = atStation ? "Отстыковаться" : "Взлететь";
+    dialog.classList.toggle("dock-services", services);
+    fleet.hidden = !services;
+    if (services) {
+      hangarPanel.setAttribute("role", "tabpanel");
+      hangarPanel.setAttribute("aria-labelledby", "dock-tab-hangar");
+      selectTab(activeTab);
+    } else {
+      hangarPanel.removeAttribute("role");
+      hangarPanel.removeAttribute("aria-labelledby");
+      for (const panel of panels) panel.hidden = panel !== hangarPanel;
+    }
+    if (!fleet.hidden) renderFleet();
     dialog.showModal();
+    previewStartedAt = performance.now();
+    if (inventory && !hangarPanel.hidden) void showShipPreview(inventory);
+    if (services) tabs[activeTab].focus();
     room.send("inventory:get");
-  });
+  }
+
+  toggle.addEventListener("click", () => openDialog());
 
   action.addEventListener("click", () => moveItem(selection));
 
   return {
+    inspectItem(id, button) {
+      const alreadyOpen = inspectedItem?.button === button;
+      clearSelection();
+      if (alreadyOpen) return;
+      inspectedItem = { id, button };
+      button.setAttribute("aria-expanded", "true");
+      itemMenu.hidden = false;
+      showSelection();
+    },
+    openServices: openDialog,
+    close: () => dialog.close(),
     bind(nextRoom) {
       room = nextRoom;
       toggle.hidden = true;
       dialog.close();
-      previewVersion++;
+      stopShipPreview();
       preview.hidden = true;
       previewImage.hidden = false;
       cancelDrag();
       inventory = undefined;
-      credits.textContent = "Кредиты: —";
+      credits.textContent = "—";
       selection = undefined;
       pending = false;
       itemButtons.clear();
       dropTargets.clear();
       slots.replaceChildren();
       grid.replaceChildren();
+      shipList.replaceChildren();
       count.textContent = "";
       if (!room) return;
 
       const boundRoom = room;
       room.onMessage("inventory:state", (snapshot) => {
-        if (room !== boundRoom) return;
+        if (room !== boundRoom || snapshot.revision < inventory?.revision) return;
         render(snapshot);
         onSnapshot(snapshot);
       });
@@ -370,6 +516,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
         if (room !== boundRoom) return;
         onError(message);
         pending = false;
+        if (!fleet.hidden) renderFleet();
         showSelection();
         weaponStats.hidden = true;
         title.textContent = "Инвентарь";

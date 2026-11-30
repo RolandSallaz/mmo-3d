@@ -1,6 +1,11 @@
 import { engineModel } from "./equipment.js";
+import { STARTER_HULL } from "./inventory.js";
 
 export const FLIGHT_TICK_MS = 1000 / 30;
+
+export function getShipSpeed(model, engineSpeed) {
+  return model === STARTER_HULL ? engineSpeed - 160 : engineSpeed;
+}
 
 function headingDifference(from, to) {
   const difference = to - from;
@@ -17,7 +22,7 @@ export function advanceFlight(ship, destination, seconds, worldSize) {
   const turnLimit = engine.turnSpeed * seconds;
   const steering = Math.max(-turnLimit, Math.min(turnLimit, turn));
   const aligned = Math.abs(turn) <= turnLimit;
-  const step = engine.speed * seconds;
+  const step = getShipSpeed(ship.model, engine.speed) * seconds;
 
   if (distance < 0.08 || (aligned && distance <= step)) {
     if (distance >= 0.08) ship.heading = heading;

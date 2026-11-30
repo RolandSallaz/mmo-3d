@@ -1,5 +1,6 @@
 export const WORLD_SIZE = 655_360;
 export const PLANET_RADIUS = 144;
+export const FREIGHT_STATION_RADIUS = 78;
 export const SUN_RADIUS = 700;
 export const SUN_HEAT_RADIUS = 930;
 export const PLANET_ORBIT_RADIUS = 4_100;
@@ -19,5 +20,13 @@ export function planetPosition(worldSize, elapsedMs) {
   return {
     x: sun.x + Math.cos(angle) * PLANET_ORBIT_RADIUS,
     y: sun.y + Math.sin(angle) * PLANET_ORBIT_RADIUS,
+  };
+}
+
+export function freightStationPosition(planet, sun) {
+  const offset = 460 / PLANET_ORBIT_RADIUS;
+  return {
+    x: planet.x + (planet.x - sun.x) * offset,
+    y: planet.y + (planet.y - sun.y) * offset,
   };
 }

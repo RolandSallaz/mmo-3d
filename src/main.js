@@ -8,13 +8,17 @@ import { interpolateMotion, MOTION_BUFFER_MS, sampleMotion } from "./motion.js";
 import { drawMeteoriteBreakups, drawMeteoriteWake } from "./meteorite-effect.js";
 import { setupInventory } from "./inventory.js";
 import { setupPlanetMarket } from "./planet-market.js";
+import { setupFirstDelivery } from "./first-delivery.js";
 import { addDamageNumber, drawDamageNumbers } from "./damage-numbers.js";
 import { createGameAudio } from "./game-audio.js";
 import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
 import spaceshipUrl from "./spaceship.webp";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import pirateAtlasUrl from "./pirate-directions.webp";
-import { PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, planetPosition, sunPosition } from "../shared/world.js";
+import {
+  FREIGHT_STATION_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS,
+  freightStationPosition, planetPosition, sunPosition,
+} from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import shipFrames from "./ship-frames.json";
 import planetUrl from "./spawn-planet.webp";
@@ -27,7 +31,8 @@ const status = document.querySelector("#status");
 const world = document.querySelector("#world");
 const landingTransition = document.querySelector("#landing-transition");
 const planetSurface = document.querySelector("#planet-surface");
-const launchButton = document.querySelector("#planet-launch");
+const launchButton = document.querySelector("#dock-launch");
+const stationDock = document.querySelector("#station-dock");
 const objectTooltip = document.querySelector("#object-tooltip");
 const objectName = document.querySelector("#object-name");
 const objectHealth = document.querySelector("#object-health");
@@ -102,7 +107,7 @@ let renderPlanet;
 let renderShipModels;
 
 import("./ship-model.js")
-  .then(({ createShipRenderer }) => createShipRenderer(SHIP_SIZE, { includeMeteorite: true }))
+  .then(({ createShipRenderer }) => createShipRenderer(SHIP_SIZE, { includeWorldModels: true }))
   .then((renderer) => {
     renderShipModels = renderer;
     if (renderer && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
@@ -128,10 +133,20 @@ function currentPlanet(time) {
   return planetPosition(worldSize, elapsed);
 }
 const market = setupPlanetMarket(() => activeRoom?.send("inventory:get"));
+const delivery = setupFirstDelivery(
+  (type, message) => activeRoom?.send(type, message),
+  (item, button) => inventoryPanel.inspectItem(item, button),
+);
 const inventoryPanel = setupInventory(() => {
   stopSteering();
   clearHover();
-}, market.update, market.showError);
+}, (snapshot) => {
+  market.update(snapshot);
+  delivery.update(snapshot);
+}, (message) => {
+  market.showError(message);
+  delivery.showError(message);
+});
 let flightRoute = [];
 let solarHitAt = -Infinity;
 const damageNumbers = [];
@@ -173,9 +188,15 @@ function shipAt(x, y) {
 }
 
 function celestialTargets(time) {
+  const planet = currentPlanet(time);
+  const sun = sunPosition(worldSize);
   return [
-    { ...currentPlanet(time), id: "planet", radius: PLANET_RADIUS, label: "Люмена · Дружелюбная" },
-    { ...sunPosition(worldSize), id: "sun", radius: SUN_RADIUS, label: "Веспар", description: "Опасная зона · тепловой урон" },
+    { ...planet, id: "planet", radius: PLANET_RADIUS, label: "Люмена · Дружелюбная" },
+    { ...sun, id: "sun", radius: SUN_RADIUS, label: "Веспар", description: "Опасная зона · тепловой урон" },
+    {
+      ...freightStationPosition(planet, sun), id: "freight-station",
+      radius: FREIGHT_STATION_RADIUS, label: "Грузовая станция Люмены",
+    },
   ];
 }
 
@@ -232,13 +253,21 @@ function isCombatTarget(target) {
   return Boolean(target?.ship && !target.ship.local && target.ship.owner !== activeRoom?.sessionId);
 }
 
-function showPlanetPhase(phase) {
+function showDockPhase(phase, destination) {
   const landed = phase === "landed";
   const landing = phase === "landing";
-  const opening = landed && planetSurface.hidden;
-  const closing = !landed && !planetSurface.hidden;
+  const atStation = destination === "freight-station";
+  const panel = atStation ? stationDock : planetSurface;
+  const opening = landed && panel.hidden;
+  const leavingDock = !landed && (!planetSurface.hidden || !stationDock.hidden);
+  landingTransition.classList.toggle("station-approach", atStation);
+  if (landing && landingTransition.hidden) {
+    landingTransition.querySelector("p").textContent =
+      atStation ? "Стыковка с грузовой станцией" : "Вход в атмосферу Люмены";
+  }
   landingTransition.hidden = !landing;
-  planetSurface.hidden = !landed;
+  planetSurface.hidden = !landed || atStation;
+  stationDock.hidden = !landed || !atStation;
   world.hidden = landed;
   world.classList.toggle("landing-zoom", landing);
   minimap.hidden = landing || landed;
@@ -255,18 +284,16 @@ function showPlanetPhase(phase) {
   }
   if (opening) {
     launchButton.disabled = false;
-    launchButton.focus();
+    delivery.setDock(atStation);
+    inventoryPanel.openServices(destination);
   }
-  if (closing) {
-    market.close();
-    if (document.activeElement === launchButton) launchButton.blur();
-  }
+  if (leavingDock) inventoryPanel.close();
 }
 
 launchButton.addEventListener("click", () => {
   if (localSprite?.landing !== "landed") return;
   launchButton.disabled = true;
-  activeRoom?.send("planet:launch");
+  activeRoom?.send(localSprite.dockTarget === "freight-station" ? "station:launch" : "planet:launch");
 });
 
 function selectTarget(id) {
@@ -341,6 +368,7 @@ world.addEventListener("pointerdown", (event) => {
   if (target && !event.shiftKey) {
     selectTarget(target.id);
     if (target.id === "planet") activeRoom.send("planet:land");
+    if (target.id === "freight-station") activeRoom.send("station:dock");
     return;
   }
 
@@ -413,7 +441,7 @@ minimap.addEventListener("click", (event) => {
   );
 });
 
-function drawMinimap(viewWidth, viewHeight, planetX, planetY, sun, missileRange, time) {
+function drawMinimap(viewWidth, viewHeight, planetX, planetY, sun, station, missileRange, time) {
   if (mapBounds && mapZoom === cameraZoom && mapMissileRange === missileRange && time - lastMapDraw < 33) return;
   lastMapDraw = time;
   mapZoom = cameraZoom;
@@ -451,6 +479,8 @@ function drawMinimap(viewWidth, viewHeight, planetX, planetY, sun, missileRange,
   mapContext.beginPath();
   mapContext.arc((planetX - left) * scale, (planetY - top) * scale, Math.max(2, PLANET_RADIUS * scale), 0, Math.PI * 2);
   mapContext.fill();
+  mapContext.fillStyle = "#71e4ff";
+  mapContext.fillRect((station.x - left) * scale - 3, (station.y - top) * scale - 3, 6, 6);
   mapContext.fillStyle = "#baaa97";
   for (const rock of meteoriteSprites.values()) {
     mapContext.fillRect((rock.x - left) * scale - 1.5, (rock.y - top) * scale - 1.5, 3, 3);
@@ -568,7 +598,7 @@ function drawWorld(time) {
   }
 
   const bodies = celestialTargets(time);
-  const [planetTarget, sun] = bodies;
+  const [planetTarget, sun, station] = bodies;
   const sunX = centerX + sun.x - localSprite.x;
   const sunY = centerY + sun.y - localSprite.y;
   const glowRadius = SUN_RADIUS * SUN_GLOW_SCALE;
@@ -597,12 +627,12 @@ function drawWorld(time) {
   const showRanges = isCombatTarget(target);
   const missileRange = showRanges && !target.ship.missile &&
     WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;
-  drawMinimap(width, height, planetX, planetY, sun, missileRange, time);
+  drawMinimap(width, height, planetX, planetY, sun, station, missileRange, time);
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
-  drawFlightPath(centerX, centerY);
   context.font = "13px system-ui";
   context.textAlign = "center";
-  if (drawShips(time, width, height, ratio)) animating = true;
+  if (drawShips(time, width, height, ratio, station)) animating = true;
+  drawFlightPath(centerX, centerY);
   if (!target) selectionId = undefined;
   targetStatus.hidden = !target;
   if (target) {
@@ -672,7 +702,10 @@ function drawFlightPath(centerX, centerY) {
   if (!waypoint) return;
   const destination = flightRoute.at(-1);
 
-  const path = { x: localSprite.x, y: localSprite.y, heading: localSprite.heading, engineModel: localSprite.engineModel };
+  const path = {
+    x: localSprite.x, y: localSprite.y, heading: localSprite.heading,
+    engineModel: localSprite.engineModel, model: localSprite.model,
+  };
   const originX = centerX - path.x;
   const originY = centerY - path.y;
   context.save();
@@ -736,7 +769,7 @@ function copyHull(sprite, ship) {
   for (const { field } of WEAPON_MOUNTS) sprite[field] = ship[field];
 }
 
-function drawShips(time, width, height, ratio) {
+function drawShips(time, width, height, ratio, station) {
   const entries = [];
   const firingAt = new Map();
   for (const shot of laserEffects) {
@@ -781,7 +814,12 @@ function drawShips(time, width, height, ratio) {
   }
   const rockBreaking = drawMeteoriteBreakups(context, meteoriteImpacts, meteors, width, height,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time);
-  const models = renderShipModels?.(entries, width, height, ratio, time, projectiles, meteors);
+  const stationX = width / 2 + station.x - localSprite.x;
+  const stationY = height / 2 + station.y - localSprite.y;
+  const r = station.radius;
+  const visibleStation = stationX >= -r && stationY >= -r && stationX <= width + r && stationY <= height + r;
+  const models = renderShipModels?.(entries, width, height, ratio, time, projectiles, meteors,
+    visibleStation ? { x: stationX, y: stationY, radius: r } : undefined);
   if (!models) for (const meteor of meteors) drawMeteoriteFallback(meteor, time);
 
   for (const { sprite, x, y, aim } of entries) {
@@ -828,6 +866,18 @@ function drawShips(time, width, height, ratio) {
     }
   }
   if (models) context.drawImage(models, 0, 0, width, height);
+  if (visibleStation) {
+    if (!models) {
+      context.fillStyle = "#7b879e";
+      context.fillRect(stationX - 48, stationY - 21, 96, 42);
+      context.fillStyle = "#243c61";
+      context.fillRect(stationX - 70, stationY - 14, 140, 12);
+      context.fillStyle = "#ffbf64";
+      context.fillRect(stationX - 22, stationY + 6, 44, 15);
+    }
+    context.fillStyle = "#a8ebff";
+    context.fillText(station.label, stationX, stationY + r + 15);
+  }
 
   const lasersVisible = drawLaserShots(context, laserEffects, width / 2 - localSprite.x,
     height / 2 - localSprite.y, time, (shot) => {
@@ -860,7 +910,8 @@ function drawShips(time, width, height, ratio) {
   }
   const missilesVisible = drawMissiles(context, missileSprites, missileImpacts, width, height,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time, !models);
-  return meteors.length > 0 || rockBreaking || showShield || lasersVisible || missilesVisible || entries.some(({ sprite }) => sprite.model !== "pirate");
+  return visibleStation || meteors.length > 0 || rockBreaking || showShield || lasersVisible || missilesVisible ||
+    entries.some(({ sprite }) => sprite.model !== "pirate");
 }
 
 function drawMeteoriteFallback({ x, y, radius, rotation }, time) {
@@ -887,11 +938,12 @@ function drawMeteoriteFallback({ x, y, radius, rotation }, time) {
 }
 
 window.render_game_to_text = () => JSON.stringify({
-  mode: !planetSurface.hidden ? "planet" : world.hidden ? "menu" : "world",
+  mode: !stationDock.hidden ? "station" : !planetSurface.hidden ? "planet" : world.hidden ? "menu" : "world",
   coordinates: "Origin at top left, x right, y down",
   worldSize,
   sun: worldSize ? sunPosition(worldSize) : undefined,
   planet: worldSize ? currentPlanet(performance.now()) : undefined,
+  freightStation: worldSize ? celestialTargets(performance.now())[2] : undefined,
   meteorites: [...meteoriteSprites.values()],
   flightDestination: flightRoute.at(-1),
   flightRoute,
@@ -1112,13 +1164,15 @@ async function connect(nickname, reconnectionToken) {
         }
         sprite.attackTarget = player.attackTarget;
         sprite.landing = player.landing;
+        sprite.dockTarget = player.dockTarget;
       }
       const hull = `Прочность ${localPlayer.hp}/${localPlayer.maxHp} · Щит ${Math.ceil(localPlayer.shield)}/${localPlayer.maxShield}`;
       const sun = sunPosition(worldSize);
       const overheating = Math.hypot(localPlayer.x - sun.x, localPlayer.y - sun.y) < SUN_HEAT_RADIUS;
+      const approachStatus = localPlayer.dockTarget === "freight-station" ? " · Курс на станцию" : " · Курс на Люмену";
       const statusText = `${localPlayer.nickname} · ${hull} · Игроков: ${visiblePlayers.size}` +
         (localPlayer.hp ? (overheating ? " · Перегрев" : "") : " · Восстановление…") +
-        (localPlayer.landing === "approach" ? " · Курс на Люмену" : "");
+        (localPlayer.landing === "approach" ? approachStatus : "");
       if (status.textContent !== statusText) status.textContent = statusText;
       if (!localPlayer.hp) {
         stopSteering();
@@ -1126,7 +1180,7 @@ async function connect(nickname, reconnectionToken) {
         selectionId = undefined;
       }
       inventoryPanel.setPilot(localPlayer.nickname);
-      showPlanetPhase(localPlayer.landing);
+      showDockPhase(localPlayer.landing, localPlayer.dockTarget);
       audioButton.hidden = false;
       gameAudio.setInGame(true);
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
@@ -1145,7 +1199,7 @@ async function connect(nickname, reconnectionToken) {
       status.textContent = "Соединение закрыто.";
       world.hidden = true;
       planetSurface.hidden = true;
-      market.close();
+      stationDock.hidden = true;
       landingTransition.hidden = true;
       world.classList.remove("landing-zoom");
       clearHover();
@@ -1157,6 +1211,7 @@ async function connect(nickname, reconnectionToken) {
       solarHitAt = -Infinity;
       damageNumbers.length = 0;
       inventoryPanel.bind(null);
+      delivery.update(undefined);
       cancelAnimationFrame(frame);
       frame = 0;
       visiblePlayers.clear();

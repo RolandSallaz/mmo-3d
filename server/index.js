@@ -10,9 +10,14 @@ import { MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment
 import { STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
 import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
-import { PLANET_RADIUS, SUN_HEAT_RADIUS, WORLD_SIZE, meteoritePosition, planetPosition, sunPosition } from "../shared/world.js";
+import {
+  FREIGHT_STATION_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, WORLD_SIZE,
+  freightStationPosition, meteoritePosition, planetPosition, sunPosition,
+} from "../shared/world.js";
 
-import { applyInventoryMove, getInventory, initializeInventoryStore, loadCharacter } from "./inventory-store.js";
+import {
+  applyInventoryMove, getInventory, initializeInventoryStore, loadCharacter, selectInventoryShip, updateFirstDelivery,
+} from "./inventory-store.js";
 
 const SUN = sunPosition(WORLD_SIZE);
 const METEORITE_CENTER = meteoritePosition(WORLD_SIZE);
@@ -39,7 +44,7 @@ function placePirate(pirate, angle, planet) {
   pirate.heading = Math.atan2(-sin, -cos);
 }
 const WEAPON_SLOTS = Object.fromEntries(WEAPON_MOUNTS.map(({ field }) => [field, "string"]));
-const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", model: "string" });
+const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string" });
 const TestShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS });
 const Missile = schema({ x: "float32", y: "float32", heading: "float32", hp: "uint8", owner: "string" });
 const Meteorite = schema({ x: "float32", y: "float32", radius: "float32", vx: "float32", vy: "float32", hp: "uint8", maxHp: "uint8" });
@@ -55,21 +60,30 @@ const spawnPoints = Array.from({ length: 36 }, (_, index) => {
 
 const activeLoadouts = new Map();
 
-function updateLoadout(characterId, { equipment, revision }) {
+function updateLoadout(characterId, { equipment, revision, shipModel, activeShipId }) {
   const loadout = activeLoadouts.get(characterId);
   if (!loadout) return;
   if (revision >= loadout.revision) {
     loadout.revision = revision;
+    loadout.shipModel = shipModel ?? "";
+    loadout.activeShipId = activeShipId;
     loadout.engineModel = equipment.engine ?? "";
     loadout.shieldModel = equipment.shield ?? "";
     for (const { id, field } of WEAPON_MOUNTS) loadout[field] = equipment[id] ?? "";
   }
   for (const player of loadout.players) {
+    const switched = loadout.shipIds.get(player) !== loadout.activeShipId;
+    if (switched) {
+      loadout.shipIds.set(player, loadout.activeShipId);
+      player.model = loadout.shipModel;
+      player.maxHp = player.model === STARTER_HULL ? STARTER_HP : PLAYER_HP;
+      player.hp = player.maxHp;
+    }
     player.engineModel = loadout.engineModel;
     player.shieldModel = loadout.shieldModel;
     for (const { field } of WEAPON_MOUNTS) player[field] = loadout[field];
     player.maxShield = SHIELD_MODELS[loadout.shieldModel]?.capacity ?? 0;
-    player.shield = Math.min(player.shield, player.maxShield);
+    player.shield = switched ? player.maxShield : Math.min(player.shield, player.maxShield);
   }
 }
 
@@ -114,6 +128,38 @@ class WorldRoom extends Room {
       sendInventory(client, () => getInventory(client.auth.characterId)));
     this.onMessage("inventory:move", (client, message) =>
       sendInventory(client, () => applyInventoryMove(client.auth.characterId, message)));
+    this.onMessage("hangar:select", async (client, message) => {
+      const player = this.state.players.get(client.sessionId);
+      const { characterId } = client.auth;
+      const loadout = activeLoadouts.get(characterId);
+      if (!player?.online || player.landing !== "landed" || loadout.players.size !== 1 || loadout.dockAction) {
+        client.send("inventory:error", "Смена корабля доступна после посадки в одной игровой сессии.");
+        return;
+      }
+      loadout.dockAction = sendInventory(client, () => selectInventoryShip(characterId, message));
+      try {
+        await loadout.dockAction;
+      } finally {
+        loadout.dockAction = undefined;
+      }
+    });
+    const firstDelivery = (destination) => async (client, message) => {
+      const player = this.state.players.get(client.sessionId);
+      const { characterId } = client.auth;
+      const loadout = activeLoadouts.get(characterId);
+      if (!player?.online || player.landing !== "landed" || player.dockTarget !== destination || loadout.dockAction) {
+        client.send("inventory:error", "Действие доступно только после посадки в пункте назначения.");
+        return;
+      }
+      loadout.dockAction = sendInventory(client, () => updateFirstDelivery(characterId, message, destination));
+      try {
+        await loadout.dockAction;
+      } finally {
+        loadout.dockAction = undefined;
+      }
+    };
+    this.onMessage("quest:accept", firstDelivery("planet"));
+    this.onMessage("quest:deliver", firstDelivery("freight-station"));
     this.onMessage("attack", (client, targetId) => {
       const player = this.state.players.get(client.sessionId);
       if (!player?.online || !player.hp || player.landing) return;
@@ -134,31 +180,42 @@ class WorldRoom extends Room {
 
       this.approaches.delete(client.sessionId);
       player.landing = "";
+      player.dockTarget = "";
       const direct = destination.direct === true;
       const route = planFlight(player, { x, y }, WORLD_SIZE, direct);
       this.destinations.set(client.sessionId, { route, direct });
       client.send("flight:route", route);
     });
-    this.onMessage("planet:land", (client) => {
+    const beginApproach = (client, target) => {
       const player = this.state.players.get(client.sessionId);
-      if (!player?.online || !player.hp || player.landing) return;
+      if (!player?.online || !player.hp || (player.landing && player.landing !== "approach")) return;
+      if (player.dockTarget === target) return;
       this.destinations.delete(client.sessionId);
       player.attackTarget = "";
       player.landing = "approach";
+      player.dockTarget = target;
       this.approaches.set(client.sessionId, { route: [], refreshAt: 0 });
-    });
-    this.onMessage("planet:launch", (client) => {
+    };
+    const launch = async (client, target) => {
+      const dockAction = activeLoadouts.get(client.auth.characterId)?.dockAction;
+      if (dockAction) await dockAction;
       const player = this.state.players.get(client.sessionId);
-      if (!player?.online || player.landing !== "landed") return;
-      const planet = planetPosition(WORLD_SIZE, performance.now() - orbitStartedAt);
-      const dx = planet.x - SUN.x;
-      const dy = planet.y - SUN.y;
+      if (!player?.online || player.landing !== "landed" || player.dockTarget !== target) return;
+      const dock = this.dockPosition(target);
+      const clearance = target === "freight-station" ? FREIGHT_STATION_RADIUS + 42 : 190;
+      const dx = dock.x - SUN.x;
+      const dy = dock.y - SUN.y;
       const distance = Math.hypot(dx, dy);
-      player.x = planet.x + dx * 190 / distance;
-      player.y = planet.y + dy * 190 / distance;
+      player.x = dock.x + dx * clearance / distance;
+      player.y = dock.y + dy * clearance / distance;
       player.heading = Math.atan2(dx, -dy);
       player.landing = "";
-    });
+      player.dockTarget = "";
+    };
+    this.onMessage("planet:land", (client) => beginApproach(client, "planet"));
+    this.onMessage("station:dock", (client) => beginApproach(client, "freight-station"));
+    this.onMessage("planet:launch", (client) => launch(client, "planet"));
+    this.onMessage("station:launch", (client) => launch(client, "freight-station"));
 
     this.setSimulationInterval((deltaMs) => {
       const previousPositions = new Map();
@@ -184,7 +241,7 @@ class WorldRoom extends Room {
       this.updateMissiles(seconds, now);
       for (const client of this.clients) {
         const player = this.state.players.get(client.sessionId);
-        if (player?.landing === "approach" && player.hp) this.approachPlanet(client, player, seconds, now);
+        if (player?.landing === "approach" && player.hp) this.approachDock(client, player, seconds, now);
         if (player?.landing === "landing" || player?.landing === "landed") continue;
         if (player?.online && player.hp && this.applySolarDamage(player, client, now)) continue;
         if (player?.online && player.hp && player.attackTarget) {
@@ -251,13 +308,17 @@ class WorldRoom extends Room {
     }
   }
 
-  approachPlanet(client, player, seconds, now) {
+  dockPosition(target) {
+    return target === "freight-station" ? freightStationPosition(this.planet, SUN) : this.planet;
+  }
+
+  approachDock(client, player, seconds, now) {
     const approach = this.approaches.get(client.sessionId);
     if (!approach) return;
-    const planet = planetPosition(WORLD_SIZE, now - orbitStartedAt);
-    const distance = Math.hypot(player.x - planet.x, player.y - planet.y);
+    const dock = this.dockPosition(player.dockTarget);
+    const distance = Math.hypot(player.x - dock.x, player.y - dock.y);
     if (distance <= 10) {
-      Object.assign(player, planet);
+      Object.assign(player, dock);
       player.landing = "landing";
       this.approaches.delete(client.sessionId);
       client.send("flight:route", []);
@@ -267,7 +328,7 @@ class WorldRoom extends Room {
       return;
     }
     if (!approach.route.length || now >= approach.refreshAt) {
-      approach.route = planFlight(player, planet, WORLD_SIZE);
+      approach.route = planFlight(player, dock, WORLD_SIZE);
       approach.refreshAt = now + (distance < 100 ? 250 : 700);
       client.send("flight:route", approach.route);
     }
@@ -417,6 +478,7 @@ class WorldRoom extends Room {
       this.destinations.delete(id);
       this.approaches.delete(id);
       ship.landing = "";
+      ship.dockTarget = "";
       ship.attackTarget = "";
     }
     this.clock.setTimeout(() => {
@@ -457,11 +519,11 @@ class WorldRoom extends Room {
     const { nickname, characterId, shipModel } = auth;
     const hp = shipModel === STARTER_HULL ? STARTER_HP : PLAYER_HP;
     const player = new Player({
-      nickname, ...this.findSpawn(), heading: 0, online: true, attackTarget: "",
+      nickname, ...this.planet, heading: 0, online: true, attackTarget: "", landing: "landed", dockTarget: "planet",
       hp, maxHp: hp, shield: 0, maxShield: 0, model: shipModel ?? "",
     });
     if (!activeLoadouts.has(characterId)) {
-      activeLoadouts.set(characterId, { revision: -1, players: new Set() });
+      activeLoadouts.set(characterId, { revision: -1, players: new Set(), shipIds: new WeakMap() });
     }
     activeLoadouts.get(characterId).players.add(player);
     updateLoadout(characterId, auth);
@@ -476,7 +538,10 @@ class WorldRoom extends Room {
     if (player) {
       player.online = false;
       player.attackTarget = "";
-      if (player.landing === "approach") player.landing = "";
+      if (player.landing === "approach") {
+        player.landing = "";
+        player.dockTarget = "";
+      }
     }
     this.allowReconnection(client, 120);
   }

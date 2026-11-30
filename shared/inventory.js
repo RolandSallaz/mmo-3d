@@ -1,8 +1,12 @@
 import { ENGINE_MODELS, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "./equipment.js";
 
 export const CARGO_SIZE = 24;
+export const STARTER_CARGO_SIZE = 4;
 export const STARTER_HULL = "capsule";
 export const STARTER_HP = 20;
+export const DELIVERY_CARGO = "lumenaFreight";
+export const DELIVERY_REWARD = 150;
+export const DELIVERY_REWARD_WEAPON = "starterLaser";
 
 export const SHIP_SLOTS = [
   { id: "engine", type: "engine", name: "Двигатель", icon: "engine" },
@@ -20,6 +24,10 @@ export const ITEMS = {
   shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
   alloy: { name: "Титановый сплав", description: "Материал для ремонта и производства." },
+  [DELIVERY_CARGO]: {
+    name: "Груз Люмены", icon: "lumena-freight", questItem: true,
+    description: "Квестовый контейнер. Сдаётся на грузовой станции Люмены.",
+  },
   pulse: { ...LASER_MODELS.pulse, slot: "weapon", description: "Импульсная лазерная пушка." },
   starterLaser: { ...LASER_MODELS.starterLaser, slot: "weapon", description: "Лёгкий лазер для стартовой капсулы." },
   ion: { ...LASER_MODELS.ion, slot: "weapon", description: "Фиолетовый дальнобойный лазер." },
@@ -43,7 +51,8 @@ export function inventoryItemAt(inventory, position) {
 }
 
 function fits(inventory, position, item) {
-  return Number.isInteger(position) || item === null || shipSlot(inventory, position)?.type === ITEMS[item]?.slot;
+  return Number.isInteger(position) || item === null ||
+    (!ITEMS[item]?.questItem && shipSlot(inventory, position)?.type === ITEMS[item]?.slot);
 }
 
 export function canMoveInventoryItem(inventory, source, destination) {

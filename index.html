@@ -24,10 +24,77 @@
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
           <h2 id="inventory-title">Инвентарь</h2>
-              <span id="inventory-credits" class="credit-balance">Кредиты: —</span>
-          <form method="dialog"><button type="submit" autofocus>Закрыть</button></form>
+          <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
+          <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
+          <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
         </header>
-        <div class="inventory-layout">
+        <div id="dock-tabs" class="dock-tabs" role="tablist" aria-label="Разделы космопорта" hidden>
+          <button id="dock-tab-trade" type="button" role="tab" aria-controls="planet-market" aria-selected="false" tabindex="-1">Торговля</button>
+          <button id="dock-tab-quests" type="button" role="tab" aria-controls="planet-quest-board" aria-selected="false" tabindex="-1">Квесты</button>
+          <button id="dock-tab-hangar" type="button" role="tab" aria-controls="dock-hangar" aria-selected="false" tabindex="-1">Ангар</button>
+        </div>
+        <section id="planet-market" role="tabpanel" aria-labelledby="dock-tab-trade" hidden>
+          <div class="planet-trade-actions" aria-label="Раздел торговли">
+            <button id="planet-buy" type="button" aria-pressed="true">Купить</button>
+            <button id="planet-sell" type="button" aria-pressed="false">Продать</button>
+          </div>
+          <div class="market-content">
+            <div class="market-toolbar">
+              <h4 id="planet-market-title"></h4>
+            </div>
+            <div id="market-categories" class="market-categories" aria-label="Тип предметов">
+              <button type="button" data-market-category="weapon" aria-pressed="true">Оружие</button>
+              <button type="button" data-market-category="engine" aria-pressed="false">Двигатели</button>
+              <button type="button" data-market-category="equipment" aria-pressed="false">Оборудование</button>
+            </div>
+            <p id="planet-market-status" role="status"></p>
+            <ul id="planet-market-items"></ul>
+          </div>
+          <footer class="market-footer">Сделки пока недоступны.</footer>
+        </section>
+        <section id="planet-quest-board" role="tabpanel" aria-labelledby="dock-tab-quests" hidden>
+          <div class="quest-layout">
+            <ul class="quest-list" aria-label="Контракты">
+              <li aria-current="true">
+                <strong>Первая доставка</strong>
+                <span id="delivery-quest-state" class="quest-state"></span>
+              </li>
+            </ul>
+            <article class="quest-detail" aria-labelledby="delivery-quest-title">
+              <h4 id="delivery-quest-title">Первая доставка</h4>
+              <p>Заберите контейнер в космопорту Люмены и сдайте его на грузовой станции.</p>
+              <ol class="quest-route" aria-label="Маршрут">
+                <li>Космопорт Люмены</li>
+                <li>Грузовая станция Люмены</li>
+              </ol>
+              <dl class="quest-details">
+                <div>
+                  <dt>Груз</dt>
+                  <dd>
+                    <button id="delivery-cargo-item" class="quest-item" type="button" aria-controls="item-menu" aria-expanded="false"></button>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Награда</dt>
+                  <dd class="quest-rewards">
+                    <span id="delivery-reward" class="credit-balance" title="Кредиты"></span>
+                    <button id="delivery-reward-weapon" class="quest-item" type="button" aria-controls="item-menu" aria-expanded="false"></button>
+                  </dd>
+                </div>
+              </dl>
+              <footer class="quest-footer">
+                <p id="delivery-status" role="status"></p>
+                <button id="delivery-accept" class="console-action" type="button" disabled>Принять</button>
+                <button id="delivery-submit" class="console-action" type="button" disabled hidden>Сдать груз</button>
+              </footer>
+            </article>
+          </div>
+        </section>
+        <div id="dock-hangar" class="inventory-layout">
+          <section id="hangar-fleet" class="hangar-fleet" aria-labelledby="hangar-fleet-title" hidden>
+            <h3 id="hangar-fleet-title">Мои корабли</h3>
+            <ul id="hangar-ships"></ul>
+          </section>
           <section class="ship-panel" aria-labelledby="ship-title">
             <div class="ship-brief">
               <h3 id="ship-title">Лёгкий разведчик</h3>
@@ -35,7 +102,6 @@
                 <div><dt>Пилот</dt><dd id="inventory-pilot"></dd></div>
                 <div><dt>Прочность корпуса</dt><dd id="ship-hull"></dd></div>
                 <div><dt>Макс. скорость</dt><dd id="ship-speed"></dd></div>
-                <div><dt>Скорость разворота</dt><dd id="ship-turn-speed"></dd></div>
               </dl>
             </div>
             <div class="ship-schematic" role="group" aria-label="Слоты корабля">
@@ -52,21 +118,21 @@
               <span id="cargo-count"></span>
             </div>
             <div id="cargo-grid" class="cargo-grid"></div>
-            <aside class="item-details" id="item-menu" aria-labelledby="item-title" hidden>
-              <div>
-                <strong id="item-title"></strong>
-                <p id="item-description"></p>
-              </div>
-              <dl id="weapon-stats" class="weapon-stats" hidden>
-                <div><dt id="weapon-damage-label">Урон</dt><dd id="weapon-damage"></dd></div>
-                <div><dt>Дальность орудия</dt><dd id="weapon-range"></dd></div>
-                <div><dt>Перезарядка</dt><dd id="weapon-cooldown"></dd></div>
-              </dl>
-              <button id="item-action" type="button" hidden></button>
-              <button id="item-menu-close" type="button" aria-label="Закрыть информацию о предмете">×</button>
-            </aside>
           </section>
         </div>
+        <aside class="item-details" id="item-menu" aria-labelledby="item-title" hidden>
+          <div>
+            <strong id="item-title"></strong>
+            <p id="item-description"></p>
+          </div>
+          <dl id="weapon-stats" class="weapon-stats" hidden>
+            <div><dt id="weapon-damage-label">Урон</dt><dd id="weapon-damage"></dd></div>
+            <div><dt>Дальность орудия</dt><dd id="weapon-range"></dd></div>
+            <div><dt>Перезарядка</dt><dd id="weapon-cooldown"></dd></div>
+          </dl>
+          <button id="item-action" type="button" hidden></button>
+          <button id="item-menu-close" type="button" aria-label="Закрыть информацию о предмете">×</button>
+        </aside>
       </dialog>
       <button id="fullscreen" type="button" title="F" hidden>На весь экран</button>
       <button id="sound-toggle" type="button" aria-label="Звук" hidden></button>
@@ -81,41 +147,9 @@
             <p>Космопорт</p>
             <h2 id="planet-title">Люмена</h2>
           </header>
-          <div class="planet-actions">
-            <button id="planet-trade" type="button" aria-controls="planet-market" aria-expanded="false">Торговля</button>
-            <button id="planet-quests" type="button" aria-controls="planet-quest-board" aria-expanded="false">Квесты</button>
-            <button id="planet-launch" type="button">Взлететь<span class="dock-launch-arrow" aria-hidden="true"></span></button>
-          </div>
-          <dialog id="planet-market" aria-labelledby="planet-market-heading">
-            <header class="market-header">
-              <h3 id="planet-market-heading">Торговля</h3>
-              <span id="market-credits" class="credit-balance">Кредиты: —</span>
-              <button id="planet-market-close" type="button" aria-label="Закрыть торговлю">×</button>
-            </header>
-            <div class="planet-trade-actions" aria-label="Раздел торговли">
-              <button id="planet-buy" type="button" aria-pressed="true">Купить</button>
-              <button id="planet-sell" type="button" aria-pressed="false">Продать</button>
-            </div>
-            <div class="market-content">
-              <div class="market-toolbar">
-                <h4 id="planet-market-title"></h4>
-              </div>
-              <div id="market-categories" class="market-categories" aria-label="Тип предметов">
-                <button type="button" data-market-category="weapon" aria-pressed="true">Оружие</button>
-                <button type="button" data-market-category="engine" aria-pressed="false">Двигатели</button>
-                <button type="button" data-market-category="equipment" aria-pressed="false">Оборудование</button>
-              </div>
-              <p id="planet-market-status" role="status"></p>
-              <ul id="planet-market-items"></ul>
-            </div>
-            <footer class="market-footer">Сделки пока недоступны.</footer>
-          </dialog>
-          <section id="planet-quest-board" class="planet-dock-drawer" aria-labelledby="planet-quest-title" hidden>
-            <h3 id="planet-quest-title">Доска контрактов</h3>
-            <p>Доступных заданий пока нет.</p>
-          </section>
         </div>
       </section>
+      <div id="station-dock" aria-hidden="true" hidden></div>
       <div id="object-tooltip" hidden>
         <strong id="object-name"></strong>
         <span id="object-health" hidden></span>
