@@ -1,3 +1,4 @@
+import { ITEMS, NOCTIL_SLIME } from "../shared/inventory.js";
 import { Pool } from "pg";
 import {
   createInventory, loseShipCargo, moveInventoryItem, recordWeaponFitmentAsteroid, switchInventoryShip, upgradeInventory,
@@ -77,6 +78,12 @@ export function loseCargoOnDeath(characterId, shipId) {
 export async function collectCargo(characterId, item) {
   let collected = false;
   const inventory = await updateInventory(characterId, undefined, (state) => {
+    if ((ITEMS[item]?.oreColor || item === NOCTIL_SLIME) && state.cargo.includes(item)) {
+      state.cargoExtras ??= {};
+      state.cargoExtras[item] = (state.cargoExtras[item] ?? 0) + 1;
+      collected = true;
+      return true;
+    }
     const slot = state.cargo.indexOf(null);
     if (slot < 0) return false;
     state.cargo[slot] = item;

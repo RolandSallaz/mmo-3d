@@ -4,10 +4,10 @@ const MAX_METEORITE_RADIUS = 34;
 const MIN_FIELD_ASTEROID_RADIUS = 64;
 const MAX_FIELD_ASTEROID_RADIUS = 120;
 const FIELD_RINGS = [
-  { count: 6, distance: 460, phase: .24 },
-  { count: 10, distance: 990, phase: .45 },
-  { count: 16, distance: 1_610, phase: .17 },
-  { count: 22, distance: 2_320, phase: .31 },
+  { count: 6, distance: 460 },
+  { count: 10, distance: 990 },
+  { count: 16, distance: 1_610 },
+  { count: 22, distance: 2_320 },
 ];
 export const FIELD_ASTEROID_COUNT = FIELD_RINGS.reduce((count, ring) => count + ring.count, 0);
 const METEORITE_SPEED = 600;
@@ -32,15 +32,15 @@ export function createMeteorite(center, random = Math.random) {
   };
 }
 
-export function createFieldAsteroid(center, index) {
+export function createFieldAsteroid(center, index, random = Math.random) {
   let slot = index;
   const ring = FIELD_RINGS.find(({ count }) => {
     if (slot < count) return true;
     slot -= count;
     return false;
   });
-  const angle = slot * 2 * Math.PI / ring.count + ring.phase + .045 * Math.sin(index * 1.91);
-  const distance = ring.distance + 115 * Math.sin(index * 2.39);
+  const angle = random() * 2 * Math.PI;
+  const distance = ring.distance + 230 * (random() - .5);
   const size = (index * 17 % FIELD_ASTEROID_COUNT) / (FIELD_ASTEROID_COUNT - 1);
   const radius = MIN_FIELD_ASTEROID_RADIUS + size * (MAX_FIELD_ASTEROID_RADIUS - MIN_FIELD_ASTEROID_RADIUS);
   return {
@@ -50,10 +50,20 @@ export function createFieldAsteroid(center, index) {
   };
 }
 
+export function rollAsteroidLoot(random = Math.random) {
+  const roll = random();
+  if (roll < .40) return "ironOre";
+  if (roll < .65) return "copperOre";
+  if (roll < .80) return "cobaltOre";
+  if (roll < .85) return "iridiumOre";
+  return "alloy";
+}
+
 export function meteoriteStrength(radius, field = false) {
   const minArea = (field ? MIN_FIELD_ASTEROID_RADIUS : MIN_METEORITE_RADIUS) ** 2;
   const maxArea = (field ? MAX_FIELD_ASTEROID_RADIUS : MAX_METEORITE_RADIUS) ** 2;
   const sizeFactor = (radius ** 2 - minArea) / (maxArea - minArea);
+  if (field) return 100 + Math.round(108 * sizeFactor);
   return 3 + Math.round(14 * sizeFactor);
 }
 

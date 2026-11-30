@@ -21,6 +21,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   const setVisibility = createToolbarFold(panel, openButton);
   const zoom = { location: range, galaxy: 1 };
   let mode = "location";
+  let focusedPlanet;
   let available = false;
   let open = initiallyOpen;
   let markers = [];
@@ -117,6 +118,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     if (!available) return;
     const wasFocused = panel.contains(document.activeElement) || document.activeElement === openButton;
     open = !open;
+    if (!open) focusedPlanet = undefined;
     refreshVisibility(true);
     if (wasFocused) (open ? closeButton : openButton).focus();
   }
@@ -181,9 +183,19 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     get hidden() { return !available || !open; },
     get mode() { return mode; },
     get zoom() { return zoom[mode]; },
+    get focusedPlanet() { return focusedPlanet; },
+    showPlanet(id) {
+      if (!available) return;
+      focusedPlanet = id;
+      setMode("location");
+      open = true;
+      refreshVisibility();
+      closeButton.focus();
+    },
     setAvailable(value) {
       if (available === value) return;
       available = value;
+      if (!available) focusedPlanet = undefined;
       refreshVisibility();
     },
     toggle,

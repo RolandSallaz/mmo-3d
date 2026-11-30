@@ -1,3 +1,4 @@
+import { paintOre } from './ore-icon.js';
 import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME } from "../shared/inventory.js";
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createStarLayers } from "./starfield.js";
@@ -161,6 +162,10 @@ const market = setupPlanetMarket(() => activeRoom?.send("inventory:get"));
 const quests = setupQuests(
   (type, message) => activeRoom?.send(type, message),
   (item, button) => inventoryPanel.inspectItem(item, button),
+  (planetId) => {
+    inventoryDialog.close();
+    worldMap.window.showPlanet(planetId);
+  },
 );
 const inventoryPanel = setupInventory(() => {
   stopSteering();
@@ -369,7 +374,8 @@ function showDockPhase(phase, destination) {
   stationDock.hidden = !landed || !atStation;
   world.hidden = landed;
   world.classList.toggle("landing-zoom", landing);
-  for (const { window: mapWindow } of maps) mapWindow.setAvailable(!landing && !landed);
+  minimap.window.setAvailable(!landing && !landed);
+  worldMap.window.setAvailable(!landing);
   if (landing || landed || launching) {
     stopSteering();
     clearHover();
@@ -581,7 +587,13 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
   const cache = { lastDraw: -Infinity };
   const mapWindow = setupMapWindow(panel, canvas, openButton, () => {
     cache.lastDraw = -Infinity;
-    if (localSprite && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+    if (!localSprite) return;
+    if (world.hidden) {
+      const time = performance.now();
+      drawMap(map, 0, 0, celestialTargets(time), 0, time);
+    } else if (!frame) {
+      frame = requestAnimationFrame(drawWorld);
+    }
   }, options);
   canvas.addEventListener("click", (event) => {
     if (!activeRoom || event.button !== 0 || mapWindow.hidden) return;
@@ -603,7 +615,8 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
       event.shiftKey,
     );
   });
-  return { canvas, context: canvas.getContext("2d"), window: mapWindow, cache };
+  const map = { canvas, context: canvas.getContext("2d"), window: mapWindow, cache };
+  return map;
 }
 
 function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...gates], missileRange, time) {
@@ -626,8 +639,11 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
   cache.zoom = cameraZoom;
   cache.missileRange = missileRange;
   const range = Math.min(mapWindow.zoom, worldSize);
-  const left = Math.max(0, Math.min(worldSize - range, localSprite.x - range / 2));
-  const top = Math.max(0, Math.min(worldSize - range, localSprite.y - range / 2));
+  const focusedPlanet = mapWindow.focusedPlanet === planet.id ? planet :
+    mapWindow.focusedPlanet === desert.id ? desert : undefined;
+  const center = focusedPlanet ?? localSprite;
+  const left = Math.max(0, Math.min(worldSize - range, center.x - range / 2));
+  const top = Math.max(0, Math.min(worldSize - range, center.y - range / 2));
   const scale = size / range;
   cache.bounds = { left, top, range };
   const markers = [];
@@ -641,7 +657,7 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
 
   const showContacts = map === minimap;
   mapContext.clearRect(0, 0, size, size);
-  drawStarLayers(mapContext, size, size, localSprite.x, localSprite.y, showContacts ? .42 : .55);
+  if (starLayers) drawStarLayers(mapContext, size, size, center.x, center.y, showContacts ? .42 : .55);
   drawLocationGrid(mapContext, size, left, top, scale);
   mapContext.strokeStyle = "#8ea8d466";
   mapContext.strokeRect(
@@ -704,7 +720,7 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
   mark(station, 7);
   for (const [id, loot] of spaceLoot ?? []) {
     const target = spaceLootTarget(id, loot);
-    mapContext.fillStyle = loot.item === NOCTIL_SLIME ? "#9be8e1" : "#e5ba8f";
+    mapContext.fillStyle = loot.item === NOCTIL_SLIME ? "#9be8e1" : ITEMS[loot.item]?.oreColor ?? "#e5ba8f";
     mapContext.fillRect((loot.x - left) * scale - 2, (loot.y - top) * scale - 2, 4, 4);
     mark(target, 7);
   }
@@ -757,6 +773,20 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
     mapContext.beginPath();
     mapContext.arc(selection.x, selection.y, selection.radius + 2, 0, 2 * Math.PI);
     mapContext.stroke();
+    mapContext.restore();
+  }
+  const highlight = focusedPlanet && markers.find(({ id }) => id === focusedPlanet.id);
+  if (highlight) {
+    const radius = highlight.radius + 6;
+    mapContext.save();
+    mapContext.strokeStyle = mapContext.fillStyle = "#ffdf82";
+    mapContext.lineWidth = 2;
+    mapContext.beginPath();
+    mapContext.arc(highlight.x, highlight.y, radius, 0, 2 * Math.PI);
+    mapContext.stroke();
+    mapContext.font = "600 12px system-ui";
+    mapContext.textAlign = "center";
+    mapContext.fillText(focusedPlanet.label, highlight.x, highlight.y + radius + 16);
     mapContext.restore();
   }
   mapWindow.setMarkers(markers);
@@ -1495,8 +1525,7 @@ function drawSpaceLoot(originX, originY, width, height, time) {
     const phase = time / 950 + x;
     context.save();
     context.translate(screenX, screenY + .45 * Math.sin(phase));
-    if (item === NOCTIL_SLIME) paintNoctilSlime(context, phase, true);
-    else paintAlloy(context, phase);
+    paintLoot(item, context, phase, true);
     context.restore();
   }
   for (const [id, effect] of slimePickups) {
@@ -1510,11 +1539,17 @@ function drawSpaceLoot(originX, originY, width, height, time) {
     const y = originY + effect.y;
     const shipX = originX + (ship?.x ?? effect.shipX);
     const shipY = originY + (ship?.y ?? effect.shipY);
-    const paint = effect.item === NOCTIL_SLIME ? paintNoctilSlime : paintAlloy;
+    const paint = (ctx, phase) => paintLoot(effect.item, ctx, phase);
     drawSlimePickup(context, x, y, shipX, shipY, age, time / 950 + effect.x, paint);
     visible = true;
   }
   return visible;
+}
+
+function paintLoot(item, context, phase, glow = false) {
+  if (item === NOCTIL_SLIME) paintNoctilSlime(context, phase, glow);
+  else if (ITEMS[item]?.oreColor) paintOre(context, phase, ITEMS[item].oreColor);
+  else paintAlloy(context, phase);
 }
 
 function paintAlloy(context, phase) {

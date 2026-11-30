@@ -1,6 +1,6 @@
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
-  WEAPON_FITMENT_REWARD,
+  WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL, MATERIALS_REQUIRED, hasQuestMaterials,
   canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
@@ -18,6 +18,14 @@ export function upgradeInventory(inventory) {
   if (!inventory.ownedShips) {
     inventory.activeShipId = "initial";
     inventory.ownedShips = [{ id: inventory.activeShipId, model: inventory.shipModel ?? "" }];
+    changed = true;
+  }
+  const previousReward = inventory.ownedShips.find(ship => ship.id === "materials-scout" && ship.model === "scout");
+  if (previousReward) {
+    previousReward.model = COURIER_HULL;
+    const ship = previousReward.id === inventory.activeShipId ? inventory : previousReward;
+    if (ship === inventory) inventory.shipModel = COURIER_HULL;
+    while (ship.cargo.length < COURIER_CARGO_SIZE) ship.cargo.push(null);
     changed = true;
   }
   if (!Object.hasOwn(inventory, "credits")) {
@@ -72,6 +80,7 @@ export function loseShipCargo(inventory, shipId) {
     inventory.aridFlight = "accepted";
   }
   ship.cargo.fill(null);
+  delete ship.cargoExtras;
   delete ship.storedCargo;
   if (lostDeliveryCargo && inventory.firstDelivery === "accepted") delete inventory.firstDelivery;
   return true;
@@ -85,11 +94,14 @@ export function switchInventoryShip(inventory, shipId) {
 
   current.cargo = inventory.cargo;
   current.equipment = inventory.equipment;
+  current.cargoExtras = inventory.cargoExtras;
   if (inventory.storedCargo?.length) current.storedCargo = inventory.storedCargo;
   inventory.activeShipId = next.id;
   inventory.shipModel = next.model;
   inventory.cargo = next.cargo;
   inventory.equipment = next.equipment;
+  inventory.cargoExtras = next.cargoExtras;
+  delete next.cargoExtras;
   if (next.storedCargo?.length) inventory.storedCargo = next.storedCargo;
   else delete inventory.storedCargo;
   delete next.cargo;
@@ -154,6 +166,26 @@ export function completeWeaponFitment(inventory) {
       !inventory.weaponFitmentAsteroidDestroyed || !hasMountedLaser(inventory)) return false;
   inventory.credits += WEAPON_FITMENT_REWARD;
   inventory.weaponFitment = "completed";
+  return true;
+}
+
+export function acceptMaterialsQuest(inventory) {
+  if (inventory.weaponFitment !== "completed" || inventory.materialsQuest) return false;
+  inventory.materialsQuest = "accepted";
+  return true;
+}
+
+export function completeMaterialsQuest(inventory) {
+  if (inventory.materialsQuest !== "accepted" || !hasQuestMaterials(inventory)) return false;
+  for (const [item, amount] of Object.entries(MATERIALS_REQUIRED)) {
+    const extras = inventory.cargoExtras?.[item] ?? 0;
+    const taken = Math.min(extras, amount);
+    if (taken) inventory.cargoExtras[item] -= taken;
+    for (let index = taken; index < amount; index++) inventory.cargo[inventory.cargo.indexOf(item)] = null;
+  }
+  const equipment = Object.fromEntries(inventorySlots({ shipModel: COURIER_HULL }).map(({ id }) => [id, null]));
+  inventory.ownedShips.push({ id: "materials-scout", model: COURIER_HULL, cargo: Array(COURIER_CARGO_SIZE).fill(null), equipment });
+  inventory.materialsQuest = "completed";
   return true;
 }
 

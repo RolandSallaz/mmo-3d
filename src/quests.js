@@ -1,8 +1,8 @@
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, ITEMS,
-  WEAPON_FITMENT_REWARD, hasMountedLaser,
+  WEAPON_FITMENT_REWARD, MATERIALS_REQUIRED, cargoAmount, hasQuestMaterials, hasMountedLaser,
 } from "../shared/inventory.js";
-import { itemIcon } from "./inventory.js";
+import { itemIcon, courierReward } from "./inventory.js";
 import { createToolbarFold } from "./toolbar-fold.js";
 import { enableHudDrag, enableHudResize, keepHudWindowOnscreen } from "./hud-window.js";
 
@@ -43,9 +43,20 @@ const QUESTS = {
     submitMessage: "quest:fitment:complete",
     submitLabel: "Получить награду",
   },
+  materialsQuest: {
+    title: "Материалы для «Стрижа»",
+    description: "Добудьте 5 единиц железной руды из астероидов и 5 сгустков слизи Ноктилов. Сдайте материалы на Ариде. Награда — корабль «Стриж С‑2» в ангаре.",
+    start: ARID,
+    finish: ARID,
+    requires: "weaponFitment",
+    item: courierReward.id,
+    acceptMessage: "quest:materials:accept",
+    submitMessage: "quest:materials:complete",
+    submitLabel: "Сдать материалы и получить корабль",
+  },
 };
 
-export function setupQuests(send, inspectItem) {
+export function setupQuests(send, inspectItem, showPlanetOnMap) {
   const accept = document.querySelector("#delivery-accept");
   const submit = document.querySelector("#delivery-submit");
   const tracker = document.querySelector("#quest-tracker");
@@ -69,6 +80,7 @@ export function setupQuests(send, inspectItem) {
   const cargo = document.querySelector("#quest-cargo");
   const credits = document.querySelector("#delivery-reward");
   const reward = document.querySelector("#delivery-reward-item");
+
   const cargoItem = document.querySelector("#delivery-cargo-item");
   cargoItem.replaceChildren(itemIcon(DELIVERY_CARGO), ITEMS[DELIVERY_CARGO].name);
   cargoItem.addEventListener("click", () => inspectItem(DELIVERY_CARGO, cargoItem));
@@ -92,6 +104,7 @@ export function setupQuests(send, inspectItem) {
       if (stateFor(id) !== "accepted") return;
       tracking = id;
       updateTracker();
+      showQuestPlanet(id);
     });
     const steps = document.createElement("ol");
     steps.className = "quest-steps";
@@ -122,6 +135,12 @@ export function setupQuests(send, inspectItem) {
     return "available";
   }
 
+  function showQuestPlanet(id) {
+    if (id === "aridFlight" || (id === "weaponFitment" && snapshot?.weaponFitmentAsteroidDestroyed)) {
+      showPlanetOnMap(QUESTS[id].finish);
+    }
+  }
+
   function currentObjective(id) {
     if (id === "firstDelivery") {
       return snapshot.cargo.includes(DELIVERY_CARGO) ? "Сдайте контейнер на грузовой станции Люмены."
@@ -130,6 +149,10 @@ export function setupQuests(send, inspectItem) {
     if (id === "aridFlight") {
       return snapshot.equipment.engine || snapshot.aridWeaponReplacement ? "Приземлитесь на Ариде и получите лазер в космопорту."
         : "Установите двигатель в ангаре.";
+    }
+    if (id === "materialsQuest") {
+      return hasQuestMaterials(snapshot) ? "Вернитесь на Арид за кораблём."
+        : Object.entries(MATERIALS_REQUIRED).map(([item, count]) => `${ITEMS[item].name} — ${Math.min(cargoAmount(snapshot, item), count)}/${count}`).join(" · ");
     }
     if (!hasMountedLaser(snapshot)) return "Установите лазер в оружейный слот активного корабля.";
     if (snapshot.weaponFitmentAsteroidDestroyed) return "Вернитесь на Арид за наградой.";
@@ -148,6 +171,15 @@ export function setupQuests(send, inspectItem) {
       return [
         ["Установить двигатель", Boolean(snapshot.equipment.engine)],
         ["Прилететь на Арид", location === ARID],
+      ];
+    }
+    if (id === "materialsQuest") {
+      return [
+        ...Object.entries(MATERIALS_REQUIRED).map(([item, count]) => {
+          const amount = Math.min(cargoAmount(snapshot, item), count);
+          return [`${ITEMS[item].name} — ${amount}/${count}`, amount === count];
+        }),
+        ["Вернуться на Арид", hasQuestMaterials(snapshot) && location === ARID],
       ];
     }
     const destroyed = Boolean(snapshot.weaponFitmentAsteroidDestroyed);
@@ -233,6 +265,7 @@ export function setupQuests(send, inspectItem) {
     const atFinish = location === quest.finish;
     const ready = delivery ? snapshot?.cargo.includes(DELIVERY_CARGO)
       : flight ? snapshot?.equipment.engine || snapshot?.aridWeaponReplacement
+      : selected === "materialsQuest" ? hasQuestMaterials(snapshot)
       : snapshot?.weaponFitmentAsteroidDestroyed && hasMountedLaser(snapshot);
     const canAccept = state === "available" && location === quest.start && (!needsCargoSlot || hasSpace);
     const canSubmit = state === "accepted" && atFinish && ready && (!flight || hasSpace);
@@ -244,10 +277,15 @@ export function setupQuests(send, inspectItem) {
     cargo.hidden = !delivery;
     credits.hidden = !quest.credits;
     credits.textContent = quest.credits?.toLocaleString("ru-RU") ?? "";
+
+
     reward.hidden = !quest.item;
+    reward.setAttribute("aria-controls", quest.item === courierReward.id ? "reward-ship-inspector" : "item-menu");
+    if (quest.item === courierReward.id) reward.setAttribute("aria-haspopup", "dialog");
+    else reward.removeAttribute("aria-haspopup");
     if (quest.item && reward.dataset.item !== quest.item) {
       reward.dataset.item = quest.item;
-      reward.replaceChildren(itemIcon(quest.item), ITEMS[quest.item].name);
+      reward.replaceChildren(itemIcon(quest.item), (quest.item === courierReward.id ? courierReward : ITEMS[quest.item]).name);
     }
     accept.hidden = state !== "available" || location !== quest.start;
     accept.disabled = pending || !canAccept;
@@ -264,7 +302,7 @@ export function setupQuests(send, inspectItem) {
       status.textContent = "Освободите один слот в трюме для лазера.";
     } else if (atFinish && ready) {
       status.textContent = delivery ? "Контейнер готов к передаче."
-        : flight ? "Двигатель установлен. Заберите лазер." : "Астероид уничтожен. Можно получить награду.";
+        : flight ? "Двигатель установлен. Заберите лазер." : selected === "materialsQuest" ? "Материалы готовы к сдаче." : "Астероид уничтожен. Можно получить награду.";
     } else {
       status.textContent = currentObjective(selected);
     }
@@ -289,6 +327,7 @@ export function setupQuests(send, inspectItem) {
     if (pending) return;
     selected = button.dataset.quest;
     render();
+    showQuestPlanet(selected);
   });
   accept.addEventListener("click", () => request(QUESTS[selected].acceptMessage, accept));
   submit.addEventListener("click", () => request(QUESTS[selected].submitMessage, submit));

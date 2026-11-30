@@ -1,18 +1,36 @@
 import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
 import capsuleProfileUrl from "./capsule-profile.webp";
+import courierProfileUrl from "./courier-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
+import { paintOre } from './ore-icon.js';
 import { paintNoctilSlime } from "./noctil-slime.js";
 import {
-  ITEMS, NOCTIL_SLIME, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
+  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, SCOUT_HP, NOCTIL_SLIME, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const ICONS = ["engine", "shield", "scanner", "alloy", "pulse", "ion"];
 const ENGINE_ICONS = import.meta.glob("./engine-icons/*.webp", { eager: true, query: "?url", import: "default" });
 
+export const courierReward = {
+  id: COURIER_HULL,
+  name: "Стриж С‑2",
+  description: `Корабль с ${COURIER_CARGO_SIZE} грузовыми слотами. После получения доступен в ангаре.`,
+};
+
 export function itemIcon(item) {
-  if (item === NOCTIL_SLIME) {
+  if (item === courierReward.id) {
+    const icon = document.createElement("img");
+    icon.src = courierProfileUrl;
+    icon.className = "inventory-icon";
+    icon.style.objectFit = "contain";
+    icon.style.backgroundImage = "none";
+    icon.alt = "";
+    return icon;
+  }
+  const oreColor = ITEMS[item]?.oreColor;
+  if (item === NOCTIL_SLIME || oreColor) {
     const icon = document.createElement("canvas");
     icon.width = icon.height = 64;
     icon.className = "inventory-icon noctil-slime-icon";
@@ -20,7 +38,8 @@ export function itemIcon(item) {
     const context = icon.getContext("2d");
     if (context) {
       context.setTransform(2.4, 0, 0, 2.4, 32, 32);
-      paintNoctilSlime(context, 1);
+      if (oreColor) paintOre(context, 0, oreColor);
+      else paintNoctilSlime(context, 1);
     }
     return icon;
   }
@@ -63,7 +82,92 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   const preview = dialog.querySelector("#inventory-ship-render");
   const previewImage = dialog.querySelector(".ship-preview");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const inspector = dialog.querySelector("#reward-ship-inspector");
+  const inspectorCanvas = inspector.querySelector("canvas");
+  const inspectorImage = inspector.querySelector("img");
+  const stats = inspector.querySelector("#reward-ship-stats");
   let previewRenderer;
+
+  function loadPreviewRenderer() {
+    previewRenderer ??= import("./ship-model.js")
+      .then(({ createShipRenderer }) => createShipRenderer(218, { cameraHeight: 8 }));
+    return previewRenderer;
+  }
+
+  let inspectionVersion = 0;
+  let drawInspection;
+  let dragRotation;
+  let inspectionAngle = 0;
+  inspectorCanvas.addEventListener("pointerdown", (event) => {
+    if (dragRotation || event.button !== 0 || !drawInspection) return;
+    dragRotation = { pointerId: event.pointerId, x: event.clientX, angle: inspectionAngle };
+    inspectorCanvas.setPointerCapture(event.pointerId);
+    inspectorCanvas.classList.add("is-rotating");
+  });
+  inspectorCanvas.addEventListener("pointermove", (event) => {
+    if (dragRotation?.pointerId !== event.pointerId) return;
+    const rotation = dragRotation.angle - (event.clientX - dragRotation.x) * 1.5;
+    inspectionAngle = rotation % 360;
+    drawInspection?.();
+  });
+  inspectorCanvas.addEventListener("lostpointercapture", (event) => {
+    if (dragRotation?.pointerId !== event.pointerId) return;
+    dragRotation = undefined;
+    inspectorCanvas.classList.remove("is-rotating");
+  });
+  inspector.addEventListener("close", () => {
+    if (dragRotation && inspectorCanvas.hasPointerCapture(dragRotation.pointerId)) {
+      inspectorCanvas.releasePointerCapture(dragRotation.pointerId);
+    }
+    dragRotation = undefined;
+    inspectorCanvas.classList.remove("is-rotating");
+    inspectionVersion++;
+    drawInspection = undefined;
+  });
+
+  async function inspectCourier() {
+    stopShipPreview();
+    const version = ++inspectionVersion;
+    const statsRows = [
+      ["Прочность корпуса", `${SCOUT_HP} HP`],
+      ["Макс. скорость без двигателя", `${getShipSpeed(COURIER_HULL, engineModel().speed)} ед/с`],
+      ["Грузовой отсек", COURIER_CARGO_SIZE],
+      ["Оружейные слоты", WEAPON_MOUNTS.length],
+    ];
+    stats.replaceChildren(...statsRows.map(([label, value]) => {
+      const row = document.createElement("div");
+      const term = document.createElement("dt");
+      const data = document.createElement("dd");
+      term.textContent = label;
+      data.textContent = value;
+      row.append(term, data);
+      return row;
+    }));
+    inspectorCanvas.hidden = true;
+    inspectorImage.hidden = false;
+    inspectionAngle = 0;
+    inspector.showModal();
+    try {
+      const render = await loadPreviewRenderer();
+      if (!render || !inspector.open || version !== inspectionVersion) return;
+      const context = inspectorCanvas.getContext("2d");
+      if (!context) return;
+      const sprite = { model: COURIER_HULL, heading: 0 };
+      const entries = [{ x: 120, y: 120, sprite }];
+      drawInspection = () => {
+        sprite.heading = inspectionAngle * Math.PI / 180;
+        const source = render(entries, 240, 240, 1.5);
+        if (!source) return;
+        context.clearRect(0, 0, 240, 240);
+        context.drawImage(source, 0, 0, 240, 240);
+        inspectorCanvas.hidden = false;
+        inspectorImage.hidden = true;
+      };
+      drawInspection();
+    } catch {
+      previewRenderer = undefined;
+    }
+  }
   let previewVersion = 0;
   let previewFrame = 0;
   let previewStartedAt = 0;
@@ -78,9 +182,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     stopShipPreview();
     const version = previewVersion;
     try {
-      previewRenderer ??= import("./ship-model.js")
-        .then(({ createShipRenderer }) => createShipRenderer(218, { cameraHeight: 8 }));
-      const render = await previewRenderer;
+      const render = await loadPreviewRenderer();
       if (!render || version !== previewVersion || !dialog.open || hangarPanel.hidden) return;
       const sprite = { heading: 0, model: shipModel };
       for (const { id, field } of WEAPON_MOUNTS) sprite[field] = equipment[id];
@@ -132,6 +234,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   let pending = false;
 
   function shipName(model) {
+    if (model === COURIER_HULL) return courierReward.name;
     return model === STARTER_HULL ? "Кедр К‑1" : "Лёгкий разведчик";
   }
 
@@ -143,7 +246,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       button.type = "button";
       const icon = document.createElement("img");
       icon.className = "hangar-ship-icon";
-      icon.src = model === STARTER_HULL ? capsuleProfileUrl : scoutProfileUrl;
+      icon.src = model === STARTER_HULL ? capsuleProfileUrl : model === COURIER_HULL ? courierProfileUrl : scoutProfileUrl;
       icon.alt = "";
       icon.width = 36;
       icon.height = 36;
@@ -183,7 +286,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   }
 
   function showSelection() {
-    const item = ITEMS[inspectedItem?.id ?? inventoryItemAt(inventory, selection)];
+    const id = inspectedItem?.id ?? inventoryItemAt(inventory, selection);
+    const item = id === courierReward.id ? courierReward : ITEMS[id];
     const destination = defaultInventoryDestination(inventory, selection);
     for (const [position, button] of itemButtons) {
       button.setAttribute("aria-pressed", String(position === selection));
@@ -309,7 +413,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     const capsule = inventory.shipModel === STARTER_HULL;
     const name = shipName(inventory.shipModel);
     dialog.querySelector("#ship-title").textContent = name;
-    previewImage.src = capsule ? capsuleProfileUrl : scoutProfileUrl;
+    previewImage.src = capsule ? capsuleProfileUrl : inventory.shipModel === COURIER_HULL ? courierProfileUrl : scoutProfileUrl;
     previewImage.alt = name;
     dialog.querySelector("#ship-hull").textContent = String(capsule ? STARTER_HP : 100);
     const engine = engineModel(inventory.equipment.engine);
@@ -332,7 +436,17 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       const cell = document.createElement("div");
       cell.className = "cargo-cell";
       setPosition(cell, index);
-      if (itemId) cell.append(itemButton(index, itemId, ITEMS[itemId].name));
+      if (itemId) {
+        const stack = inventory.cargo.indexOf(itemId) === index ? 1 + (inventory.cargoExtras?.[itemId] ?? 0) : 1;
+        const button = itemButton(index, itemId, stack > 1 ? `${ITEMS[itemId].name} ×${stack}` : ITEMS[itemId].name);
+        if (stack > 1) {
+          const badge = document.createElement("span");
+          badge.className = "cargo-stack-count";
+          badge.textContent = stack;
+          button.append(badge);
+        }
+        cell.append(button);
+      }
       return cell;
     }));
     const stored = inventory.storedCargo?.length ?? 0;
@@ -528,6 +642,11 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       }
     },
     inspectItem(id, button) {
+      if (id === courierReward.id) {
+        clearSelection();
+        void inspectCourier();
+        return;
+      }
       const alreadyOpen = inspectedItem?.button === button;
       clearSelection();
       if (alreadyOpen) return;

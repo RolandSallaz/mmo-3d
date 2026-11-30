@@ -2,14 +2,14 @@ import { CHAT_COOLDOWN_MS, CHAT_MESSAGE_LIMIT } from "../shared/chat.js";
 import { createHash } from "node:crypto";
 import { fireLasers } from "./laser.js";
 import { advanceMissile, missileSalvos } from "./missiles.js";
-import { createFieldAsteroid, createMeteorite, FIELD_ASTEROID_COUNT, firstMeteoriteImpact, meteoriteStrength, METEORITE_SPAWN_DISTANCE,
+import { createFieldAsteroid, createMeteorite, FIELD_ASTEROID_COUNT, firstMeteoriteImpact, meteoriteStrength, rollAsteroidLoot, METEORITE_SPAWN_DISTANCE,
   randomMeteoriteDestination, steerMeteorite } from "./meteorites.js";
 import { createAsteroidNavigator, createFieldFlight, routeCrossesField } from "./asteroid-navigation.js";
 import { ErrorCode, Room, ServerError, defineRoom, defineServer } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { schema } from "@colyseus/schema";
 import { engineModel, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
-import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
+import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, SCOUT_HP, STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { advanceFlight, estimateRouteSeconds, getShipSpeed, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
@@ -24,7 +24,7 @@ import {
 } from "./inventory-store.js";
 
 import {
-  acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -37,7 +37,6 @@ const orbitStartedAt = performance.now();
 const PIRATE_ORBIT_RADIUS = 222;
 const PIRATE_ORBIT_SPEED = 0.52;
 const PIRATE_START_ANGLE = Math.PI * 0.42;
-const PLAYER_HP = 100;
 const PIRATE_HP = 150;
 const ENABLE_PIRATE = process.env.MMO_ENABLE_PIRATE === "1";
 const MAX_MISSILES = 640;
@@ -65,9 +64,8 @@ const SpaceLoot = schema({ x: "float32", y: "float32", item: "string" });
 const WorldState = schema({ size: "uint32", players: { map: Player }, pirate: PirateShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32", slimeCharges: { map: SlimeCharge }, spaceLoot: { map: SpaceLoot }, wildNoctils: { map: Noctil } });
 const METEORITE_COUNT = 4;
 const FIELD_BUMP_COOLDOWN_MS = 950;
-const FIELD_ASTEROIDS = Array.from({ length: FIELD_ASTEROID_COUNT }, (_, index) => createFieldAsteroid(FRONTIER.field, index));
-const navigateAsteroidField = createAsteroidNavigator(FIELD_ASTEROIDS);
-const advanceFieldFlight = createFieldFlight(FIELD_ASTEROIDS);
+let navigateAsteroidField = createAsteroidNavigator([]);
+let advanceFieldFlight = createFieldFlight([]);
 const GATE_EXIT_CLEARANCE = JUMP_GATE_RADIUS * .75;
 const GATE_APPROACH_DISTANCE = 100;
 
@@ -126,7 +124,8 @@ function sendFlightRoute(client, { route, jump }) {
 
 const WILD_NOCTIL_COUNT = 12;
 const NOCTIL_HP = 10;
-const NOCTIL_RESPAWN_MS = 8000;
+const NOCTIL_RESPAWN_MS = 30_000;
+const METEORITE_RESPAWN_MS = 120_000;
 const SLIME_DAMAGE = 2;
 const SLIME_SPEED = 300;
 const SLIME_TURN_SPEED = 1.9;
@@ -152,7 +151,7 @@ function updateLoadout(characterId, { equipment, revision, shipModel, activeShip
     if (switched) {
       loadout.shipIds.set(player, loadout.activeShipId);
       player.model = loadout.shipModel;
-      player.maxHp = player.model === STARTER_HULL ? STARTER_HP : PLAYER_HP;
+      player.maxHp = player.model === STARTER_HULL ? STARTER_HP : SCOUT_HP;
       player.hp = player.maxHp;
     }
     player.engineModel = loadout.engineModel;
@@ -257,6 +256,8 @@ class WorldRoom extends Room {
     this.onMessage("quest:arid:complete", dockQuest("arid", completeAridFlight));
     this.onMessage("quest:fitment:accept", dockQuest("arid", acceptWeaponFitment));
     this.onMessage("quest:fitment:complete", dockQuest("arid", completeWeaponFitment));
+    this.onMessage("quest:materials:accept", dockQuest("arid", acceptMaterialsQuest));
+    this.onMessage("quest:materials:complete", dockQuest("arid", completeMaterialsQuest));
     this.onMessage("loot:collect", (client, id) => {
       if (typeof id !== "string") return;
       const player = this.state.players.get(client.sessionId);
@@ -498,21 +499,16 @@ class WorldRoom extends Room {
   spawnWildNoctil(id) {
     const index = Number(id);
     const inner = index < 4;
-    const slot = inner ? index : index - 4;
-    const angle = slot * 2 * Math.PI / (inner ? 4 : 8) + (inner ? .36 : .13);
-    const distance = (inner ? 725 : 1_950) + 35 * Math.sin(index * 2.8);
     const { x, y } = FRONTIER.field;
-    const homeX = x + Math.cos(angle) * distance;
-    const homeY = y + Math.sin(angle) * distance;
     const radius = 24;
     const neighbors = [...this.state.wildNoctils.values()].filter((other) => other.hp);
     for (let attempt = 0; attempt < 32; attempt++) {
       const direction = Math.random() * 2 * Math.PI;
-      const offset = 60 + Math.random() * 150;
-      const px = homeX + Math.cos(direction) * offset;
-      const py = homeY + Math.sin(direction) * offset;
+      const distance = (inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470);
+      const px = x + Math.cos(direction) * distance;
+      const py = y + Math.sin(direction) * distance;
       if (Math.hypot(px - x, py - y) > ASTEROID_FIELD_RADIUS - 600) continue;
-      if (FIELD_ASTEROIDS.some((rock) => Math.hypot(px - rock.x, py - rock.y) < rock.radius + radius + 15)) continue;
+      if ([...this.state.meteorites.values()].some((rock) => Math.hypot(px - rock.x, py - rock.y) < rock.radius + radius + 15)) continue;
       if (neighbors.some((other) => Math.hypot(px - other.x, py - other.y) < 110)) continue;
       const noctil = new Noctil({ x: px, y: py, heading: direction, radius, hp: NOCTIL_HP, maxHp: NOCTIL_HP });
       this.state.wildNoctils.set(id, noctil);
@@ -581,16 +577,40 @@ class WorldRoom extends Room {
   spawnMeteorite(id) {
     const index = Number(id) - METEORITE_COUNT;
     const field = index >= 0;
-    const rock = field ? FIELD_ASTEROIDS[index] : createMeteorite(METEORITE_CENTER);
+    const rock = field ? this.findFieldAsteroidSpawn(index) : createMeteorite(METEORITE_CENTER);
+    if (!rock) {
+      this.meteoriteRespawns.set(id, performance.now() + 500);
+      return;
+    }
     const maxHp = meteoriteStrength(rock.radius, field);
     this.state.meteorites.set(id, new Meteorite({ ...rock, hp: maxHp, maxHp }));
+    if (field) this.updateFieldNavigation();
+  }
+
+  updateFieldNavigation() {
+    const rocks = [...this.state.meteorites].filter(([id]) => Number(id) >= METEORITE_COUNT).map(([, rock]) => ({
+      x: rock.x, y: rock.y, radius: rock.radius,
+    }));
+    navigateAsteroidField = createAsteroidNavigator(rocks);
+    advanceFieldFlight = createFieldFlight(rocks);
+  }
+
+  findFieldAsteroidSpawn(index) {
+    const neighbors = [...this.state.meteorites.values(), ...this.state.wildNoctils.values(), ...this.state.players.values()];
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const rock = createFieldAsteroid(FRONTIER.field, index);
+      if (neighbors.every(other => !other.hp || Math.hypot(rock.x - other.x, rock.y - other.y) >= rock.radius + (other.radius ?? 21) + 25)) {
+        return rock;
+      }
+    }
   }
 
   breakMeteorite(id, rock, x, y, now, surface = false) {
     rock.hp = 0;
     this.state.meteorites.delete(id);
+    if (Number(id) >= METEORITE_COUNT) this.updateFieldNavigation();
     this.meteoriteTurns.delete(id);
-    this.meteoriteRespawns.set(id, now + 8000);
+    this.meteoriteRespawns.set(id, now + METEORITE_RESPAWN_MS);
     this.broadcast("meteorite:impact", {
       id, x, y, radius: rock.radius, vx: rock.vx, vy: rock.vy, surface, simulationMs: this.state.simulationMs,
     });
@@ -653,8 +673,8 @@ class WorldRoom extends Room {
     for (const { ship, fieldContacts } of fieldShips) this.fieldContacts.set(ship, fieldContacts);
     for (const [id, readyAt] of this.meteoriteRespawns) {
       if (now < readyAt) continue;
-      this.spawnMeteorite(id);
       this.meteoriteRespawns.delete(id);
+      this.spawnMeteorite(id);
     }
   }
 
@@ -884,7 +904,7 @@ class WorldRoom extends Room {
         const attacker = this.state.players.get(attackerId);
         const angle = attacker ? Math.atan2(attacker.y - ship.y, attacker.x - ship.x) : 0;
         const clearance = ship.radius + 39;
-        this.spawnSpaceLoot(ship.x + Math.cos(angle) * clearance, ship.y + Math.sin(angle) * clearance, "alloy", now);
+        this.spawnSpaceLoot(ship.x + Math.cos(angle) * clearance, ship.y + Math.sin(angle) * clearance, rollAsteroidLoot(), now);
       }
       this.breakMeteorite(meteoriteId, ship, ship.x, ship.y, now);
       return true;
@@ -962,7 +982,7 @@ class WorldRoom extends Room {
   onJoin(client, _options, auth) {
     const { nickname, characterId, shipModel, lastBase } = auth;
     const dockTarget = lastBase === "freight-station" || lastBase === "arid" ? lastBase : "planet";
-    const hp = shipModel === STARTER_HULL ? STARTER_HP : PLAYER_HP;
+    const hp = shipModel === STARTER_HULL ? STARTER_HP : SCOUT_HP;
     const player = new Player({
       nickname, ...this.dockPosition(dockTarget), heading: 0, online: true, attackTarget: "", landing: "landed", dockTarget,
       hp, maxHp: hp, shield: 0, maxShield: 0, model: shipModel ?? "",

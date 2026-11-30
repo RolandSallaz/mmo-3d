@@ -4,6 +4,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import courierUrl from "./courier-02.glb?url";
 import modelUrl from "./spaceship.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
 import meteoriteUrl from "./small-meteorite.glb?url";
@@ -14,7 +15,7 @@ import stationUrl from "./lumena-freight-station.glb?url";
 import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount } from "../shared/ship-geometry.js";
 
 import { WEAPON_MOUNTS } from "../shared/equipment.js";
-import { STARTER_HULL } from "../shared/inventory.js";
+import { COURIER_HULL, STARTER_HULL } from "../shared/inventory.js";
 import { createCapsuleModel } from "./capsule-model.js";
 import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
@@ -168,11 +169,12 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   if (!context) return null;
 
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const [civilian, pirate, meteorite, station] = await Promise.all([
+  const [civilian, pirate, meteorite, station, courier] = await Promise.all([
     loader.loadAsync(modelUrl),
     loader.loadAsync(pirateUrl),
     includeWorldModels ? loader.loadAsync(fieldAsteroidsUrl).catch(() => loader.loadAsync(meteoriteUrl)) : null,
     includeWorldModels ? loader.loadAsync(stationUrl) : null,
+    loader.loadAsync(courierUrl),
   ]);
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
@@ -288,7 +290,7 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         if (previous || instance.idleBlend) dirty = true;
       }
       const isCapsule = entry.sprite.model === STARTER_HULL;
-      const source = isCapsule ? capsule : entry.sprite.model === "pirate" ? pirate.scene : civilian.scene;
+      const source = isCapsule ? capsule : entry.sprite.model === "pirate" ? pirate.scene : entry.sprite.model === COURIER_HULL ? courier.scene : civilian.scene;
       if (instance.source !== source) {
         hull.clear();
         const model = source.clone();

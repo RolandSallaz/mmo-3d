@@ -595,6 +595,8 @@ main {
   width: var(--map-size);
 }
 
+main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-map-hud { z-index: 6; }
+
 .minimap-header {
   display: flex;
   align-items: center;
@@ -1590,3 +1592,14 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
 @media (max-width: 510px) {
   #world-chat { bottom: calc(3.6rem + env(safe-area-inset-bottom)); }
 }
+.cargo-cell { position: relative; }
+.cargo-stack-count { position: absolute; right: 3px; bottom: 2px; padding: 0 3px; background: #131a23; color: #fff; font-size: 11px; pointer-events: none; }
+
+#reward-ship-inspector { width: min(24rem, 92vw); padding: 1rem; color: inherit; background: #182331; border: 1px solid #5a7289; }
+#reward-ship-inspector::backdrop { background: #080e18bb; }
+#reward-ship-inspector form { text-align: right; }
+.reward-ship-view { display: grid; place-items: center; }
+.reward-ship-view > * { max-width: 100%; height: auto; }
+
+.reward-ship-view canvas { cursor: grab; touch-action: none; }
+.reward-ship-view canvas.is-rotating { cursor: grabbing; }

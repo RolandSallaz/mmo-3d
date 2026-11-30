@@ -4,6 +4,7 @@ export const CARGO_SIZE = 24;
 export const STARTER_CARGO_SIZE = 4;
 export const STARTER_HULL = "capsule";
 export const STARTER_HP = 20;
+export const SCOUT_HP = 100;
 export const DELIVERY_CARGO = "lumenaFreight";
 export const DELIVERY_REWARD = 150;
 export const DELIVERY_REWARD_ENGINE = "engine20";
@@ -12,6 +13,20 @@ export const NOCTIL_NAME = "Ноктил";
 export const NOCTIL_SLIME = "noctilSlime";
 export const NOCTIL_LOOT_RADIUS = 13;
 export const NOCTIL_PICKUP_RANGE = 36;
+export const COURIER_HULL = "courier";
+export const COURIER_CARGO_SIZE = 28;
+export const MATERIALS_REQUIRED = { ironOre: 5, [NOCTIL_SLIME]: 5 };
+
+export function cargoAmount(inventory, item) {
+  if (!inventory) return 0;
+  const slots = inventory.cargo.filter(value => value === item).length;
+  return slots ? slots + (inventory.cargoExtras?.[item] ?? 0) : 0;
+}
+
+export function hasQuestMaterials(inventory) {
+  return Object.entries(MATERIALS_REQUIRED).every(([item, amount]) => cargoAmount(inventory, item) >= amount);
+}
+
 export const WEAPON_FITMENT_REWARD = 75;
 
 export const SHIP_SLOTS = [
@@ -29,6 +44,10 @@ export const ITEMS = {
   }])),
   shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
+  ironOre: { name: "Железная руда", description: "Каменная порода с включениями железа.", oreColor: "#bf8065" },
+  copperOre: { name: "Медная руда", description: "Руда с зеленоватыми прожилками меди.", oreColor: "#70c49b" },
+  cobaltOre: { name: "Кобальтовая руда", description: "Тяжёлая руда с синими минеральными включениями.", oreColor: "#719ef0" },
+  iridiumOre: { name: "Иридиевая руда", description: "Редкая порода с фиолетовым отблеском.", oreColor: "#c4a1ef" },
   alloy: { name: "Титановый сплав", description: "Материал для ремонта и производства." },
   [NOCTIL_SLIME]: { name: "Сгусток слизи Ноктила", description: "Вязкий бирюзовый сгусток, оставшийся после гибели Ноктила." },
   [DELIVERY_CARGO]: {

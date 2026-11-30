@@ -92,6 +92,12 @@
                   <span id="fitment-quest-state" class="quest-state"></span>
                 </button>
               </li>
+              <li>
+                <button class="quest-list-button" type="button" data-quest="materialsQuest">
+                  <strong>Материалы для «Стрижа»</strong>
+                  <span class="quest-state"></span>
+                </button>
+              </li>
             </ul>
             <article class="quest-detail" aria-labelledby="delivery-quest-title">
               <h4 id="delivery-quest-title">Первая доставка</h4>
@@ -153,6 +159,15 @@
             <div id="cargo-grid" class="cargo-grid"></div>
           </section>
         </div>
+        <dialog id="reward-ship-inspector" aria-labelledby="reward-ship-title">
+          <form method="dialog"><button class="console-action" aria-label="Закрыть осмотр">Закрыть</button></form>
+          <h3 id="reward-ship-title">Стриж С‑2</h3>
+          <div class="reward-ship-view">
+            <img src="/src/courier-profile.webp" width="240" height="240" alt="Стриж С‑2">
+            <canvas width="240" height="240" aria-label="Трёхмерная модель корабля «Стриж С‑2»" hidden></canvas>
+          </div>
+          <dl class="ship-stats" id="reward-ship-stats"></dl>
+        </dialog>
         <aside class="item-details" id="item-menu" aria-labelledby="item-title" hidden>
           <div>
             <strong id="item-title"></strong>
