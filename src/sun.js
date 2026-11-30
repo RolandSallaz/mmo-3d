@@ -1,8 +1,8 @@
-const TEXTURE_SIZE = 768;
-const CORONA_SCALE = 1.56;
+const TEXTURE_SIZE = 2048;
+const CORONA_SCALE = 1.85;
 const ROTATION_MS = 120_000;
 const TWO_PI = 2 * Math.PI;
-export const SUN_GLOW_SCALE = 1.85;
+export const SUN_GLOW_SCALE = CORONA_SCALE;
 
 function hash(x, y) {
   const bits = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0;
@@ -50,12 +50,22 @@ function createSunTexture() {
       } else {
         const distance = radius - 1;
         const angle = Math.atan2(y, x);
-        const plume = noise(41 + Math.cos(angle) * 15, 41 + Math.sin(angle) * 15);
-        const stream = plume ** 3 * Math.exp(-distance * (7 + (1 - plume) * 24));
-        data[index + 1] = 70 + 92 * Math.exp(-distance * 19);
-        data[index + 2] = 17 + 49 * Math.exp(-distance * 27);
-        data[index + 3] = (93 * Math.exp(-distance * 23) + 133 * stream) *
-          (1 - distance / (CORONA_SCALE - 1));
+        // Sample around a circle so the corona has no seam across the angle wrap.
+        const activity = noise(41 + Math.cos(angle) * 3.5, 41 + Math.sin(angle) * 3.5);
+        const flowAngle = angle + distance * (activity - 0.5) * 0.7;
+        const flowX = Math.cos(flowAngle);
+        const flowY = Math.sin(flowAngle);
+        const plume = noise(67 + flowX * 9, 67 + flowY * 9);
+        const fineScale = 45 / (1 + 1.5 * distance);
+        const fibers = noise(103 + flowX * fineScale, 103 + flowY * fineScale);
+        const rim = 88 * Math.exp(-distance * 27);
+        const haze = 22 * Math.exp(-distance * 7);
+        const stream = 225 * (activity * 0.55 + plume * 0.45) ** 3 *
+          (0.35 + 0.65 * fibers ** 2) * Math.exp(-distance * (4.5 + 5 * (1 - plume)));
+        const edge = 1 - distance / (CORONA_SCALE - 1);
+        data[index + 1] = 91 + 104 * Math.exp(-distance * 12);
+        data[index + 2] = 27 + 110 * Math.exp(-distance * 17);
+        data[index + 3] = (rim + haze + stream) * edge ** 2;
       }
     }
   }
@@ -64,60 +74,67 @@ function createSunTexture() {
   return canvas;
 }
 
-function createRayTexture() {
-  const canvas = document.createElement("canvas");
-  const width = canvas.width = 256;
-  const height = canvas.height = 96;
-  const ctx = canvas.getContext("2d");
-  const heat = ctx.createLinearGradient(0, 0, width, 0);
-  heat.addColorStop(0, "#ffe2a2d0");
-  heat.addColorStop(0.26, "#ffac586a");
-  heat.addColorStop(0.65, "#ff702b29");
-  heat.addColorStop(1, "#ff702b00");
-  ctx.fillStyle = heat;
-  for (const spread of [44, 19, 7]) {
-    ctx.beginPath();
-    ctx.moveTo(0, height / 2 - spread);
-    ctx.bezierCurveTo(width * 0.26, height / 2 - spread * 0.12, width * 0.63, height / 2 - spread * 0.7,
-      width, height / 2 - spread * 0.3);
-    ctx.bezierCurveTo(width * 0.58, height / 2 - spread * 0.36, width * 0.22, height / 2 + spread * 0.12,
-      0, height / 2 + spread);
-    ctx.fill();
+function drawStreamers(ctx, radius, seconds, streamers) {
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  for (const { angle, length, bend, phase, width, brightness } of streamers) {
+    const wave = seconds * 0.62 + phase;
+    const reach = radius * length * (0.87 + 0.13 * Math.sin(wave));
+    const drift = radius * (bend + 0.036 * Math.sin(wave * 1.21));
+    const thickness = radius * width;
+    const pulse = 0.28 + 0.3 * (0.5 + 0.5 * Math.sin(wave - 1));
+    ctx.save();
+    ctx.rotate(angle);
+    const light = ctx.createLinearGradient(radius, 0, radius + reach, 0);
+    light.addColorStop(0, "rgba(255, 220, 164, 0.08)");
+    light.addColorStop(0.08, "rgba(255, 211, 148, 0.54)");
+    light.addColorStop(pulse - 0.12, "rgba(255, 154, 80, 0.24)");
+    light.addColorStop(pulse, "rgba(255, 188, 116, 0.42)");
+    light.addColorStop(pulse + 0.19, "rgba(255, 121, 57, 0.12)");
+    light.addColorStop(1, "rgba(255, 94, 44, 0)");
+    ctx.fillStyle = light;
+    const intensity = brightness * (0.76 + 0.24 * Math.sin(wave + 0.8));
+    for (const spread of [3.6, 1.8, 0.85]) {
+      const halfWidth = thickness * spread;
+      ctx.globalAlpha = intensity / spread;
+      ctx.beginPath();
+      ctx.moveTo(radius, -halfWidth * 0.35);
+      ctx.bezierCurveTo(radius + reach * 0.24, drift * 0.05 - halfWidth,
+        radius + reach * 0.60, drift * 0.40 - halfWidth * 0.65, radius + reach, drift);
+      ctx.bezierCurveTo(radius + reach * 0.60, drift * 0.40 + halfWidth * 0.65,
+        radius + reach * 0.24, drift * 0.05 + halfWidth, radius, halfWidth * 0.35);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  return canvas;
+  ctx.restore();
 }
 
 export function createSunRenderer() {
   const disk = createSunTexture();
-  const rayTexture = createRayTexture();
-  const rays = Array.from({ length: 17 }, (_, index) => ({
-    angle: (index + 0.7 * hash(index, 7)) * TWO_PI / 17,
-    length: 0.23 + 0.48 * hash(index, 14),
-    width: 0.035 + 0.085 * hash(index, 21),
-    phase: TWO_PI * hash(index, 28),
-    frequency: 0.7 + 0.53 * hash(index, 35),
-  }));
+  const streamers = Array.from({ length: 64 }, (_, index) => {
+    // Group fine strands into uneven fans with shared curvature and motion.
+    const group = Math.floor(index / 8);
+    const angle = (group + hash(group, 19) * 0.7) * TWO_PI / 8;
+    return {
+      angle: angle + (hash(index, 23) - 0.5) * 0.23,
+      length: 0.10 + 0.41 * hash(index, 27) ** 1.6,
+      bend: (hash(group, 31) - 0.5) * 0.44 + (hash(index, 35) - 0.5) * 0.085,
+      phase: TWO_PI * hash(group, 39) + hash(index, 43),
+      width: 0.001 + 0.0032 * hash(index, 47),
+      brightness: 0.16 + 0.38 * hash(index, 51),
+    };
+  });
   return (ctx, x, y, radius, time) => {
     const angle = (time % ROTATION_MS) * TWO_PI / ROTATION_MS;
-    const seconds = time / 1000;
     const glow = radius * CORONA_SCALE;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.globalCompositeOperation = "screen";
-    for (const ray of rays) {
-      const wave = seconds * ray.frequency + ray.phase;
-      const pulse = 0.5 + 0.5 * Math.sin(wave);
-      const tilt = ray.angle + 0.043 * Math.sin(wave * 0.81);
-      const width = ray.width * radius;
-      ctx.save();
-      ctx.rotate(tilt);
-      ctx.globalAlpha = 0.26 + 0.55 * pulse;
-      ctx.drawImage(rayTexture, radius * 0.98, -width / 2, ray.length * radius * (0.68 + 0.32 * pulse), width);
-      ctx.restore();
-    }
     ctx.globalCompositeOperation = "source-over";
     ctx.drawImage(disk, -glow, -glow, glow * 2, glow * 2);
+    drawStreamers(ctx, radius, time / 1000, streamers);
     ctx.restore();
   };
 }

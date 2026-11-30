@@ -1,9 +1,20 @@
 import { SUN_HEAT_RADIUS, sunPosition } from "./world.js";
-import { advanceFlight } from "./flight.js";
+import { advanceFlight, estimateRouteSeconds } from "./flight.js";
 
 const CLEARANCE = SUN_HEAT_RADIUS + 48;
 const FULL_TURN = 2 * Math.PI;
 const ARC_STEP = Math.PI / 15;
+
+export function estimateMovingArrival(ship, positionAfter, worldSize) {
+  let seconds = 0;
+  // Replan to the position the destination will occupy at the estimated arrival time.
+  for (let i = 0; i < 8; i++) {
+    const next = estimateRouteSeconds(ship, planFlight(ship, positionAfter(seconds), worldSize));
+    if (Math.abs(next - seconds) < 0.25) return next;
+    seconds = next;
+  }
+  return seconds;
+}
 
 function closestDistance(start, end, center) {
   const dx = end.x - start.x;

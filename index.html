@@ -8,15 +8,15 @@
   </head>
   <body>
     <main>
-      <h1>MMO 3D</h1>
       <form id="menu">
         <label for="nickname">Ник</label>
         <input id="nickname" name="nickname" type="text" autocomplete="nickname" required maxlength="24">
         <button id="join" type="submit">Начать игру</button>
       </form>
       <p id="status" role="status"></p>
-      <p id="flight-help" hidden>ЛКМ — цель или курс · Shift + ЛКМ — прямой курс · Пробел — огонь · Колесо — зум</p>
       <p id="target-status" hidden></p>
+      <p id="flight-eta" hidden></p>
+      <p id="loot-notice" role="status" hidden></p>
       <nav class="ship-tools" aria-label="Панели корабля" hidden>
         <button id="inventory-toggle" class="ship-tool" type="button" aria-label="Корабль" aria-haspopup="dialog" aria-controls="inventory">
           <img src="/src/ship-hud.webp" alt="" width="38" height="38">
@@ -81,8 +81,14 @@
                 </button>
               </li>
               <li>
+                <button class="quest-list-button" type="button" data-quest="aridFlight">
+                  <strong>Курс на Арид</strong>
+                  <span class="quest-state"></span>
+                </button>
+              </li>
+              <li>
                 <button class="quest-list-button" type="button" data-quest="weaponFitment">
-                  <strong>Первое вооружение</strong>
+                  <strong>Испытание лазера</strong>
                   <span id="fitment-quest-state" class="quest-state"></span>
                 </button>
               </li>
@@ -105,13 +111,12 @@
                   <dt>Награда</dt>
                   <dd class="quest-rewards">
                     <span id="delivery-reward" class="credit-balance" title="Кредиты"></span>
-                    <button id="delivery-reward-weapon" class="quest-item" type="button" aria-controls="item-menu" aria-expanded="false"></button>
+                    <button id="delivery-reward-item" class="quest-item" type="button" aria-controls="item-menu" aria-expanded="false"></button>
                   </dd>
                 </div>
               </dl>
               <footer class="quest-footer">
                 <p id="delivery-status" role="status"></p>
-                <button id="delivery-track" class="console-action" type="button" aria-pressed="false" hidden>Отслеживать</button>
                 <button id="delivery-accept" class="console-action" type="button" disabled>Принять</button>
                 <button id="delivery-submit" class="console-action" type="button" disabled hidden>Сдать груз</button>
               </footer>
@@ -218,10 +223,11 @@
           <button id="quest-tracker-close" type="button" aria-label="Закрыть окно квестов" title="Закрыть">×</button>
         </header>
         <div class="quest-window-body">
-          <strong id="quest-tracker-title" hidden></strong>
-          <p id="quest-objective">Нет отслеживаемого квеста.</p>
+          <div id="quest-tracker-list" role="group" aria-label="Активные квесты" hidden></div>
+          <p id="quest-objective">Нет активных квестов.</p>
           <button id="quest-tracker-open" class="console-action" type="button" aria-keyshortcuts="J" aria-haspopup="dialog" aria-controls="inventory">Открыть журнал</button>
         </div>
+        <button id="quest-tracker-resize" class="map-resize" type="button" aria-label="Изменить размер окна квестов" title="Потяните за угол или используйте стрелки"></button>
       </aside>
       <aside id="world-chat" aria-labelledby="chat-title" hidden>
         <header class="chat-window-header">

@@ -1,11 +1,13 @@
 import {
-  Box3, DirectionalLight, Group, HemisphereLight, OrthographicCamera, Scene, WebGLRenderer,
+  Box3, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
+  Scene, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import modelUrl from "./spaceship.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
 import meteoriteUrl from "./small-meteorite.glb?url";
+import fieldAsteroidsUrl from "./field-asteroids.glb?url";
 import trainingAlienUrl from "../assets/abyssal-alien.glb?url";
 import stationUrl from "./lumena-freight-station.glb?url";
 
@@ -17,6 +19,144 @@ import { createCapsuleModel } from "./capsule-model.js";
 import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
+
+function createAsteroidBatches(scene, asteroidScene, units) {
+  asteroidScene.updateMatrixWorld(true);
+  const pose = new Object3D();
+  const batches = [];
+  const variants = [1, 2, 3].flatMap((index) => {
+    const near = asteroidScene.getObjectByName(`Near_${index}`);
+    const far = asteroidScene.getObjectByName(`Far_${index}`);
+    return near?.isMesh && far?.isMesh ? [{ near: makeBatch(near), far: makeBatch(far) }] : [];
+  });
+  if (!variants.length) {
+    let fallback;
+    asteroidScene.traverse((object) => {
+      if (!fallback && object.isMesh) fallback = object;
+    });
+    if (!fallback) return () => false;
+    const batch = makeBatch(fallback);
+    variants.push({ near: batch, far: batch });
+  }
+
+  function makeBatch(source) {
+    const batch = {
+      geometry: source.geometry.clone().applyMatrix4(source.matrixWorld),
+      material: source.material,
+      mesh: undefined,
+      nextCount: 0,
+      changed: false,
+    };
+    batches.push(batch);
+    return batch;
+  }
+
+  function reserve(batch, count) {
+    const previous = batch.mesh;
+    if (previous && count <= previous.instanceMatrix.count) return;
+    const capacity = previous ? previous.instanceMatrix.count * 2 : 8;
+    const mesh = new InstancedMesh(batch.geometry, batch.material, capacity);
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    mesh.count = 0;
+    // The world renderer already clips this list to the viewport.
+    mesh.frustumCulled = false;
+    if (previous) {
+      mesh.instanceMatrix.array.set(previous.instanceMatrix.array);
+      scene.remove(previous);
+      previous.dispose();
+    }
+    scene.add(mesh);
+    batch.mesh = mesh;
+    batch.changed = true;
+  }
+
+  return (meteors, width, height, ratio, time) => {
+    for (const batch of batches) {
+      batch.nextCount = 0;
+      batch.changed = false;
+    }
+    for (const meteor of meteors) {
+      const id = Math.abs(Number(meteor.id)) || 0;
+      const variant = variants[id % variants.length];
+      const batch = meteor.radius * ratio >= 38 ? variant.near : variant.far;
+      const slot = batch.nextCount++;
+      reserve(batch, batch.nextCount);
+      pose.position.set((meteor.x - width / 2) * units, 0, (meteor.y - height / 2) * units / CAMERA_ELEVATION_SINE);
+      const scale = meteor.radius * units;
+      const stretch = meteor.stretch;
+      pose.scale.set(scale * (stretch?.[0] ?? 1), scale * (stretch?.[1] ?? 1), scale * (stretch?.[2] ?? 1));
+      if (meteor.rotation) pose.rotation.set(...meteor.rotation);
+      else {
+        const phase = id * 1.9;
+        pose.rotation.set(.28 + Math.sin(time / 4100 + phase) * .16, time / 4600 + phase, -.23);
+      }
+      pose.updateMatrix();
+      const matrix = batch.mesh.instanceMatrix.array;
+      const elements = pose.matrix.elements;
+      const offset = slot * 16;
+      for (let index = 0; index < 16; index++) {
+        const value = Math.fround(elements[index]);
+        if (matrix[offset + index] === value) continue;
+        matrix[offset + index] = value;
+        batch.changed = true;
+      }
+    }
+    let dirty = false;
+    for (const { mesh, nextCount, changed } of batches) {
+      if (!mesh) continue;
+      if (changed) mesh.instanceMatrix.needsUpdate = true;
+      if (changed || mesh.count !== nextCount) dirty = true;
+      mesh.count = nextCount;
+    }
+    return dirty;
+  };
+}
+
+function prepareTentacles(creature) {
+  const meshes = [];
+  creature.traverse((object) => {
+    const sourceName = object.userData.name ?? object.name;
+    if (!/^(Membrane |08 Bioluminescent veins|09 Subsurface capillaries|10 Reflex at fin rims)/.test(sourceName)) return;
+    object.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const position = mesh.geometry.attributes.position;
+      const rest = new Float32Array(position.array);
+      const amplitudes = new Float32Array(position.count);
+      const phases = new Float32Array(position.count);
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i);
+        const z = position.getZ(i);
+        const radius = Math.hypot(x, z);
+        const bend = Math.max(0, radius - 1.1);
+        amplitudes[i] = .28 * bend ** 2;
+        phases[i] = 2 * Math.atan2(z, x) - 3.2 * bend;
+      }
+      position.setUsage(DynamicDrawUsage);
+      mesh.geometry.computeBoundingSphere();
+      mesh.geometry.boundingSphere.radius += .9;
+      meshes.push({ position, rest, amplitudes, phases });
+    });
+  });
+  return (time) => {
+    const waveClock = time / 430;
+    for (const { position, rest, amplitudes, phases } of meshes) {
+      for (let i = 0; i < position.count; i++) {
+        const amplitude = amplitudes[i];
+        if (!amplitude) continue;
+        const phase = waveClock + phases[i];
+        const sweep = amplitude * Math.cos(phase) / 2.3;
+        const offset = i * 3;
+        const x = rest[offset];
+        const y = rest[offset + 1];
+        const z = rest[offset + 2];
+        position.setXYZ(i, x - z * sweep,
+          y + amplitude * Math.sin(phase),
+          z + x * sweep);
+      }
+      position.needsUpdate = true;
+    }
+  };
+}
 
 export async function createShipRenderer(spriteSize, { includeWorldModels = false, cameraHeight = 9.87 } = {}) {
   const canvas = document.createElement("canvas");
@@ -31,14 +171,14 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   const [civilian, pirate, meteorite, station] = await Promise.all([
     loader.loadAsync(modelUrl),
     loader.loadAsync(pirateUrl),
-    includeWorldModels ? loader.loadAsync(meteoriteUrl) : null,
+    includeWorldModels ? loader.loadAsync(fieldAsteroidsUrl).catch(() => loader.loadAsync(meteoriteUrl)) : null,
     includeWorldModels ? loader.loadAsync(stationUrl) : null,
   ]);
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
   const scene = new Scene();
-  const rocks = [];
-  let trainingAlien;
+  const alienModels = [];
+  let animateTentacles;
   let requestedTrainingAlien = false;
   const stationModel = station?.scene;
   const stationTop = stationModel ? new Box3().setFromObject(stationModel).max.y : 0;
@@ -63,6 +203,7 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   }
 
   const units = SHIP_VIEW_SPAN / spriteSize;
+  const updateAsteroids = meteorite && createAsteroidBatches(scene, meteorite.scene, units);
   const weaponModels = createShipWeaponModels();
   const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
@@ -79,7 +220,7 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   let dirty = true;
   canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
 
-  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stationEntry, region, alien) => {
+  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stationEntry, region, aliens = []) => {
     if (context.isContextLost()) return null;
 
     const left = region?.left ?? 0;
@@ -214,45 +355,34 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         }
       }
     }
-    if (meteorite) {
-      while (rocks.length < meteors.length) {
-        const rock = meteorite.scene.clone();
-        rocks.push(rock);
-        scene.add(rock);
-      }
-      for (const [index, rock] of rocks.entries()) {
-        const meteor = meteors[index];
-        if (rock.visible !== Boolean(meteor)) dirty = true;
-        rock.visible = Boolean(meteor);
-        if (!meteor) continue;
-        const phase = Number(meteor.id) * 1.9;
-        rock.position.set((meteor.x - width / 2) * units, 0, (meteor.y - height / 2) * units / CAMERA_ELEVATION_SINE);
-        const scale = meteor.radius * units;
-        if (meteor.stretch) rock.scale.set(scale * meteor.stretch[0], scale * meteor.stretch[1], scale * meteor.stretch[2]);
-        else rock.scale.setScalar(scale);
-        if (meteor.rotation) rock.rotation.set(...meteor.rotation);
-        else rock.rotation.set(.28 + Math.sin(time / 4100 + phase) * .16, time / 4600 + phase, -.23);
-        dirty = true;
-      }
-    }
+    if (updateAsteroids?.(meteors, width, height, ratio, time)) dirty = true;
 
-    if (includeWorldModels && alien && !requestedTrainingAlien) {
+    if (includeWorldModels && aliens.length && !requestedTrainingAlien) {
       requestedTrainingAlien = true;
       loader.loadAsync(trainingAlienUrl).then(({ scene: creature }) => {
-        trainingAlien = creature;
-        trainingAlien.visible = false;
-        scene.add(trainingAlien);
+        animateTentacles = prepareTentacles(creature);
+        creature.visible = false;
+        alienModels.push(creature);
+        scene.add(creature);
         dirty = true;
       }).catch(console.warn);
     }
-    if (trainingAlien) {
-      if (trainingAlien.visible !== Boolean(alien)) dirty = true;
-      trainingAlien.visible = Boolean(alien);
-      if (alien) {
-        trainingAlien.position.set((alien.x - width / 2) * units, 0,
+    if (alienModels.length) {
+      while (alienModels.length < aliens.length) {
+        const clone = alienModels[0].clone();
+        alienModels.push(clone);
+        scene.add(clone);
+      }
+      if (aliens.length) animateTentacles(time);
+      for (const [index, model] of alienModels.entries()) {
+        const alien = aliens[index];
+        if (model.visible !== Boolean(alien)) dirty = true;
+        model.visible = Boolean(alien);
+        if (!alien) continue;
+        model.position.set((alien.x - width / 2) * units, 0,
           (alien.y - height / 2) * units / CAMERA_ELEVATION_SINE);
-        trainingAlien.rotation.y = alien.angle;
-        trainingAlien.scale.setScalar(alien.radius * units / 2.3);
+        model.rotation.y = alien.angle;
+        model.scale.setScalar(alien.radius * units / 2.3);
         dirty = true;
       }
     }
@@ -263,6 +393,6 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
     }
     return canvas;
   };
-  draw.hasTrainingAlien = () => Boolean(trainingAlien);
+  draw.hasTrainingAlien = () => alienModels.length > 0;
   return draw;
 }

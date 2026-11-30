@@ -1,6 +1,7 @@
-import { WEAPON_TRAINING_ALIEN, WEAPON_TRAINING_ALIEN_NAME } from "../shared/inventory.js";
+import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME } from "../shared/inventory.js";
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createStarLayers } from "./starfield.js";
+import { createSpaceBackdrop } from "./space-backdrop.js";
 import { setupChat } from "./chat.js";
 import { Client } from "@colyseus/sdk";
 import { engineModel, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
@@ -15,13 +16,15 @@ import { setupPlanetMarket } from "./planet-market.js";
 import { setupQuests } from "./quests.js";
 import { addDamageNumber, drawDamageNumbers } from "./damage-numbers.js";
 import { createGameAudio } from "./game-audio.js";
-import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
+import { advanceFlight, estimateRouteSeconds, FLIGHT_TICK_MS } from "../shared/flight.js";
+import { estimateMovingArrival } from "../shared/solar-navigation.js";
 import spaceshipUrl from "./spaceship.webp";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import pirateAtlasUrl from "./pirate-directions.webp";
 import {
-  FREIGHT_STATION_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS,
-  freightStationPosition, planetPosition, sunPosition,
+  ASTEROID_FIELD_RADIUS, DESERT_ORBIT_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS,
+  JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
+  desertPlanetPosition, freightStationPosition, frontierPositions, jumpGates, planetPosition, sunPosition,
 } from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import shipFrames from "./ship-frames.json";
@@ -29,6 +32,14 @@ import planetUrl from "./spawn-planet.webp";
 import stationFallbackUrl from "./lumena-freight-station.webp";
 import trainingAlienFallbackUrl from "./noctil-fallback.webp";
 import { createPlanetRenderer } from "./planet.js";
+import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
+import { drawSlimePickup, SLIME_PICKUP_MS, paintNoctilSlime } from "./noctil-slime.js";
+
+const HOSTILE_NAME_COLOR = "#ff505f";
+const GATE_TILT = Math.PI / 3;
+const JUMP_TRANSITION_MS = 520;
+const PORTAL_VIEW_SIZE = 144;
+const portalViews = new Map();
 
 const menu = document.querySelector("#menu");
 const nicknameInput = document.querySelector("#nickname");
@@ -39,13 +50,15 @@ const inventoryDialog = document.querySelector("#inventory");
 const MODAL_FRAME_MS = 1000 / 30;
 const landingTransition = document.querySelector("#landing-transition");
 const planetSurface = document.querySelector("#planet-surface");
+const planetTitle = document.querySelector("#planet-title");
 const launchButton = document.querySelector("#dock-launch");
 const stationDock = document.querySelector("#station-dock");
 const objectTooltip = document.querySelector("#object-tooltip");
 const objectName = document.querySelector("#object-name");
 const objectHealth = document.querySelector("#object-health");
-const flightHelp = document.querySelector("#flight-help");
 const targetStatus = document.querySelector("#target-status");
+const flightEta = document.querySelector("#flight-eta");
+const lootNotice = document.querySelector("#loot-notice");
 const fullscreenButton = document.querySelector("#fullscreen");
 const audioButton = document.querySelector("#sound-toggle");
 const gameAudio = createGameAudio(audioButton);
@@ -79,7 +92,7 @@ if (document.fullscreenEnabled) {
 const context = world.getContext("2d");
 const minimap = createMap("#map-hud", "#minimap", "#minimap-open");
 const worldMap = createMap("#world-map-hud", "#world-map", "#world-map-open",
-  { initiallyOpen: false, range: 9800, maxWidth: 760 });
+  { initiallyOpen: false, range: 36000, maxWidth: 760 });
 const maps = [minimap, worldMap];
 const planet = new Image();
 planet.addEventListener("load", () => {
@@ -94,6 +107,7 @@ stationFallback.addEventListener("load", () => {
 });
 stationFallback.src = stationFallbackUrl;
 let starLayers;
+const drawSpaceBackdrop = createSpaceBackdrop({ lumena: planetPosition(WORLD_SIZE, 0) });
 const ship = new Image();
 ship.src = spaceshipUrl;
 const capsuleProfile = new Image();
@@ -103,6 +117,7 @@ pirateAtlas.src = pirateAtlasUrl;
 let activeRoom;
 let frame = 0;
 let renderPlanet;
+let renderDesertPlanet;
 let renderShipModels;
 
 function prepareWorldRenderers() {
@@ -129,12 +144,17 @@ let orbitSampleAt = 0;
 let serverClockOffset;
 let previousFrame;
 let renderSun;
+let gateImages;
+let jumpTransition;
 
-function currentPlanet(time) {
-  const elapsed = serverClockOffset === undefined
+function orbitTime(time) {
+  return serverClockOffset === undefined
     ? orbitSeconds * 1000 + Math.max(0, time - orbitSampleAt)
     : Math.max(0, time - serverClockOffset - MOTION_BUFFER_MS);
-  return planetPosition(worldSize, elapsed);
+}
+
+function currentPlanet(time) {
+  return planetPosition(worldSize, orbitTime(time));
 }
 const chat = setupChat();
 const market = setupPlanetMarket(() => activeRoom?.send("inventory:get"));
@@ -153,6 +173,9 @@ const inventoryPanel = setupInventory(() => {
   quests.showError(message);
 });
 let flightRoute = [];
+let lastEtaAt = -Infinity;
+let lastEtaRoute;
+let lastEtaDockTarget;
 let solarHitAt = -Infinity;
 const damageNumbers = [];
 const laserEffects = [];
@@ -160,9 +183,21 @@ const missileSprites = new Map();
 const meteoriteSprites = new Map();
 const meteoriteImpacts = [];
 const missileImpacts = [];
-let testShip;
 let pirateShip;
-let trainingAlien;
+const wildNoctils = new Map();
+let spaceLoot;
+const slimePickups = new Map();
+let lootNoticeTimer;
+
+function showFlightNotice(message) {
+  lootNotice.textContent = message;
+  lootNotice.hidden = false;
+  clearTimeout(lootNoticeTimer);
+  lootNoticeTimer = setTimeout(() => { lootNotice.hidden = true; }, 3000);
+}
+const slimeCharges = new Map();
+const slimeImpacts = [];
+const noctilBursts = [];
 let hoverPointer;
 let selectionId;
 let cameraZoom = 1;
@@ -175,7 +210,7 @@ new ResizeObserver(() => {
 function shipAt(x, y) {
   let nearest = SHIP_HIT_RADIUS;
   let target;
-  for (const sprite of [testShip, pirateShip, ...visiblePlayers.values()]) {
+  for (const sprite of [pirateShip, ...visiblePlayers.values()]) {
     if (!sprite?.hp) continue;
     const distance = Math.hypot(sprite.x - x, sprite.y - y);
     if (distance < nearest) {
@@ -197,12 +232,19 @@ function celestialTargets(time) {
   const planet = currentPlanet(time);
   const sun = sunPosition(worldSize);
   return [
-    { ...planet, id: "planet", radius: PLANET_RADIUS, label: "Люмена · Дружелюбная" },
+    { ...planet, id: "planet", radius: PLANET_RADIUS, label: "Люмена" },
     { ...sun, id: "sun", radius: SUN_RADIUS, label: "Веспар", description: "Опасная зона · тепловой урон" },
     {
       ...freightStationPosition(planet, sun), id: "freight-station",
       radius: FREIGHT_STATION_RADIUS, label: "Грузовая станция Люмены",
     },
+    {
+      ...desertPlanetPosition(worldSize, orbitTime(time)), id: "arid",
+      radius: DESERT_PLANET_RADIUS, label: "Арид",
+    },
+    ...jumpGates(worldSize).map((gate) => ({
+      ...gate, radius: JUMP_GATE_RADIUS, description: "Пролетите сквозь проём или нажмите ЛКМ",
+    })),
   ];
 }
 
@@ -215,7 +257,7 @@ function syncMeteorites(state, time) {
     if (!sprite || sprite.removeAt !== undefined || Math.hypot(sprite.targetX - rock.x, sprite.targetY - rock.y) > 100) {
       sprite = {
         id: `meteorite:${id}`, x: rock.x, y: rock.y, meteorite: true,
-        nickname: "Малый метеорит",
+        nickname: "Метеорит",
       };
       meteoriteSprites.set(id, sprite);
     }
@@ -228,14 +270,44 @@ function syncMeteorites(state, time) {
   }
 }
 
+function syncSlimeCharges(state, time) {
+  for (const [id, sprite] of slimeCharges) {
+    if (!state.has(id)) sprite.removeAt ??= time;
+  }
+  for (const [id, charge] of state) {
+    let sprite = slimeCharges.get(id);
+    if (!sprite) {
+      const { originX, originY, launchedAt, heading } = charge;
+      sprite = { launchedAt: launchedAt ?? time };
+      sampleMotion(sprite, { x: originX ?? charge.x, y: originY ?? charge.y, heading }, sprite.launchedAt);
+      slimeCharges.set(id, sprite);
+    }
+    if (sprite.removeAt === undefined) sampleMotion(sprite, charge, time);
+  }
+}
+
 function targetAt(x, y, bodies) {
   const ship = shipAt(x, y) ?? [...meteoriteSprites.values()].find((rock) =>
     rock.hp && Math.hypot(x - rock.x, y - rock.y) <= rock.radius);
   if (ship) return shipTarget(ship);
-  if (trainingAlien?.hp && Math.hypot(x - trainingAlien.x, y - trainingAlien.y) <= trainingAlien.radius) {
-    return shipTarget(trainingAlien);
+  for (const alien of wildNoctils.values()) {
+    if (alien?.hp && Math.hypot(x - alien.x, y - alien.y) <= alien.radius) return shipTarget(alien);
   }
-  return bodies.find((body) => Math.hypot(x - body.x, y - body.y) <= body.radius);
+  for (const [id, loot] of spaceLoot ?? []) {
+    if (Math.hypot(x - loot.x, y - loot.y) <= NOCTIL_LOOT_RADIUS) return spaceLootTarget(id, loot);
+  }
+  return bodies.find((body) => {
+    const dx = x - body.x;
+    const dy = y - body.y;
+    if (body.exitX === undefined) return Math.hypot(dx, dy) <= body.radius;
+    const depth = dx * body.exitX + dy * body.exitY;
+    const lateral = dy * body.exitX - dx * body.exitY;
+    return Math.hypot(depth / Math.cos(GATE_TILT), lateral) <= body.radius;
+  });
+}
+
+function spaceLootTarget(id, { x, y, item }) {
+  return { id: `loot:${id}`, lootId: id, x, y, radius: NOCTIL_LOOT_RADIUS, label: ITEMS[item].name };
 }
 
 function shipTarget(ship) {
@@ -248,16 +320,22 @@ function shipTarget(ship) {
 
 function selectedTarget(bodies) {
   if (!selectionId) return;
+  if (selectionId.startsWith("loot:")) {
+    const id = selectionId.slice("loot:".length);
+    const loot = spaceLoot?.get(id);
+    return loot && spaceLootTarget(id, loot);
+  }
   const body = bodies.find(({ id }) => id === selectionId);
   if (body) return body;
+  const zone = frontierTargets().find(({ id }) => id === selectionId);
+  if (zone) return zone;
   const selected = combatEntity(selectionId);
   if (selected?.hp) return shipTarget(selected);
 }
 
 function combatEntity(id) {
-  return id === WEAPON_TRAINING_ALIEN ? trainingAlien
+  return id?.startsWith("npc:noctil:") ? wildNoctils.get(id)
     : id === "npc:pirate" ? pirateShip
-    : id === "npc:test" ? testShip
     : id?.startsWith("missile:") ? missileSprites.get(id.slice(8))
     : id?.startsWith("meteorite:") ? meteoriteSprites.get(id.slice("meteorite:".length))
     : visiblePlayers.get(id);
@@ -272,25 +350,31 @@ function showDockPhase(phase, destination) {
   const landing = phase === "landing";
   const launching = phase === "launching";
   const atStation = destination === "freight-station";
+  const atArid = destination === "arid";
   const panel = atStation ? stationDock : planetSurface;
   const opening = landed && panel.hidden;
   const leavingDock = !landed && (!planetSurface.hidden || !stationDock.hidden);
   landingTransition.classList.toggle("station-approach", atStation);
+  landingTransition.classList.toggle("arid-surface", atArid);
   if (landing && landingTransition.hidden) {
     landingTransition.querySelector("p").textContent =
-      atStation ? "Стыковка с грузовой станцией" : "Вход в атмосферу Люмены";
+      atStation ? "Стыковка с грузовой станцией" : atArid ? "Вход в атмосферу Арида" : "Вход в атмосферу Люмены";
   }
   landingTransition.hidden = !landing;
   planetSurface.hidden = !landed || atStation;
+  if (landed && !atStation) {
+    planetTitle.textContent = atArid ? "Арид" : "Люмена";
+    planetSurface.classList.toggle("arid-surface", atArid);
+  }
   stationDock.hidden = !landed || !atStation;
   world.hidden = landed;
   world.classList.toggle("landing-zoom", landing);
   for (const { window: mapWindow } of maps) mapWindow.setAvailable(!landing && !landed);
-  flightHelp.hidden = landing || landed || launching;
   if (landing || landed || launching) {
     stopSteering();
     clearHover();
     targetStatus.hidden = true;
+    flightEta.hidden = true;
   }
   if (landed) {
     cancelAnimationFrame(frame);
@@ -309,7 +393,9 @@ function showDockPhase(phase, destination) {
 launchButton.addEventListener("click", () => {
   if (localSprite?.landing !== "landed") return;
   launchButton.disabled = true;
-  activeRoom?.send(localSprite.dockTarget === "freight-station" ? "station:launch" : "planet:launch");
+  const { dockTarget } = localSprite;
+  activeRoom?.send(dockTarget === "freight-station" ? "station:launch"
+    : dockTarget === "arid" ? "arid:launch" : "planet:launch");
 });
 
 function selectTarget(id) {
@@ -358,6 +444,10 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.code !== "Space") return;
   event.preventDefault();
+  if (!WEAPON_MOUNTS.some(({ field }) => Object.hasOwn(WEAPON_MODELS, localSprite[field]))) {
+    showFlightNotice("Нет оружия для стрельбы");
+    return;
+  }
   const target = selectedTarget(celestialTargets(performance.now()));
   if (isCombatTarget(target)) {
     activeRoom.send("attack", target.id);
@@ -370,26 +460,55 @@ function canNavigate() {
 
 function selectNavigationTarget(id) {
   selectTarget(id);
+  if (id.startsWith("gate:")) {
+    activeRoom.send("gate:approach", id);
+    return;
+  }
+  if (id.startsWith("loot:")) {
+    activeRoom.send("loot:collect", id.slice("loot:".length));
+    return;
+  }
   if (id === "planet") activeRoom.send("planet:land");
   if (id === "freight-station") activeRoom.send("station:dock");
+  if (id === "arid") activeRoom.send("arid:land");
+  const zone = frontierTargets().find((target) => target.id === id);
+  if (zone) setDestination(zone.x, zone.y);
 }
 
-function setDestination(x, y, direct = false) {
+function frontierTargets() {
+  const { field } = frontierPositions(worldSize);
+  return [
+    { ...field, id: "frontier:field", radius: ASTEROID_FIELD_RADIUS, label: "Дальний пояс · Метеоритное поле", color: "#dfa66f", description: "Титановый сплав · Враждебные Ноктилы" },
+  ];
+}
+
+function setDestination(x, y, direct = false, useGates = true) {
   activeRoom.send("move", {
     x: Math.max(0, Math.min(worldSize, x)),
     y: Math.max(0, Math.min(worldSize, y)),
     direct,
+    useGates,
   });
 }
 
 let flightPointer;
 let steeringTimer;
+const STEERING_HOLD_MS = 300;
+const STEERING_DRAG_PX = 6;
+
+function startSteering() {
+  if (flightPointer.steering) return;
+  clearTimeout(steeringTimer);
+  flightPointer.steering = true;
+  steerTowardPointer();
+  steeringTimer = setInterval(steerTowardPointer, 65);
+}
 
 function steerTowardPointer() {
   if (!activeRoom || !localSprite?.hp || !flightPointer) return;
 
   const point = viewToWorld(flightPointer);
-  setDestination(point.x, point.y, flightPointer.direct);
+  setDestination(point.x, point.y, flightPointer.direct, false);
 }
 
 function stopSteering() {
@@ -406,10 +525,10 @@ world.addEventListener("pointerdown", (event) => {
     return;
   }
 
-  flightPointer = { id: event.pointerId, x: event.clientX, y: event.clientY, direct: event.shiftKey };
+  flightPointer = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX,
+    startY: event.clientY, direct: event.shiftKey, point };
   world.setPointerCapture(event.pointerId);
-  steerTowardPointer();
-  steeringTimer = setInterval(steerTowardPointer, 65);
+  steeringTimer = setTimeout(startSteering, STEERING_HOLD_MS);
 });
 
 world.addEventListener("pointermove", (event) => {
@@ -426,11 +545,17 @@ world.addEventListener("pointermove", (event) => {
   if (event.pointerId !== flightPointer?.id) return;
   flightPointer.x = event.clientX;
   flightPointer.y = event.clientY;
+  if (Math.hypot(event.clientX - flightPointer.startX, event.clientY - flightPointer.startY) >= STEERING_DRAG_PX) {
+    startSteering();
+  }
 });
 
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   world.addEventListener(type, (event) => {
-    if (event.pointerId === flightPointer?.id) stopSteering();
+    if (event.pointerId !== flightPointer?.id) return;
+    const { steering, direct, point } = flightPointer;
+    stopSteering();
+    if (type === "pointerup" && !steering && canNavigate()) setDestination(point.x, point.y, direct);
   });
 }
 function clearHover() {
@@ -481,7 +606,7 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
   return { canvas, context: canvas.getContext("2d"), window: mapWindow, cache };
 }
 
-function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, missileRange, time) {
+function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...gates], missileRange, time) {
   const { window: mapWindow, canvas, context: mapContext, cache } = map;
   if (mapWindow.hidden) return;
   const galaxy = mapWindow.mode === "galaxy";
@@ -509,7 +634,9 @@ function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, mis
   const mark = (entity, radius, label = entity.label ?? entity.nickname) => {
     const x = (entity.x - left) * scale;
     const y = (entity.y - top) * scale;
-    if (x >= 0 && x < size && y >= 0 && y < size) markers.push({ id: entity.id, x, y, radius: Math.max(7, radius), label });
+    if (x >= 0 && x < size && y >= 0 && y < size) {
+      markers.push({ id: entity.id, x, y, radius: Math.max(7, radius), label, hostile: entity.hostile });
+    }
   };
 
   const showContacts = map === minimap;
@@ -529,6 +656,10 @@ function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, mis
   mapContext.beginPath();
   mapContext.arc(sunX, sunY, PLANET_ORBIT_RADIUS * scale, 0, Math.PI * 2);
   mapContext.stroke();
+  mapContext.strokeStyle = "#dca37955";
+  mapContext.beginPath();
+  mapContext.arc(sunX, sunY, DESERT_ORBIT_RADIUS * scale, 0, Math.PI * 2);
+  mapContext.stroke();
   mapContext.strokeStyle = "#ff875bc0";
   mapContext.beginPath();
   mapContext.arc(sunX, sunY, SUN_HEAT_RADIUS * scale, 0, Math.PI * 2);
@@ -540,29 +671,42 @@ function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, mis
   mark(sun, SUN_RADIUS * scale, "Веспар · Звезда");
   mapContext.fillStyle = "#ad84da";
   mapContext.beginPath();
-  mapContext.arc((planetX - left) * scale, (planetY - top) * scale, Math.max(2, PLANET_RADIUS * scale), 0, Math.PI * 2);
+  mapContext.arc((planet.x - left) * scale, (planet.y - top) * scale, Math.max(2, planet.radius * scale), 0, Math.PI * 2);
   mapContext.fill();
-  mark({ id: "planet", x: planetX, y: planetY }, PLANET_RADIUS * scale, "Люмена · Планета");
+  mark(planet, planet.radius * scale, "Люмена · Планета");
+  mapContext.fillStyle = "#dca379";
+  mapContext.beginPath();
+  mapContext.arc((desert.x - left) * scale, (desert.y - top) * scale, Math.max(2, desert.radius * scale), 0, Math.PI * 2);
+  mapContext.fill();
+  mark(desert, desert.radius * scale);
+  for (const gate of gates) {
+    const x = (gate.x - left) * scale;
+    const y = (gate.y - top) * scale;
+    mapContext.strokeStyle = "#80e9ff";
+    mapContext.lineWidth = 1.5;
+    mapContext.beginPath();
+    mapContext.arc(x, y, 4.5, 0, Math.PI * 2);
+    mapContext.stroke();
+    mark(gate, 8);
+  }
+  for (const zone of frontierTargets()) {
+    const x = (zone.x - left) * scale;
+    const y = (zone.y - top) * scale;
+    const radius = Math.max(6, zone.radius * scale);
+    mapContext.strokeStyle = zone.color;
+    mapContext.beginPath();
+    mapContext.arc(x, y, radius, 0, Math.PI * 2);
+    mapContext.stroke();
+    markers.push({ x, y, radius, label: `${zone.label} · ${zone.description}`, hoverOnly: true });
+  }
   mapContext.fillStyle = "#71e4ff";
   mapContext.fillRect((station.x - left) * scale - 3, (station.y - top) * scale - 3, 6, 6);
   mark(station, 7);
-  mapContext.fillStyle = "#baaa97";
-  for (const rock of meteoriteSprites.values()) {
-    mapContext.fillRect((rock.x - left) * scale - 1.5, (rock.y - top) * scale - 1.5, 3, 3);
-    if (rock.hp) mark(rock, rock.radius * scale);
-  }
-  if (trainingAlien?.hp) {
-    const x = (trainingAlien.x - left) * scale;
-    const y = (trainingAlien.y - top) * scale;
-    mapContext.strokeStyle = "#7af2ec";
-    mapContext.beginPath();
-    mapContext.moveTo(x, y - 5);
-    mapContext.lineTo(x + 5, y);
-    mapContext.lineTo(x, y + 5);
-    mapContext.lineTo(x - 5, y);
-    mapContext.closePath();
-    mapContext.stroke();
-    mark(trainingAlien, trainingAlien.radius * scale);
+  for (const [id, loot] of spaceLoot ?? []) {
+    const target = spaceLootTarget(id, loot);
+    mapContext.fillStyle = loot.item === NOCTIL_SLIME ? "#9be8e1" : "#e5ba8f";
+    mapContext.fillRect((loot.x - left) * scale - 2, (loot.y - top) * scale - 2, 4, 4);
+    mark(target, 7);
   }
 
   if (missileRange) {
@@ -582,7 +726,12 @@ function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, mis
     mapContext.setLineDash([3, 4]);
     mapContext.beginPath();
     mapContext.moveTo((localSprite.x - left) * scale, (localSprite.y - top) * scale);
-    for (const point of flightRoute) mapContext.lineTo((point.x - left) * scale, (point.y - top) * scale);
+    for (const point of flightRoute) {
+      const x = (point.x - left) * scale;
+      const y = (point.y - top) * scale;
+      if (point.jumpExit) mapContext.moveTo(x, y);
+      else mapContext.lineTo(x, y);
+    }
     mapContext.stroke();
     mapContext.setLineDash([]);
     const destination = flightRoute.at(-1);
@@ -590,20 +739,6 @@ function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, mis
     mapContext.arc((destination.x - left) * scale, (destination.y - top) * scale, 3, 0, 2 * Math.PI);
     mapContext.stroke();
     mapContext.restore();
-  }
-
-  if (showContacts && testShip?.hp) {
-    mapContext.fillStyle = "#ffc07a";
-    mapContext.fillRect((testShip.x - left) * scale - 2, (testShip.y - top) * scale - 2, 4, 4);
-    mark(testShip, 7);
-  }
-
-  if (showContacts && pirateShip?.hp) {
-    mapContext.fillStyle = "#ff7587";
-    mapContext.beginPath();
-    mapContext.arc((pirateShip.x - left) * scale, (pirateShip.y - top) * scale, 2.5, 0, Math.PI * 2);
-    mapContext.fill();
-    mark(pirateShip, 7);
   }
 
   for (const player of visiblePlayers.values()) {
@@ -618,7 +753,7 @@ function drawMap(map, viewWidth, viewHeight, planetX, planetY, sun, station, mis
   if (selection) {
     mapContext.save();
     mapContext.lineWidth = 1.4;
-    mapContext.strokeStyle = localSprite.attackTarget === selectionId ? "#ff7587" : "#7fe7ff";
+    mapContext.strokeStyle = selectionColor(selection.hostile, localSprite.attackTarget === selectionId);
     mapContext.beginPath();
     mapContext.arc(selection.x, selection.y, selection.radius + 2, 0, 2 * Math.PI);
     mapContext.stroke();
@@ -702,13 +837,24 @@ function drawWorld(time) {
     else interpolateMotion(rock, motionTime);
   }
   for (const missile of missileSprites.values()) interpolateMotion(missile, motionTime);
+  for (const [id, charge] of slimeCharges) {
+    if (motionTime >= (charge.removeAt ?? Infinity)) slimeCharges.delete(id);
+    else {
+      interpolateMotion(charge, motionTime);
+      charge.age = motionTime - charge.launchedAt;
+    }
+  }
+  for (const noctil of wildNoctils.values()) {
+    if (interpolateMotion(noctil, motionTime)) animating = true;
+  }
   gameAudio.setThrust(Boolean(localSprite.hp && time < (localSprite.thrustUntil ?? 0)));
   const centerX = width / 2;
   const centerY = height / 2;
+  drawSpaceBackdrop(context, width, height, localSprite.x, localSprite.y);
   drawStarLayers(context, width, height, localSprite.x, localSprite.y);
 
   const bodies = celestialTargets(time);
-  const [planetTarget, sun, station] = bodies;
+  const [planetTarget, sun, station, desert] = bodies;
   const sunX = centerX + sun.x - localSprite.x;
   const sunY = centerY + sun.y - localSprite.y;
   const glowRadius = SUN_RADIUS * SUN_GLOW_SCALE;
@@ -733,21 +879,24 @@ function drawWorld(time) {
       animating = true;
     }
   }
+  if (drawDesertPlanet(desert, sun, centerX, centerY, width, height, time)) animating = true;
+  if (drawJumpGates(bodies.slice(4), centerX, centerY, width, height, time)) animating = true;
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
   const showRanges = isCombatTarget(target);
   const missileRange = showRanges && !target.ship.missile &&
     WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;
-  for (const map of maps) drawMap(map, width, height, planetX, planetY, sun, station, missileRange, time);
+  for (const map of maps) drawMap(map, width, height, bodies, missileRange, time);
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
   context.font = "13px system-ui";
   context.textAlign = "center";
   if (drawShips(time, width, height, ratio, station)) animating = true;
   drawFlightPath(centerX, centerY);
+  updateFlightEta(time);
   if (!target) selectionId = undefined;
   targetStatus.hidden = !target;
   if (target) {
     const attacking = localSprite.attackTarget === target.id;
-    const label = `${attacking ? "Атака" : "Цель"} · ${target.label}`;
+    const label = target.lootId ? `${target.label} · ЛКМ — подобрать` : `${attacking ? "Атака" : "Цель"} · ${target.label}`;
     if (targetStatus.textContent !== label) targetStatus.textContent = label;
     if (!target.description) drawSelection(target, centerX, centerY, attacking);
   }
@@ -755,7 +904,207 @@ function drawWorld(time) {
   if (drawSolarHeat(time, width, height, sun)) animating = true;
   if (drawDamageNumbers(context, damageNumbers, centerX - localSprite.x, centerY - localSprite.y,
     width, height, time)) animating = true;
+  if (drawJumpTransition(width, height, time)) animating = true;
   frame = animating ? requestAnimationFrame(drawWorld) : 0;
+}
+
+function drawJumpTransition(width, height, time) {
+  if (!jumpTransition) return false;
+  const { image, receivedAt, startedAt, centerX, centerY, roll } = jumpTransition;
+  if (startedAt === undefined) {
+    if (time - receivedAt > 1800) jumpTransition = undefined;
+    return Boolean(jumpTransition);
+  }
+  const progress = Math.max(0, (time - startedAt) / JUMP_TRANSITION_MS);
+  if (progress >= 1) {
+    jumpTransition = undefined;
+    return false;
+  }
+  const x = width * (centerX + (.5 - centerX) * progress);
+  const y = height * (centerY + (.5 - centerY) * progress);
+  const radius = JUMP_GATE_APERTURE_RADIUS + Math.hypot(width, height) * progress ** 1.5;
+  context.save();
+  context.beginPath();
+  context.rect(0, 0, width, height);
+  const edge = radius * Math.cos(GATE_TILT);
+  context.moveTo(x + edge * Math.cos(roll), y + edge * Math.sin(roll));
+  gateEllipse(x, y, radius, roll);
+  context.clip("evenodd");
+  context.drawImage(image, 0, 0, width, height);
+  context.restore();
+  return true;
+}
+
+function drawJumpGates(gates, centerX, centerY, width, height, time) {
+  let visible = false;
+  for (const gate of gates) {
+    const x = centerX + gate.x - localSprite.x;
+    const y = centerY + gate.y - localSprite.y;
+    const radius = gate.radius;
+    if (x + radius < 0 || y + radius < 0 || x - radius > width || y - radius > height) continue;
+    visible = true;
+    if (gateImages === undefined) {
+      gateImages = null;
+      import("./jump-gate-model.js").then(({ renderJumpGateModels }) => renderJumpGateModels(GATE_TILT, gates))
+        .then((images) => { gateImages = images; }).catch(console.warn);
+    }
+    const exit = gates.find(({ id }) => id !== gate.id);
+    const aperture = JUMP_GATE_APERTURE_RADIUS;
+    const roll = Math.atan2(gate.exitY, gate.exitX);
+    const side = (localSprite.x - gate.x) * gate.exitX + (localSprite.y - gate.y) * gate.exitY < 0 ? -1 : 1;
+    drawGateDestination(x, y, aperture, roll, exit, side, time);
+    const gateImage = gateImages?.get(gate.id);
+    if (gateImage) {
+      context.drawImage(gateImage, x - radius, y - radius, radius * 2, radius * 2);
+    } else {
+      context.save();
+      context.strokeStyle = "#56667c";
+      context.lineWidth = radius * .14;
+      context.beginPath();
+      gateEllipse(x, y, aperture + radius * .065, roll);
+      context.stroke();
+      context.restore();
+    }
+    context.save();
+    context.strokeStyle = "#8deaff";
+    context.lineWidth = 1.3;
+    context.shadowBlur = 11;
+    context.shadowColor = "#4bcaff";
+    context.beginPath();
+    gateEllipse(x, y, aperture - 1, roll, time / 900, time / 900 + 1.1);
+    context.stroke();
+    context.restore();
+  }
+  return visible;
+}
+
+function gateEllipse(x, y, radius, roll, start = 0, end = Math.PI * 2) {
+  context.ellipse(x, y, radius * Math.cos(GATE_TILT), radius, roll, start, end);
+}
+
+function drawGateDestination(x, y, aperture, roll, exit, side, time) {
+  let view = portalViews.get(exit.id);
+  if (!view) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = PORTAL_VIEW_SIZE;
+    view = { canvas, paint: canvas.getContext("2d"), lastFrame: -Infinity };
+    portalViews.set(exit.id, view);
+  }
+  if (side !== view.side || time - view.lastFrame >= 50) {
+    updatePortalView(view.paint, exit, side, time);
+    view.side = side;
+    view.lastFrame = time;
+  }
+  context.save();
+  context.beginPath();
+  gateEllipse(x, y, aperture, roll);
+  context.clip();
+  const size = aperture * 2;
+  context.drawImage(view.canvas, x - aperture, y - aperture, size, size);
+  context.restore();
+}
+
+function updatePortalView(context, exit, side, time) {
+  const remoteX = exit.x + exit.exitX * side * 100;
+  const remoteY = exit.y + exit.exitY * side * 100;
+  const size = PORTAL_VIEW_SIZE;
+  const aperture = size / 2;
+  const scale = aperture / 730;
+  context.save();
+  drawSpaceBackdrop(context, size, size, remoteX, remoteY);
+  drawStarLayers(context, size, size, remoteX, remoteY);
+  context.translate(aperture, aperture);
+  for (const [id, rock] of meteoriteSprites) {
+    if (!rock.hp) continue;
+    const rx = (rock.x - remoteX) * scale;
+    const ry = (rock.y - remoteY) * scale;
+    const radius = rock.radius * scale;
+    if (Math.hypot(rx, ry) > aperture + radius) continue;
+    const rotation = !rock.vx && !rock.vy ? beltAsteroidRotation(id, time) : [0, 0, Number(id) * 1.9];
+    drawMeteoriteFallback({ x: rx, y: ry, radius, rotation }, time, context);
+  }
+  for (const sprite of visiblePlayers.values()) {
+    if (!sprite.hp || sprite.local) continue;
+    const sx = (sprite.x - remoteX) * scale;
+    const sy = (sprite.y - remoteY) * scale;
+    if (Math.hypot(sx, sy) > aperture + 4) continue;
+    context.save();
+    context.translate(sx, sy);
+    if (sprite.model === "capsule" && capsuleProfile.naturalWidth) {
+      context.rotate(sprite.heading);
+      context.drawImage(capsuleProfile, -4, -4, 8, 8);
+    } else if (ship.naturalWidth) {
+      const direction = Math.round(sprite.heading / SHIP_FRAME_STEP);
+      const index = ((direction % shipFrames.length) + shipFrames.length) % shipFrames.length;
+      const sourceX = index % SHIP_FRAME_COLUMNS * SHIP_FRAME_SIZE;
+      const sourceY = Math.floor(index / SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
+      context.drawImage(ship, sourceX, sourceY, SHIP_FRAME_SIZE, SHIP_FRAME_SIZE, -4, -4, 8, 8);
+    } else {
+      context.rotate(sprite.heading);
+      context.fillStyle = "#d6efff";
+      context.beginPath();
+      context.moveTo(0, -3.5);
+      context.lineTo(2.5, 2.5);
+      context.lineTo(-2.5, 2.5);
+      context.closePath();
+      context.fill();
+    }
+    context.restore();
+  }
+  for (const { x: mx, y: my } of missileSprites.values()) {
+    context.fillStyle = "#ffb278";
+    context.fillRect((mx - remoteX) * scale, (my - remoteY) * scale, 1.7, 1.7);
+  }
+  for (const shot of laserEffects) {
+    const opacity = Math.max(0, 1 - (time - shot.time) / shot.model.lifetime);
+    if (!opacity) continue;
+    context.globalAlpha = Math.min(1, opacity);
+    context.strokeStyle = shot.model.color;
+    context.lineWidth = .85;
+    context.beginPath();
+    context.moveTo((shot.x - remoteX) * scale, (shot.y - remoteY) * scale);
+    context.lineTo((shot.endX - remoteX) * scale, (shot.endY - remoteY) * scale);
+    context.stroke();
+  }
+  context.globalAlpha = 1;
+  const glow = context.createRadialGradient(0, 0, aperture * .45, 0, 0, aperture);
+  glow.addColorStop(0, "#13496622");
+  glow.addColorStop(.87, "#2f99c643");
+  glow.addColorStop(1, "#96e8ff9e");
+  context.fillStyle = glow;
+  context.fillRect(-aperture, -aperture, size, size);
+  context.restore();
+}
+
+function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
+  const { radius } = desert;
+  const x = centerX + desert.x - localSprite.x;
+  const y = centerY + desert.y - localSprite.y;
+  if (x + radius < 0 || y + radius < 0 || x - radius > width || y - radius > height) return false;
+  if (renderDesertPlanet === undefined) {
+    renderDesertPlanet = null;
+    createPlanetRenderer({ desert: true }).then((renderer) => {
+      renderDesertPlanet = renderer;
+      if (renderer && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+    }).catch(console.warn);
+  }
+  const lightX = (sun.x - desert.x) / DESERT_ORBIT_RADIUS;
+  const lightY = (desert.y - sun.y) / DESERT_ORBIT_RADIUS;
+  const image = renderDesertPlanet?.(time, lightX, lightY);
+  if (image) {
+    context.drawImage(image, x - radius, y - radius, radius * 2, radius * 2);
+    return true;
+  }
+  const light = context.createRadialGradient(x + lightX * radius * .5, y - lightY * radius * .5, 0,
+    x, y, radius * 1.08);
+  light.addColorStop(0, "#edb275");
+  light.addColorStop(.48, "#a95d38");
+  light.addColorStop(1, "#3d221e");
+  context.fillStyle = light;
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.fill();
+  return false;
 }
 
 function drawWeaponRanges(centerX, centerY, missileRange) {
@@ -778,8 +1127,13 @@ function drawWeaponRanges(centerX, centerY, missileRange) {
   context.restore();
 }
 
+function selectionColor(hostile, attacking) {
+  if (hostile) return HOSTILE_NAME_COLOR;
+  return attacking ? "#ff7587" : "#7fe7ff";
+}
+
 function drawSelection(target, centerX, centerY, attacking) {
-  context.strokeStyle = attacking ? "#ff7587" : "#7fe7ff";
+  context.strokeStyle = selectionColor(target.ship?.hostile, attacking);
   context.lineWidth = 2 / cameraZoom;
   context.beginPath();
   context.arc(centerX + target.x - localSprite.x, centerY + target.y - localSprite.y,
@@ -807,10 +1161,48 @@ function drawSolarHeat(time, width, height, sun) {
   return true;
 }
 
+function updateFlightEta(time) {
+  const { landing, dockTarget } = localSprite;
+  if (!localSprite.hp || !flightRoute.length || (landing && landing !== "approach")) {
+    flightEta.hidden = true;
+    return;
+  }
+  if (!flightEta.hidden && flightRoute === lastEtaRoute && dockTarget === lastEtaDockTarget && time - lastEtaAt < 250) return;
+  lastEtaAt = time;
+  lastEtaRoute = flightRoute;
+  lastEtaDockTarget = dockTarget;
+
+  const elapsed = orbitTime(time);
+  const sun = sunPosition(worldSize);
+  const seconds = landing === "approach"
+    ? estimateMovingArrival(localSprite, (offset) => {
+      const arrival = elapsed + offset * 1000;
+      if (dockTarget === "arid") return desertPlanetPosition(worldSize, arrival);
+      const planet = planetPosition(worldSize, arrival);
+      return dockTarget === "freight-station" ? freightStationPosition(planet, sun) : planet;
+    }, worldSize)
+    : estimatePointArrival();
+  const remaining = Math.ceil(seconds);
+  const minutes = Math.floor(remaining / 60);
+  const label = `До прибытия ≈ ${minutes ? `${minutes} мин ` : ""}${remaining % 60} с`;
+  if (flightEta.textContent !== label) flightEta.textContent = label;
+  flightEta.hidden = false;
+}
+
+function estimatePointArrival() {
+  const jump = flightRoute.findIndex((point) => point.jumpExit);
+  if (jump === -1) return estimateRouteSeconds(localSprite, flightRoute);
+  const exit = { ...localSprite, ...flightRoute[jump] };
+  return estimateRouteSeconds(localSprite, flightRoute.slice(0, jump))
+    + estimateRouteSeconds(exit, flightRoute.slice(jump + 1));
+}
+
 function drawFlightPath(centerX, centerY) {
   const waypoint = flightRoute[0];
   if (!waypoint) return;
-  const destination = flightRoute.at(-1);
+  const jump = flightRoute.findIndex((point) => point.jumpExit);
+  const visibleRoute = jump === -1 ? flightRoute : flightRoute.slice(0, jump);
+  const destination = visibleRoute.at(-1);
 
   const path = {
     x: localSprite.x, y: localSprite.y, heading: localSprite.heading,
@@ -830,7 +1222,7 @@ function drawFlightPath(centerX, centerY) {
     if (arrived || i % 2 === 0) context.lineTo(originX + path.x, originY + path.y);
     if (arrived) break;
   }
-  for (const point of flightRoute) context.lineTo(originX + point.x, originY + point.y);
+  for (const point of visibleRoute) context.lineTo(originX + point.x, originY + point.y);
   context.stroke();
   context.setLineDash([]);
   context.beginPath();
@@ -849,6 +1241,7 @@ function drawObjectHover(centerX, centerY, bodies) {
   objectTooltip.hidden = !target;
   if (!target) return;
   if (objectName.textContent !== target.label) objectName.textContent = target.label;
+  objectName.style.color = target.ship?.hostile ? HOSTILE_NAME_COLOR : "";
   objectHealth.hidden = !target.ship && !target.description;
   if (target.description) objectHealth.textContent = target.description;
   if (target.ship) {
@@ -879,7 +1272,7 @@ function copyHull(sprite, ship) {
   for (const { field } of WEAPON_MOUNTS) sprite[field] = ship[field];
 }
 
-function modelRegion(width, height, ratio, ships, missiles, meteors, station, alien) {
+function modelRegion(width, height, ratio, ships, missiles, meteors, station, aliens) {
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
@@ -895,7 +1288,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, station, al
   for (const missile of missiles) include(missile, 36);
   for (const meteor of meteors) include(meteor, meteor.radius * 3);
   if (station) include(station, station.radius * 1.5);
-  if (alien) include(alien, alien.radius * 1.5);
+  for (const alien of aliens) include(alien, alien.radius * 1.5);
 
   // Round to physical pixel tiles so moving objects don't reallocate the canvas each frame.
   const tile = 128 / ratio;
@@ -929,7 +1322,6 @@ function drawShips(time, width, height, ratio, station) {
     }
   };
 
-  if (testShip) addVisibleShip(testShip);
   if (pirateShip) addVisibleShip(pirateShip);
   for (const player of visiblePlayers.values()) addVisibleShip(player);
   const projectiles = [];
@@ -946,7 +1338,9 @@ function drawShips(time, width, height, ratio, station) {
     const y = height / 2 + rock.y - localSprite.y;
     const r = rock.radius * 1.3;
     if (x >= -r && y >= -r && x <= width + r && y <= height + r) {
-      meteors.push({ id, x, y, radius: rock.radius });
+      const stationary = !rock.vx && !rock.vy;
+      const rotation = stationary ? beltAsteroidRotation(id, time) : undefined;
+      meteors.push({ id, x, y, radius: rock.radius, rotation });
       drawMeteoriteWake(context, rock, id, x, y, time);
     }
   }
@@ -957,19 +1351,21 @@ function drawShips(time, width, height, ratio, station) {
   const r = station.radius;
   const visibleStation = stationX >= -r && stationY >= -r && stationX <= width + r && stationY <= height + r;
   const stationEntry = visibleStation ? { x: stationX, y: stationY, radius: r } : undefined;
-  let alienEntry;
-  if (trainingAlien?.hp) {
-    const x = width / 2 + trainingAlien.x - localSprite.x;
-    const y = height / 2 + trainingAlien.y - localSprite.y;
-    const radius = trainingAlien.radius;
+  const aliens = [];
+  for (const alien of wildNoctils.values()) {
+    if (!alien?.hp) continue;
+    const x = width / 2 + alien.x - localSprite.x;
+    const y = height / 2 + alien.y - localSprite.y;
+    const radius = alien.radius;
     if (x >= -radius && y >= -radius && x <= width + radius && y <= height + radius) {
-      alienEntry = { x, y, radius, angle: time / 7600 };
+      aliens.push({ x, y, radius, angle: -alien.heading + .08 * Math.sin(time / 600),
+        nickname: alien.nickname, charging: alien.charging });
     }
   }
-  const region = renderShipModels && modelRegion(width, height, ratio, entries, projectiles, meteors, stationEntry, alienEntry);
-  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, stationEntry, region, alienEntry);
-  if (alienEntry && (!models || !renderShipModels.hasTrainingAlien()) && trainingAlienFallback.naturalWidth) {
-    const { x, y, radius, angle } = alienEntry;
+  const region = renderShipModels && modelRegion(width, height, ratio, entries, projectiles, meteors, stationEntry, aliens);
+  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, stationEntry, region, aliens);
+  const fallbackAliens = (!models || !renderShipModels.hasTrainingAlien()) && trainingAlienFallback.naturalWidth;
+  for (const { x, y, radius, angle } of fallbackAliens ? aliens : []) {
     const size = radius * 2.35;
     context.save();
     context.translate(x, y);
@@ -1032,11 +1428,26 @@ function drawShips(time, width, height, ratio, station) {
     context.fillText(station.label, stationX, stationY + r + 15);
   }
 
-  if (alienEntry) {
-    context.fillStyle = "#7af2ec";
-    context.fillText(trainingAlien.nickname, alienEntry.x, alienEntry.y + alienEntry.radius + 14);
+  for (const alien of aliens) {
+    if (alien.charging) {
+      const { x, y, radius, angle } = alien;
+      const heading = -angle - Math.PI / 2;
+      context.save();
+      context.strokeStyle = "#a0ffbd";
+      context.globalAlpha = .7 + .25 * Math.sin(time / 55);
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(x, y, radius + 5, heading - .65, heading + .65);
+      context.stroke();
+      context.restore();
+    }
+    context.fillStyle = HOSTILE_NAME_COLOR;
+    context.fillText(alien.nickname, alien.x, alien.y + alien.radius + 14);
   }
 
+  const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time);
+  const noctilBurstVisible = drawNoctilBursts(context, noctilBursts, width / 2 - localSprite.x, height / 2 - localSprite.y, time);
+  const lootVisible = drawSpaceLoot(width / 2 - localSprite.x, height / 2 - localSprite.y, width, height, time);
   const lasersVisible = drawLaserShots(context, laserEffects, width / 2 - localSprite.x,
     height / 2 - localSprite.y, time, (shot) => {
       const shooter = visiblePlayers.get(shot.shooterId);
@@ -1055,7 +1466,7 @@ function drawShips(time, width, height, ratio, station) {
   }
 
   for (const { sprite, x, y } of entries) {
-    context.fillStyle = sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
+    context.fillStyle = sprite.hostile ? HOSTILE_NAME_COLOR : sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
     const shield = SHIELD_MODELS[sprite.shieldModel];
     const textY = y + (shield && sprite.shield > 0 ? shield.radius + 15 : 42);
     context.fillText(sprite.nickname, x, textY, 108);
@@ -1068,31 +1479,187 @@ function drawShips(time, width, height, ratio, station) {
   }
   const missilesVisible = drawMissiles(context, missileSprites, missileImpacts, width, height,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time, !models);
-  return visibleStation || Boolean(alienEntry) || meteors.length > 0 || rockBreaking || showShield || lasersVisible || missilesVisible ||
+  return visibleStation || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
+    noctilBurstVisible || lootVisible || lasersVisible || missilesVisible ||
     entries.some(({ sprite }) => sprite.model !== "pirate");
 }
 
-function drawMeteoriteFallback({ x, y, radius, rotation }, time) {
+function drawSpaceLoot(originX, originY, width, height, time) {
+  let visible = false;
+  for (const [id, { x, y, item }] of spaceLoot ?? []) {
+    if (slimePickups.has(id)) continue;
+    const screenX = originX + x;
+    const screenY = originY + y;
+    if (screenX < -22 || screenY < -22 || screenX > width + 22 || screenY > height + 22) continue;
+    visible = true;
+    const phase = time / 950 + x;
+    context.save();
+    context.translate(screenX, screenY + .45 * Math.sin(phase));
+    if (item === NOCTIL_SLIME) paintNoctilSlime(context, phase, true);
+    else paintAlloy(context, phase);
+    context.restore();
+  }
+  for (const [id, effect] of slimePickups) {
+    const age = Math.max(0, time - effect.startedAt);
+    if (age >= SLIME_PICKUP_MS) {
+      slimePickups.delete(id);
+      continue;
+    }
+    const ship = visiblePlayers.get(effect.pilotId);
+    const x = originX + effect.x;
+    const y = originY + effect.y;
+    const shipX = originX + (ship?.x ?? effect.shipX);
+    const shipY = originY + (ship?.y ?? effect.shipY);
+    const paint = effect.item === NOCTIL_SLIME ? paintNoctilSlime : paintAlloy;
+    drawSlimePickup(context, x, y, shipX, shipY, age, time / 950 + effect.x, paint);
+    visible = true;
+  }
+  return visible;
+}
+
+function paintAlloy(context, phase) {
   context.save();
-  context.translate(x, y);
-  context.rotate(rotation?.[2] ?? time / 4600);
-  context.scale(radius, radius);
-  const shade = context.createLinearGradient(-.55, -.8, .73, .62);
+  context.rotate(.3 * Math.sin(phase));
+  const metal = context.createLinearGradient(-8, -7, 8, 7);
+  metal.addColorStop(0, "#755546");
+  metal.addColorStop(.36, "#e2b789");
+  metal.addColorStop(.58, "#a07b65");
+  metal.addColorStop(1, "#443b46");
+  context.fillStyle = metal;
+  context.strokeStyle = "#e9c79b";
+  context.lineWidth = .75;
+  context.beginPath();
+  context.moveTo(-9, -1);
+  context.lineTo(-3, -7);
+  context.lineTo(6, -5);
+  context.lineTo(9, 2);
+  context.lineTo(3, 7);
+  context.lineTo(-5, 5);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.restore();
+}
+
+function drawSlimeCharges(originX, originY, time) {
+  if (!slimeCharges.size && !slimeImpacts.length) return false;
+  context.save();
+  for (const { x, y, heading, age } of slimeCharges.values()) {
+    if (age < 0) continue;
+    const launch = Math.min(1, age / 90);
+    context.save();
+    context.translate(originX + x, originY + y);
+    context.rotate(heading);
+    context.globalAlpha = launch;
+    context.scale(.56 + .44 * launch, .78 + .22 * launch);
+    const wobble = Math.sin(age / 110) * .65;
+    const body = context.createRadialGradient(2, -2, 0, -2, 1, 15);
+    body.addColorStop(0, "#b2f2edc9");
+    body.addColorStop(.27, "#5cbebdc9");
+    body.addColorStop(.58, "#237789e0");
+    body.addColorStop(1, "#134e6300");
+    context.fillStyle = body;
+    context.beginPath();
+    context.moveTo(-16, wobble);
+    context.bezierCurveTo(-9, -1, -8, -5 + wobble, -1, -5.5);
+    context.bezierCurveTo(5, -7, 9, -3, 8, 1);
+    context.bezierCurveTo(8, 6, 1, 7, -4, 5 - wobble);
+    context.quadraticCurveTo(-9, 2, -16, wobble);
+    context.fill();
+    context.strokeStyle = "#6bc9c982";
+    context.lineWidth = .8;
+    context.stroke();
+    context.strokeStyle = "#d5fff5bc";
+    context.beginPath();
+    context.moveTo(-1, -3.5);
+    context.quadraticCurveTo(3, -5, 5, -2.5);
+    context.stroke();
+    for (let drop = 0; drop < 3; drop++) {
+      context.fillStyle = drop === 0 ? "#69bbc0a8" : "#438c9b73";
+      context.beginPath();
+      context.ellipse(-19 - drop * 4, Math.sin(time / 88 + drop * 2.1) * (2 + drop),
+        1.8 - drop * .35, 1.1 - drop * .2, 0, 0, 2 * Math.PI);
+      context.fill();
+    }
+    context.restore();
+  }
+  for (let i = slimeImpacts.length - 1; i >= 0; i--) {
+    const { x, y, heading, startedAt } = slimeImpacts[i];
+    if (time < startedAt) continue;
+    const progress = Math.max(0, (time - startedAt) / 480);
+    if (progress >= 1) {
+      slimeImpacts.splice(i, 1);
+      continue;
+    }
+    const spread = 1 - (1 - progress) ** 2;
+    context.save();
+    context.translate(originX + x, originY + y);
+    context.rotate(heading);
+    context.globalAlpha = (1 - progress) ** 1.3;
+    context.scale(.5 + spread, .5 + spread);
+    context.fillStyle = "#348b9988";
+    context.strokeStyle = "#80cfd197";
+    context.lineWidth = .8;
+    context.beginPath();
+    context.moveTo(-6, -3);
+    context.bezierCurveTo(-12, -7, -2, -6, 2, -5);
+    context.bezierCurveTo(9, -7, 11, -1, 6, 2);
+    context.bezierCurveTo(6, 7, 1, 5, -3, 4);
+    context.bezierCurveTo(-9, 5, -10, 0, -6, -3);
+    context.fill();
+    context.stroke();
+    context.restore();
+    context.globalAlpha = (1 - progress) ** 1.4;
+    for (let index = 0; index < 11; index++) {
+      const angle = heading + (index - 5) * .36;
+      const distance = 4 + spread * (7 + (index * 13) % 23);
+      const dropX = originX + x + Math.cos(angle) * distance;
+      const dropY = originY + y + Math.sin(angle) * distance + 8 * progress ** 2;
+      context.fillStyle = index % 2 ? "#458e9c" : "#78c6c7";
+      context.beginPath();
+      context.ellipse(dropX, dropY, (1.4 + (index % 3) * .65) * (1 - progress / 2),
+        (1 + (index % 2) * .4) * (1 - progress / 2), angle, 0, 2 * Math.PI);
+      context.fill();
+    }
+  }
+  context.restore();
+  return Boolean(slimeCharges.size || slimeImpacts.length);
+}
+
+function beltAsteroidRotation(id, time) {
+  const seed = Number(id);
+  const phase = seed * 1.9;
+  const speed = .00013 + (seed % 7) * .000012;
+  const spin = time * speed * (seed % 2 ? -1 : 1);
+  const wobble = phase + time * speed * 1.4;
+  return [
+    .24 + .22 * Math.sin(wobble),
+    phase + spin,
+    -.23 + .22 * Math.cos(wobble),
+  ];
+}
+
+function drawMeteoriteFallback({ x, y, radius, rotation }, time, paint = context) {
+  paint.save();
+  paint.translate(x, y);
+  paint.rotate(rotation?.[2] ?? time / 4600);
+  paint.scale(radius, radius);
+  const shade = paint.createLinearGradient(-.55, -.8, .73, .62);
   shade.addColorStop(0, "#a19888");
   shade.addColorStop(.55, "#62584d");
   shade.addColorStop(1, "#32302f");
-  context.fillStyle = shade;
-  context.beginPath();
-  context.moveTo(-.81, -.39);
-  context.lineTo(-.33, -.86);
-  context.lineTo(.45, -.73);
-  context.lineTo(.95, -.14);
-  context.lineTo(.67, .62);
-  context.lineTo(-.14, .77);
-  context.lineTo(-.94, .35);
-  context.closePath();
-  context.fill();
-  context.restore();
+  paint.fillStyle = shade;
+  paint.beginPath();
+  paint.moveTo(-.81, -.39);
+  paint.lineTo(-.33, -.86);
+  paint.lineTo(.45, -.73);
+  paint.lineTo(.95, -.14);
+  paint.lineTo(.67, .62);
+  paint.lineTo(-.14, .77);
+  paint.lineTo(-.94, .35);
+  paint.closePath();
+  paint.fill();
+  paint.restore();
 }
 
 window.render_game_to_text = () => JSON.stringify({
@@ -1108,9 +1675,8 @@ window.render_game_to_text = () => JSON.stringify({
   selectionId,
   cameraZoom,
   damageNumbers,
-  testShip,
   pirateShip,
-  trainingAlien,
+  noctils: [...wildNoctils.values()],
   missiles: [...missileSprites.values()],
   players: [...visiblePlayers.values()],
 });
@@ -1209,6 +1775,13 @@ async function connect(nickname, reconnectionToken) {
       missileImpacts.push({ explosion, time: performance.now() });
       gameAudio.play("explosion", explosion, localSprite);
     });
+    room.onMessage("noctil:death", (position) => {
+      if (activeRoom !== room || world.hidden) return;
+      wildNoctils.delete(position.id);
+      noctilBursts.push(createNoctilBurst(position, performance.now()));
+      gameAudio.play("explosion", position, localSprite);
+      if (!frame) frame = requestAnimationFrame(drawWorld);
+    });
     room.onMessage("meteorite:impact", (impact) => {
       if (activeRoom !== room || world.hidden) return;
       const received = performance.now();
@@ -1219,7 +1792,7 @@ async function connect(nickname, reconnectionToken) {
         rock.removeAt = impact.simulationMs;
       }
       const time = hasServerTime ? Math.max(received, impact.simulationMs + serverClockOffset + MOTION_BUFFER_MS) : received;
-      meteoriteImpacts.push({ ...impact, radius: rock?.radius, time });
+      meteoriteImpacts.push({ ...impact, radius: rock?.radius ?? impact.radius, time });
       gameAudio.play("impact", impact, localSprite);
       if (!frame) frame = requestAnimationFrame(drawWorld);
     });
@@ -1228,6 +1801,30 @@ async function connect(nickname, reconnectionToken) {
       solarHitAt = performance.now();
       gameAudio.play("heat");
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
+    });
+    room.onMessage("slime:impact", (impact) => {
+      if (activeRoom !== room) return;
+      const now = performance.now();
+      const useServerTime = serverClockOffset !== undefined && Number.isFinite(impact.simulationMs);
+      const charge = slimeCharges.get(impact.id);
+      if (charge && useServerTime) {
+        sampleMotion(charge, impact, impact.simulationMs);
+        charge.removeAt = impact.simulationMs;
+      } else {
+        slimeCharges.delete(impact.id);
+      }
+      const startedAt = useServerTime ? Math.max(now, impact.simulationMs + serverClockOffset + MOTION_BUFFER_MS) : now;
+      slimeImpacts.push({ ...impact, startedAt });
+      if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
+    });
+    room.onMessage("loot:beam", (effect) => {
+      if (activeRoom !== room || world.hidden) return;
+      slimePickups.set(effect.id, { ...effect, startedAt: performance.now() });
+      if (!frame) frame = requestAnimationFrame(drawWorld);
+    });
+    room.onMessage("loot:notice", (message) => {
+      if (activeRoom !== room) return;
+      showFlightNotice(message);
     });
     room.onMessage("damage:number", (hit) => {
       if (activeRoom !== room) return;
@@ -1241,6 +1838,26 @@ async function connect(nickname, reconnectionToken) {
       flightRoute = route;
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
+    room.onMessage("gate:jump", (jump) => {
+      if (activeRoom !== room) return;
+      const gate = jumpGates(worldSize).find(({ id }) => id === jump.sourceId);
+      if (gate && localSprite && !world.hidden && world.width && world.height) {
+        const image = document.createElement("canvas");
+        image.width = world.width;
+        image.height = world.height;
+        image.getContext("2d").drawImage(world, 0, 0);
+        const receivedAt = performance.now();
+        const localAtExit = Math.hypot(localSprite.x - jump.x, localSprite.y - jump.y) < 500;
+        jumpTransition = { ...jump, image, receivedAt, startedAt: localAtExit ? receivedAt : undefined,
+          centerX: localAtExit ? .5 : .5 + (gate.x - localSprite.x) * cameraZoom / world.clientWidth,
+          centerY: localAtExit ? .5 : .5 + (gate.y - localSprite.y) * cameraZoom / world.clientHeight,
+          roll: Math.atan2(gate.exitY, gate.exitX) };
+      }
+      stopSteering();
+      selectionId = undefined;
+      clearHover();
+      if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
+    });
     room.onDrop(() => {
       gameAudio.setInGame(false);
       stopSteering();
@@ -1251,6 +1868,7 @@ async function connect(nickname, reconnectionToken) {
     inventoryPanel.bind(room);
     chat.bind(room);
     menu.hidden = true;
+    status.textContent = "";
     orbitSeconds = -1;
     serverClockOffset = undefined;
     previousFrame = undefined;
@@ -1258,6 +1876,10 @@ async function connect(nickname, reconnectionToken) {
     room.onStateChange((state) => {
       const localPlayer = state.players.get(room.sessionId);
       if (!localPlayer) return;
+      if (jumpTransition && jumpTransition.startedAt === undefined &&
+          Math.hypot(localPlayer.x - jumpTransition.x, localPlayer.y - jumpTransition.y) < 500) {
+        jumpTransition.startedAt = performance.now();
+      }
       worldSize = state.size;
       if (orbitSeconds !== state.orbitSeconds) {
         orbitSeconds = state.orbitSeconds;
@@ -1272,30 +1894,29 @@ async function connect(nickname, reconnectionToken) {
       }
       if (state.missiles) syncMissiles(missileSprites, state.missiles, sampleAt);
       if (state.meteorites) syncMeteorites(state.meteorites, sampleAt);
-      const alien = state.trainingAlien;
-      trainingAlien = alien?.hp ? {
-        x: alien.x, y: alien.y, hp: alien.hp, maxHp: alien.maxHp, radius: alien.radius,
-        id: WEAPON_TRAINING_ALIEN, nickname: WEAPON_TRAINING_ALIEN_NAME, alien: true,
-      } : undefined;
-      const stationShip = state.testShip;
-      testShip = stationShip && {
-        id: "npc:test",
-        x: stationShip.x,
-        y: stationShip.y,
-        heading: stationShip.heading,
-        nickname: "Тестовый корабль",
-        labelColor: "#ffc07a",
-      };
-
-      if (testShip) copyHull(testShip, stationShip);
-
+      if (state.slimeCharges) syncSlimeCharges(state.slimeCharges, sampleAt);
+      spaceLoot = state.spaceLoot;
+      for (const [key, wild] of state.wildNoctils ?? []) {
+        const id = `npc:noctil:${key}`;
+        if (!wild.hp) {
+          wildNoctils.delete(id);
+          continue;
+        }
+        const noctil = wildNoctils.get(id) ?? { id, nickname: NOCTIL_NAME, alien: true, hostile: true };
+        noctil.radius = wild.radius;
+        noctil.hp = wild.hp;
+        noctil.charging = wild.charging;
+        noctil.maxHp = wild.maxHp;
+        sampleMotion(noctil, wild, sampleAt);
+        wildNoctils.set(id, noctil);
+      }
       const pirate = state.pirate;
       if (pirate) {
         pirateShip ??= {
           id: "npc:pirate",
           x: pirate.x, y: pirate.y, heading: pirate.heading,
           nickname: "Ржавый Клык", hoverLabel: "Пират · Ржавый Клык",
-          model: "pirate", labelColor: "#ff7587",
+          model: "pirate", hostile: true,
         };
         copyHull(pirateShip, pirate);
         sampleMotion(pirateShip, pirate, sampleAt);
@@ -1319,7 +1940,9 @@ async function connect(nickname, reconnectionToken) {
         };
         sprite.engineModel = player.engineModel;
         sprite.model = player.model;
-        const resetMotion = (sprite.hp === 0 && player.hp > 0) || (sprite.landing === "landed" && player.landing === "launching");
+        const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
+          (sprite.landing === "landed" && player.landing === "launching") ||
+          Math.hypot(player.x - sprite.x, player.y - sprite.y) > 1000;
         if (resetMotion) sprite.thrustUntil = 0;
         copyHull(sprite, player);
         sampleMotion(sprite, player, sampleAt, resetMotion);
@@ -1332,15 +1955,6 @@ async function connect(nickname, reconnectionToken) {
         sprite.landing = player.landing;
         sprite.dockTarget = player.dockTarget;
       }
-      const hull = `Прочность ${localPlayer.hp}/${localPlayer.maxHp} · Щит ${Math.ceil(localPlayer.shield)}/${localPlayer.maxShield}`;
-      const sun = sunPosition(worldSize);
-      const overheating = Math.hypot(localPlayer.x - sun.x, localPlayer.y - sun.y) < SUN_HEAT_RADIUS;
-      const approachStatus = localPlayer.dockTarget === "freight-station" ? " · Курс на станцию" : " · Курс на Люмену";
-      const statusText = `${localPlayer.nickname} · ${hull} · Игроков: ${visiblePlayers.size}` +
-        (localPlayer.hp ? (overheating ? " · Перегрев" : "") : " · Восстановление…") +
-        (localPlayer.landing === "approach" ? approachStatus : "") +
-        (localPlayer.landing === "launching" ? " · Взлёт" : "");
-      if (status.textContent !== statusText) status.textContent = statusText;
       if (!localPlayer.hp) {
         stopSteering();
         flightRoute = [];
@@ -1353,6 +1967,8 @@ async function connect(nickname, reconnectionToken) {
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
     });
     room.onLeave(() => {
+      jumpTransition = undefined;
+      portalViews.clear();
       gameAudio.setInGame(false);
       audioButton.hidden = true;
       stopSteering();
@@ -1361,7 +1977,6 @@ async function connect(nickname, reconnectionToken) {
       missileSprites.clear();
       meteoriteSprites.clear();
       meteoriteImpacts.length = 0;
-      flightHelp.hidden = true;
       sessionStorage.removeItem(sessionKey);
       status.textContent = "Соединение закрыто.";
       world.hidden = true;
@@ -1377,6 +1992,7 @@ async function connect(nickname, reconnectionToken) {
       activeRoom = undefined;
       selectionId = undefined;
       targetStatus.hidden = true;
+      flightEta.hidden = true;
       solarHitAt = -Infinity;
       damageNumbers.length = 0;
       inventoryPanel.bind(null);
@@ -1388,9 +2004,15 @@ async function connect(nickname, reconnectionToken) {
       visiblePlayers.clear();
       localSprite = undefined;
       flightRoute = [];
-      testShip = undefined;
       pirateShip = undefined;
-      trainingAlien = undefined;
+      wildNoctils.clear();
+      spaceLoot = undefined;
+      slimePickups.clear();
+      lootNotice.hidden = true;
+      clearTimeout(lootNoticeTimer);
+      slimeCharges.clear();
+      slimeImpacts.length = 0;
+      noctilBursts.length = 0;
       menu.hidden = false;
       nicknameInput.disabled = false;
       button.disabled = false;

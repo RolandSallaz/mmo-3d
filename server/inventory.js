@@ -1,6 +1,6 @@
 import {
-  DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_WEAPON, STARTER_CARGO_SIZE, STARTER_HULL,
-  WEAPON_FITMENT_ENGINE, WEAPON_FITMENT_REWARD,
+  ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
+  WEAPON_FITMENT_REWARD,
   canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
@@ -45,7 +45,36 @@ export function upgradeInventory(inventory) {
       changed = true;
     }
   }
+  if (inventory.firstDelivery === "completed" && !inventory.deliveryEngineGranted) {
+    const hasEngine = [inventory, ...inventory.ownedShips].some((ship) =>
+      ship.equipment?.engine || ship.cargo?.includes(DELIVERY_REWARD_ENGINE) || ship.storedCargo?.includes(DELIVERY_REWARD_ENGINE));
+    const slot = inventory.cargo.indexOf(null);
+    if (hasEngine || slot >= 0) {
+      if (!hasEngine) inventory.cargo[slot] = DELIVERY_REWARD_ENGINE;
+      inventory.deliveryEngineGranted = true;
+      changed = true;
+    }
+  }
   return changed;
+}
+
+export function loseShipCargo(inventory, shipId) {
+  const ship = shipId === inventory.activeShipId ? inventory : inventory.ownedShips.find(({ id }) => id === shipId);
+  if (!ship?.cargo || (!ship.cargo.some(Boolean) && !ship.storedCargo?.length)) return false;
+  const lostDeliveryCargo = ship.cargo.includes(DELIVERY_CARGO) || ship.storedCargo?.includes(DELIVERY_CARGO);
+  const lost = (item) => ship.cargo.includes(item) || ship.storedCargo?.includes(item);
+  if (inventory.firstDelivery === "completed" && inventory.aridFlight !== "completed" && lost(DELIVERY_REWARD_ENGINE)) {
+    inventory.aridEngineReplacement = true;
+    delete inventory.aridFlight;
+  }
+  if (inventory.aridFlight === "completed" && inventory.weaponFitment !== "completed" && lost(ARID_REWARD_WEAPON)) {
+    inventory.aridWeaponReplacement = true;
+    inventory.aridFlight = "accepted";
+  }
+  ship.cargo.fill(null);
+  delete ship.storedCargo;
+  if (lostDeliveryCargo && inventory.firstDelivery === "accepted") delete inventory.firstDelivery;
+  return true;
 }
 
 export function switchInventoryShip(inventory, shipId) {
@@ -80,29 +109,49 @@ export function acceptFirstDelivery(inventory) {
 export function completeFirstDelivery(inventory) {
   const slot = inventory.cargo.indexOf(DELIVERY_CARGO);
   if (inventory.firstDelivery !== "accepted" || slot === -1) return false;
-  inventory.cargo[slot] = DELIVERY_REWARD_WEAPON;
+  inventory.cargo[slot] = DELIVERY_REWARD_ENGINE;
+  inventory.deliveryEngineGranted = true;
   inventory.credits += DELIVERY_REWARD;
   inventory.firstDelivery = "completed";
   return true;
 }
 
+export function acceptAridFlight(inventory) {
+  if (inventory.firstDelivery !== "completed" || inventory.aridFlight) return false;
+  if (inventory.aridEngineReplacement) {
+    const slot = inventory.cargo.indexOf(null);
+    if (slot < 0) return false;
+    inventory.cargo[slot] = DELIVERY_REWARD_ENGINE;
+    delete inventory.aridEngineReplacement;
+  }
+  inventory.aridFlight = "accepted";
+  return true;
+}
+
+export function completeAridFlight(inventory) {
+  const slot = inventory.cargo.indexOf(null);
+  if (inventory.aridFlight !== "accepted" || (!inventory.equipment.engine && !inventory.aridWeaponReplacement) || slot < 0) return false;
+  inventory.cargo[slot] = ARID_REWARD_WEAPON;
+  inventory.aridFlight = "completed";
+  delete inventory.aridWeaponReplacement;
+  return true;
+}
+
 export function acceptWeaponFitment(inventory) {
-  if (inventory.firstDelivery !== "completed" || inventory.weaponFitment) return false;
+  if (inventory.aridFlight !== "completed" || inventory.weaponFitment) return false;
   inventory.weaponFitment = "accepted";
   return true;
 }
 
-export function recordWeaponFitmentKill(inventory) {
-  if (inventory.weaponFitment !== "accepted" || inventory.weaponFitmentAlienDefeated) return false;
-  inventory.weaponFitmentAlienDefeated = true;
+export function recordWeaponFitmentAsteroid(inventory) {
+  if (inventory.aridFlight !== "completed" || inventory.weaponFitment !== "accepted" || inventory.weaponFitmentAsteroidDestroyed) return false;
+  inventory.weaponFitmentAsteroidDestroyed = true;
   return true;
 }
 
 export function completeWeaponFitment(inventory) {
-  const slot = inventory.cargo.indexOf(null);
-  if (inventory.weaponFitment !== "accepted" || !inventory.weaponFitmentAlienDefeated ||
-      slot === -1 || !hasMountedLaser(inventory)) return false;
-  inventory.cargo[slot] = WEAPON_FITMENT_ENGINE;
+  if (inventory.aridFlight !== "completed" || inventory.weaponFitment !== "accepted" ||
+      !inventory.weaponFitmentAsteroidDestroyed || !hasMountedLaser(inventory)) return false;
   inventory.credits += WEAPON_FITMENT_REWARD;
   inventory.weaponFitment = "completed";
   return true;

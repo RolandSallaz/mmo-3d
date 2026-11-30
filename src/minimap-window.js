@@ -3,7 +3,7 @@ import { createToolbarFold } from "./toolbar-fold.js";
 import { enableHudDrag, HUD_MARGIN as EDGE, positionHudWindow } from "./hud-window.js";
 const MIN_WIDTH = 156;
 const ZOOM_STEP = 1.35;
-const LIMITS = { location: [600, 24000], galaxy: [.45, 2.4] };
+const LIMITS = { location: [600, 36000], galaxy: [.45, 2.4] };
 const SYSTEM_LABEL = "Система Люмены";
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -41,26 +41,31 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     redraw();
   }
 
-  function markerAt(point) {
+  function markerAt(point, includeAreas = false) {
     if (!point) return;
     const bounds = canvas.getBoundingClientRect();
     const x = point.x - bounds.left;
     const y = point.y - bounds.top;
     if (x < 0 || x >= bounds.width || y < 0 || y >= bounds.height) return;
     let nearest;
+    let area;
     let best = Infinity;
     for (const marker of markers) {
       const distance = Math.hypot(x - marker.x, y - marker.y);
+      if (marker.hoverOnly) {
+        if (includeAreas && distance <= marker.radius) area = { ...marker, x, y };
+        continue;
+      }
       if (distance <= marker.radius && distance < best) {
         nearest = marker;
         best = distance;
       }
     }
-    return nearest;
+    return nearest ?? area;
   }
 
   function updateTooltip() {
-    const item = markerAt(pointer);
+    const item = markerAt(pointer, true);
     tooltip.hidden = !item;
     if (!item) return;
     if (tooltip.textContent !== item.label) tooltip.textContent = item.label;

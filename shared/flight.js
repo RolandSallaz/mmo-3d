@@ -12,6 +12,25 @@ function headingDifference(from, to) {
   return Math.atan2(Math.sin(difference), Math.cos(difference));
 }
 
+export function estimateRouteSeconds(ship, route) {
+  const engine = engineModel(ship.engineModel);
+  const speed = getShipSpeed(ship.model, engine.speed);
+  let previous = ship;
+  let heading = ship.heading;
+  let seconds = 0;
+  for (const point of route) {
+    const dx = point.x - previous.x;
+    const dy = point.y - previous.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 0.08) continue;
+    const nextHeading = Math.atan2(dx, -dy);
+    seconds += distance / speed + Math.abs(headingDifference(heading, nextHeading)) / engine.turnSpeed;
+    previous = point;
+    heading = nextHeading;
+  }
+  return seconds;
+}
+
 export function advanceFlight(ship, destination, seconds, worldSize) {
   const dx = destination.x - ship.x;
   const dy = destination.y - ship.y;
@@ -34,7 +53,7 @@ export function advanceFlight(ship, destination, seconds, worldSize) {
   const direction = aligned ? heading : ship.heading + steering / 2;
   const advance = aligned
     ? step
-    : Math.min(step * (0.38 + 0.62 * Math.cos(turn / 2) ** 2), distance * Math.sin(turnLimit) * 0.45);
+    : Math.min(step * (0.55 + 0.45 * Math.cos(turn / 2) ** 2), distance * Math.sin(turnLimit) * 0.72);
   ship.heading = aligned ? heading : ship.heading + steering;
   ship.x = Math.max(0, Math.min(worldSize, ship.x + Math.sin(direction) * advance));
   ship.y = Math.max(0, Math.min(worldSize, ship.y - Math.cos(direction) * advance));

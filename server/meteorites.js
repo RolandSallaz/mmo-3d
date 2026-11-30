@@ -1,6 +1,15 @@
-export const METEORITE_DAMAGE = 7;
-export const METEORITE_HP = 10;
 export const METEORITE_SPAWN_DISTANCE = 6500;
+const MIN_METEORITE_RADIUS = 9;
+const MAX_METEORITE_RADIUS = 34;
+const MIN_FIELD_ASTEROID_RADIUS = 64;
+const MAX_FIELD_ASTEROID_RADIUS = 120;
+const FIELD_RINGS = [
+  { count: 6, distance: 460, phase: .24 },
+  { count: 10, distance: 990, phase: .45 },
+  { count: 16, distance: 1_610, phase: .17 },
+  { count: 22, distance: 2_320, phase: .31 },
+];
+export const FIELD_ASTEROID_COUNT = FIELD_RINGS.reduce((count, ring) => count + ring.count, 0);
 const METEORITE_SPEED = 600;
 const METEORITE_TURN_RATE = 0.85;
 const METEORITE_CROSSING_RADIUS = 2200;
@@ -19,8 +28,33 @@ export function createMeteorite(center, random = Math.random) {
   const course = Math.atan2(destination.y - y, destination.x - x);
   return {
     x, y, vx: Math.cos(course) * METEORITE_SPEED, vy: Math.sin(course) * METEORITE_SPEED,
-    radius: 13 + random() * 9,
+    radius: MIN_METEORITE_RADIUS + random() * (MAX_METEORITE_RADIUS - MIN_METEORITE_RADIUS),
   };
+}
+
+export function createFieldAsteroid(center, index) {
+  let slot = index;
+  const ring = FIELD_RINGS.find(({ count }) => {
+    if (slot < count) return true;
+    slot -= count;
+    return false;
+  });
+  const angle = slot * 2 * Math.PI / ring.count + ring.phase + .045 * Math.sin(index * 1.91);
+  const distance = ring.distance + 115 * Math.sin(index * 2.39);
+  const size = (index * 17 % FIELD_ASTEROID_COUNT) / (FIELD_ASTEROID_COUNT - 1);
+  const radius = MIN_FIELD_ASTEROID_RADIUS + size * (MAX_FIELD_ASTEROID_RADIUS - MIN_FIELD_ASTEROID_RADIUS);
+  return {
+    x: center.x + Math.cos(angle) * distance,
+    y: center.y + Math.sin(angle) * distance,
+    vx: 0, vy: 0, radius,
+  };
+}
+
+export function meteoriteStrength(radius, field = false) {
+  const minArea = (field ? MIN_FIELD_ASTEROID_RADIUS : MIN_METEORITE_RADIUS) ** 2;
+  const maxArea = (field ? MAX_FIELD_ASTEROID_RADIUS : MAX_METEORITE_RADIUS) ** 2;
+  const sizeFactor = (radius ** 2 - minArea) / (maxArea - minArea);
+  return 3 + Math.round(14 * sizeFactor);
 }
 
 export function firstMeteoriteImpact(start, end, radius, targets) {

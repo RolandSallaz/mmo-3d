@@ -6,11 +6,13 @@ export const STARTER_HULL = "capsule";
 export const STARTER_HP = 20;
 export const DELIVERY_CARGO = "lumenaFreight";
 export const DELIVERY_REWARD = 150;
-export const DELIVERY_REWARD_WEAPON = "starterLaser";
-export const WEAPON_TRAINING_ALIEN = "npc:noctil";
-export const WEAPON_TRAINING_ALIEN_NAME = "Ноктил";
+export const DELIVERY_REWARD_ENGINE = "engine20";
+export const ARID_REWARD_WEAPON = "starterLaser";
+export const NOCTIL_NAME = "Ноктил";
+export const NOCTIL_SLIME = "noctilSlime";
+export const NOCTIL_LOOT_RADIUS = 13;
+export const NOCTIL_PICKUP_RANGE = 36;
 export const WEAPON_FITMENT_REWARD = 75;
-export const WEAPON_FITMENT_ENGINE = "engine20";
 
 export const SHIP_SLOTS = [
   { id: "engine", type: "engine", name: "Двигатель", icon: "engine" },
@@ -28,6 +30,7 @@ export const ITEMS = {
   shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
   alloy: { name: "Титановый сплав", description: "Материал для ремонта и производства." },
+  [NOCTIL_SLIME]: { name: "Сгусток слизи Ноктила", description: "Вязкий бирюзовый сгусток, оставшийся после гибели Ноктила." },
   [DELIVERY_CARGO]: {
     name: "Груз Люмены", icon: "lumena-freight", questItem: true,
     description: "Квестовый контейнер. Сдаётся на грузовой станции Люмены.",

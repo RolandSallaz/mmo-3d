@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import {
-  createInventory, moveInventoryItem, recordWeaponFitmentKill, switchInventoryShip, upgradeInventory,
+  createInventory, loseShipCargo, moveInventoryItem, recordWeaponFitmentAsteroid, switchInventoryShip, upgradeInventory,
 } from "./inventory.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -18,6 +18,7 @@ export async function initializeInventoryStore() {
       revision integer NOT NULL DEFAULT 0
     )
   `);
+  await pool.query("ALTER TABLE player_inventory ADD COLUMN IF NOT EXISTS last_base text NOT NULL DEFAULT 'planet'");
 }
 
 export async function loadCharacter(characterId, nickname) {
@@ -27,10 +28,14 @@ export async function loadCharacter(characterId, nickname) {
   `, [characterId, nickname, createInventory()]);
   const state = await applyInventoryMove(characterId);
   const { rows: [row] } = await pool.query(
-    "SELECT nickname FROM player_inventory WHERE character_id = $1", [characterId],
+    "SELECT nickname, last_base FROM player_inventory WHERE character_id = $1", [characterId],
   );
-  const { equipment, revision, shipModel, activeShipId, weaponFitment, weaponFitmentAlienDefeated } = state;
-  return { nickname: row.nickname, equipment, revision, shipModel, activeShipId, weaponFitment, weaponFitmentAlienDefeated };
+  const { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed } = state;
+  return { nickname: row.nickname, lastBase: row.last_base, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed };
+}
+
+export async function saveLastBase(characterId, base) {
+  await pool.query("UPDATE player_inventory SET last_base = $2 WHERE character_id = $1", [characterId, base]);
 }
 
 function inventorySnapshot(inventory, revision) {
@@ -57,8 +62,28 @@ export function updateQuest(characterId, message, change) {
   return updateInventory(characterId, message, change);
 }
 
-export function saveWeaponFitmentKill(characterId) {
-  return updateInventory(characterId, undefined, recordWeaponFitmentKill, { authoritative: true });
+export function saveWeaponFitmentAsteroid(characterId) {
+  return updateInventory(characterId, undefined, recordWeaponFitmentAsteroid, { authoritative: true });
+}
+
+export function loseCargoOnDeath(characterId, shipId) {
+  return updateInventory(characterId, undefined, (inventory) => {
+    loseShipCargo(inventory, shipId);
+    // Invalidate inventory moves sent before death, including when the hold was already empty.
+    return true;
+  }, { authoritative: true });
+}
+
+export async function collectCargo(characterId, item) {
+  let collected = false;
+  const inventory = await updateInventory(characterId, undefined, (state) => {
+    const slot = state.cargo.indexOf(null);
+    if (slot < 0) return false;
+    state.cargo[slot] = item;
+    collected = true;
+    return true;
+  }, { authoritative: true });
+  return { collected, inventory };
 }
 
 async function updateInventory(characterId, message, change, { authoritative = false } = {}) {

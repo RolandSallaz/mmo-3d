@@ -43,7 +43,7 @@ export const LASER_MODELS = {
     icon: "pulse",
     range: 150,
     damage: 3,
-    cooldown: 650,
+    cooldown: 1000,
     color: "#70ddff",
     lifetime: 150,
   },

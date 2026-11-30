@@ -2,8 +2,9 @@ import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
+import { paintNoctilSlime } from "./noctil-slime.js";
 import {
-  ITEMS, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
+  ITEMS, NOCTIL_SLIME, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -11,6 +12,18 @@ const ICONS = ["engine", "shield", "scanner", "alloy", "pulse", "ion"];
 const ENGINE_ICONS = import.meta.glob("./engine-icons/*.webp", { eager: true, query: "?url", import: "default" });
 
 export function itemIcon(item) {
+  if (item === NOCTIL_SLIME) {
+    const icon = document.createElement("canvas");
+    icon.width = icon.height = 64;
+    icon.className = "inventory-icon noctil-slime-icon";
+    icon.setAttribute("aria-hidden", "true");
+    const context = icon.getContext("2d");
+    if (context) {
+      context.setTransform(2.4, 0, 0, 2.4, 32, 32);
+      paintNoctilSlime(context, 1);
+    }
+    return icon;
+  }
   const icon = document.createElement("span");
   const model = ITEMS[item];
   const engineIcon = ENGINE_ICONS[`./engine-icons/${item}.webp`];
@@ -412,6 +425,9 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     cancelDrag();
     clearSelection();
   });
+  dialog.addEventListener("cancel", (event) => {
+    if (dockDestination) event.preventDefault();
+  });
   function onBackdrop(event) {
     if (event.target !== dialog) return false;
     const { left, top, right, bottom } = dialog.getBoundingClientRect();
@@ -423,7 +439,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     pressedBackdrop = event.button === 0 && onBackdrop(event);
   });
   dialog.addEventListener("click", (event) => {
-    if (pressedBackdrop && onBackdrop(event)) dialog.close();
+    if (!dockDestination && pressedBackdrop && onBackdrop(event)) dialog.close();
     pressedBackdrop = false;
   });
 
@@ -465,9 +481,11 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     const services = Boolean(destination);
     const quests = panel === questPanel;
     const atStation = destination === "freight-station";
-    dialogTitle.textContent = atStation ? "Грузовая станция Люмены" : services ? "Космопорт Люмены" : quests ? "Журнал квестов" : "Корабль";
+    dialogTitle.textContent = atStation ? "Грузовая станция Люмены"
+      : destination === "arid" ? "Космопорт Арида"
+      : services ? "Космопорт Люмены" : quests ? "Журнал квестов" : "Корабль";
     dockTabs.hidden = !services;
-    closeForm.hidden = false;
+    closeForm.hidden = services;
     launch.hidden = !services;
     launch.querySelector("#dock-launch-label").textContent = atStation ? "Отстыковаться" : "Взлететь";
     dialog.classList.toggle("dock-services", services);
@@ -502,8 +520,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   return {
     toggleQuests() {
       if (!dialog.open) openQuests();
-      else if (!questPanel.hidden) dialog.close();
       else if (dockDestination) selectTab(panels.indexOf(questPanel), true);
+      else if (!questPanel.hidden) dialog.close();
       else {
         dialog.close();
         openQuests();
