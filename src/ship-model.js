@@ -299,7 +299,7 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         for (const [slotIndex, mount] of mounts.entries()) {
           const { x, y, z } = weaponMount(entry.sprite.model, slotIndex);
           mount.position.set(x, y, z);
-          mount.visible = !isCapsule || slotIndex === 2;
+          mount.visible = isCapsule ? slotIndex === 2 : entry.sprite.model !== COURIER_HULL || slotIndex !== 2;
           const socket = mount.getObjectByName("socket");
           if (socket) mount.remove(socket);
           const replacement = (isCapsule ? weaponModels.bellySocket : weaponModels.socket).clone();

@@ -1,7 +1,7 @@
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
-  WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL, MATERIALS_REQUIRED, hasQuestMaterials,
-  canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
+  QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
+  ITEMS, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const STARTING_CREDITS = 0;
@@ -25,8 +25,30 @@ export function upgradeInventory(inventory) {
     previousReward.model = COURIER_HULL;
     const ship = previousReward.id === inventory.activeShipId ? inventory : previousReward;
     if (ship === inventory) inventory.shipModel = COURIER_HULL;
-    while (ship.cargo.length < COURIER_CARGO_SIZE) ship.cargo.push(null);
     changed = true;
+  }
+  for (const entry of inventory.ownedShips) {
+    if (entry.model !== COURIER_HULL) continue;
+    const ship = entry.id === inventory.activeShipId ? inventory : entry;
+    if (!ship.cargo || !ship.equipment) continue;
+    const cargo = ship.cargo.slice(0, COURIER_CARGO_SIZE);
+    const reserve = [...ship.cargo.slice(COURIER_CARGO_SIZE).filter(Boolean), ...(ship.storedCargo ?? [])];
+    const hadNoseSlot = Object.hasOwn(ship.equipment, "weapon-nose");
+    if (hadNoseSlot) {
+      if (ship.equipment["weapon-nose"]) reserve.push(ship.equipment["weapon-nose"]);
+      delete ship.equipment["weapon-nose"];
+      changed = true;
+    }
+    while (cargo.length < COURIER_CARGO_SIZE) cargo.push(null);
+    for (let slot = 0; slot < cargo.length && reserve.length; slot++) {
+      if (cargo[slot] === null) cargo[slot] = reserve.shift();
+    }
+    if (hadNoseSlot || cargo.length !== ship.cargo.length || reserve.length !== (ship.storedCargo?.length ?? 0)) {
+      ship.cargo = cargo;
+      if (reserve.length) ship.storedCargo = reserve;
+      else delete ship.storedCargo;
+      changed = true;
+    }
   }
   if (!Object.hasOwn(inventory, "credits")) {
     inventory.credits = STARTING_CREDITS;
@@ -155,7 +177,11 @@ export function acceptWeaponFitment(inventory) {
   return true;
 }
 
-export function recordWeaponFitmentAsteroid(inventory) {
+export function recordQuestAsteroid(inventory) {
+  if (inventory.materialsQuest === "accepted" && !inventory.materialsQuestAsteroidDestroyed) {
+    inventory.materialsQuestAsteroidDestroyed = true;
+    return true;
+  }
   if (inventory.aridFlight !== "completed" || inventory.weaponFitment !== "accepted" || inventory.weaponFitmentAsteroidDestroyed) return false;
   inventory.weaponFitmentAsteroidDestroyed = true;
   return true;
@@ -175,17 +201,51 @@ export function acceptMaterialsQuest(inventory) {
   return true;
 }
 
+export function recordQuestNoctil(inventory) {
+  const count = inventory.materialsQuestNoctils ?? 0;
+  if (inventory.materialsQuest !== "accepted" || count >= QUEST_NOCTIL_COUNT) return false;
+  inventory.materialsQuestNoctils = count + 1;
+  return true;
+}
+
 export function completeMaterialsQuest(inventory) {
-  if (inventory.materialsQuest !== "accepted" || !hasQuestMaterials(inventory)) return false;
-  for (const [item, amount] of Object.entries(MATERIALS_REQUIRED)) {
-    const extras = inventory.cargoExtras?.[item] ?? 0;
-    const taken = Math.min(extras, amount);
-    if (taken) inventory.cargoExtras[item] -= taken;
-    for (let index = taken; index < amount; index++) inventory.cargo[inventory.cargo.indexOf(item)] = null;
-  }
+  if (inventory.materialsQuest !== "accepted" || !strizhObjectivesComplete(inventory)) return false;
   const equipment = Object.fromEntries(inventorySlots({ shipModel: COURIER_HULL }).map(({ id }) => [id, null]));
   inventory.ownedShips.push({ id: "materials-scout", model: COURIER_HULL, cargo: Array(COURIER_CARGO_SIZE).fill(null), equipment });
   inventory.materialsQuest = "completed";
+  return true;
+}
+
+export function unloadToStation(inventory) {
+  const items = [...inventory.cargo, ...(inventory.storedCargo ?? []), ...Object.values(inventory.equipment)].filter(Boolean);
+  if (!items.length) return false;
+  const storage = inventory.stationStorage ??= {};
+  for (const item of items) storage[item] = (storage[item] ?? 0) + 1;
+  for (const [item, count] of Object.entries(inventory.cargoExtras ?? {})) {
+    if (items.includes(item)) storage[item] += count;
+  }
+  inventory.cargo.fill(null);
+  delete inventory.storedCargo;
+  delete inventory.cargoExtras;
+  for (const slot of Object.keys(inventory.equipment)) inventory.equipment[slot] = null;
+  return true;
+}
+
+export function withdrawFromStation(inventory, item) {
+  if (!Object.hasOwn(ITEMS, item) || !inventory.stationStorage?.[item]) return false;
+  const stackable = isStackableCargo(item);
+  const existing = stackable ? inventory.cargo.indexOf(item) : -1;
+  const slot = existing >= 0 ? existing : inventory.cargo.indexOf(null);
+  if (slot < 0) return false;
+  const amount = stackable ? inventory.stationStorage[item] : 1;
+  inventory.cargo[slot] = item;
+  const extras = amount - (existing >= 0 ? 0 : 1);
+  if (extras) {
+    inventory.cargoExtras ??= {};
+    inventory.cargoExtras[item] = (inventory.cargoExtras[item] ?? 0) + extras;
+  }
+  inventory.stationStorage[item] -= amount;
+  if (!inventory.stationStorage[item]) delete inventory.stationStorage[item];
   return true;
 }
 

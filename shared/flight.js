@@ -3,8 +3,10 @@ import { COURIER_HULL, STARTER_HULL } from "./inventory.js";
 
 export const FLIGHT_TICK_MS = 1000 / 30;
 
-export function getShipSpeed(model, engineSpeed) {
-  if (model === COURIER_HULL) return engineSpeed + 20;
+export function getShipSpeed(model, engineSpeed, secondaryEngine) {
+  if (model === COURIER_HULL) {
+    return 80 + engineSpeed - engineModel().speed + (engineModel(secondaryEngine).speedBonus ?? 0);
+  }
   return model === STARTER_HULL ? engineSpeed - 160 : engineSpeed;
 }
 
@@ -15,7 +17,7 @@ function headingDifference(from, to) {
 
 export function estimateRouteSeconds(ship, route) {
   const engine = engineModel(ship.engineModel);
-  const speed = getShipSpeed(ship.model, engine.speed);
+  const speed = getShipSpeed(ship.model, engine.speed, ship.secondaryEngineModel);
   let previous = ship;
   let heading = ship.heading;
   let seconds = 0;
@@ -42,7 +44,7 @@ export function advanceFlight(ship, destination, seconds, worldSize) {
   const turnLimit = engine.turnSpeed * seconds;
   const steering = Math.max(-turnLimit, Math.min(turnLimit, turn));
   const aligned = Math.abs(turn) <= turnLimit;
-  const step = getShipSpeed(ship.model, engine.speed) * seconds;
+  const step = getShipSpeed(ship.model, engine.speed, ship.secondaryEngineModel) * seconds;
 
   if (distance < 0.08 || (aligned && distance <= step)) {
     if (distance >= 0.08) ship.heading = heading;

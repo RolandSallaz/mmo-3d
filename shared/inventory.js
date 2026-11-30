@@ -14,17 +14,11 @@ export const NOCTIL_SLIME = "noctilSlime";
 export const NOCTIL_LOOT_RADIUS = 13;
 export const NOCTIL_PICKUP_RANGE = 36;
 export const COURIER_HULL = "courier";
-export const COURIER_CARGO_SIZE = 28;
-export const MATERIALS_REQUIRED = { ironOre: 5, [NOCTIL_SLIME]: 5 };
+export const COURIER_CARGO_SIZE = 8;
+export const QUEST_NOCTIL_COUNT = 2;
 
-export function cargoAmount(inventory, item) {
-  if (!inventory) return 0;
-  const slots = inventory.cargo.filter(value => value === item).length;
-  return slots ? slots + (inventory.cargoExtras?.[item] ?? 0) : 0;
-}
-
-export function hasQuestMaterials(inventory) {
-  return Object.entries(MATERIALS_REQUIRED).every(([item, amount]) => cargoAmount(inventory, item) >= amount);
+export function strizhObjectivesComplete(inventory) {
+  return Boolean(inventory?.materialsQuestAsteroidDestroyed) && inventory.materialsQuestNoctils >= QUEST_NOCTIL_COUNT;
 }
 
 export const WEAPON_FITMENT_REWARD = 75;
@@ -60,9 +54,23 @@ export const ITEMS = {
   missile: { ...MISSILE_MODEL, slot: "weapon", description: "Пять ракет веером с наведением на выбранный корабль." },
 };
 
+export function isStackableCargo(item) {
+  return item === NOCTIL_SLIME || Boolean(ITEMS[item]?.oreColor);
+}
+
 export const CAPSULE_SLOTS = SHIP_SLOTS.filter(({ type, id }) => type !== "weapon" || id === "weapon-nose");
 
+const COURIER_SLOTS = [...SHIP_SLOTS.filter(({ id }) => id !== "weapon-nose"),
+  { id: "engine-secondary", type: "engine", name: "Правый двигатель", icon: "engine" },
+].map(slot => {
+  if (slot.id === "engine") return { ...slot, name: "Левый двигатель" };
+  if (slot.id === "weapon-left") return { ...slot, name: "Левое кормовое оружие" };
+  if (slot.id === "weapon-right") return { ...slot, name: "Правое кормовое оружие" };
+  return slot;
+});
+
 export function inventorySlots(inventory) {
+  if (inventory?.shipModel === COURIER_HULL) return COURIER_SLOTS;
   return inventory?.shipModel === STARTER_HULL ? CAPSULE_SLOTS : SHIP_SLOTS;
 }
 

@@ -6,7 +6,7 @@ import scoutProfileUrl from "./ship-profile.webp";
 import { paintOre } from './ore-icon.js';
 import { paintNoctilSlime } from "./noctil-slime.js";
 import {
-  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, SCOUT_HP, NOCTIL_SLIME, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, inventoryItemAt, inventorySlots,
+  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, SCOUT_HP, NOCTIL_SLIME, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -132,7 +132,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       ["Прочность корпуса", `${SCOUT_HP} HP`],
       ["Макс. скорость без двигателя", `${getShipSpeed(COURIER_HULL, engineModel().speed)} ед/с`],
       ["Грузовой отсек", COURIER_CARGO_SIZE],
-      ["Оружейные слоты", WEAPON_MOUNTS.length],
+      ["Слоты двигателей", inventorySlots({ shipModel: COURIER_HULL }).filter(({ type }) => type === "engine").length],
+      ["Оружейные слоты", inventorySlots({ shipModel: COURIER_HULL }).filter(({ type }) => type === "weapon").length],
     ];
     stats.replaceChildren(...statsRows.map(([label, value]) => {
       const row = document.createElement("div");
@@ -210,6 +211,55 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   }
   const slots = dialog.querySelector("#ship-slots");
   const grid = dialog.querySelector("#cargo-grid");
+  const storage = dialog.querySelector("#station-storage");
+  const storageItems = storage.querySelector("#storage-items");
+  const storageEmpty = storage.querySelector("#storage-empty");
+  const unload = dialog.querySelector("#storage-unload");
+
+  function storageAction(type, item) {
+    if (pending || !inventory || !room || !dockDestination) return;
+    pending = true;
+    renderStorage();
+    room.send(type, { item, revision: inventory.revision });
+  }
+
+  function renderStorage() {
+    storage.hidden = !dockDestination;
+    unload.hidden = storage.hidden;
+    if (storage.hidden) return;
+    const contents = Object.entries(inventory?.stationStorage ?? {});
+    unload.disabled = pending || !inventory || !(
+      inventory.cargo.some(Boolean) || inventory.storedCargo?.length || Object.values(inventory.equipment).some(Boolean)
+    );
+    storageEmpty.hidden = contents.length > 0;
+    const cells = Array.from({ length: Math.max(24, contents.length) }, (_, index) => {
+      const cell = document.createElement("div");
+      cell.className = "cargo-cell";
+      const entry = contents[index];
+      if (!entry) return cell;
+
+      const [item, amount] = entry;
+      const button = document.createElement("button");
+      button.className = "inventory-item";
+      button.type = "button";
+      button.title = `${ITEMS[item].name} ×${amount} · Забрать в трюм`;
+      button.setAttribute("aria-label", button.title);
+      button.disabled = pending || (!inventory.cargo.includes(null) &&
+        !(isStackableCargo(item) && inventory.cargo.includes(item)));
+      button.append(itemIcon(item));
+      if (amount > 1) {
+        const badge = document.createElement("span");
+        badge.className = "cargo-stack-count";
+        badge.textContent = amount;
+        button.append(badge);
+      }
+      button.addEventListener("click", () => storageAction("storage:withdraw", item));
+      cell.append(button);
+      return cell;
+    });
+    storageItems.replaceChildren(...cells);
+  }
+  unload.addEventListener("click", () => storageAction("storage:unload"));
   const count = dialog.querySelector("#cargo-count");
   const title = dialog.querySelector("#item-title");
   const description = dialog.querySelector("#item-description");
@@ -417,7 +467,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     previewImage.alt = name;
     dialog.querySelector("#ship-hull").textContent = String(capsule ? STARTER_HP : 100);
     const engine = engineModel(inventory.equipment.engine);
-    shipSpeed.textContent = `${getShipSpeed(inventory.shipModel, engine.speed)} ед/с`;
+    shipSpeed.textContent = `${getShipSpeed(inventory.shipModel, engine.speed, inventory.equipment["engine-secondary"])} ед/с`;
     pending = false;
     if (!fleet.hidden) renderFleet();
     itemButtons.clear();
@@ -432,6 +482,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       return slot;
     }));
 
+    renderStorage();
     grid.replaceChildren(...inventory.cargo.map((itemId, index) => {
       const cell = document.createElement("div");
       cell.className = "cargo-cell";
@@ -618,6 +669,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       for (const panel of panels) panel.hidden = panel !== (quests ? questPanel : hangarPanel);
     }
     if (!fleet.hidden) renderFleet();
+    renderStorage();
     dialog.showModal();
     previewStartedAt = performance.now();
     if (inventory && !hangarPanel.hidden) void showShipPreview(inventory);
@@ -694,6 +746,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
         if (room !== boundRoom) return;
         onError(message);
         pending = false;
+        renderStorage();
         if (!fleet.hidden) renderFleet();
         showSelection();
         weaponStats.hidden = true;

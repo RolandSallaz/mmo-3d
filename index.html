@@ -94,7 +94,7 @@
               </li>
               <li>
                 <button class="quest-list-button" type="button" data-quest="materialsQuest">
-                  <strong>Материалы для «Стрижа»</strong>
+                  <strong>Испытание для «Стрижа»</strong>
                   <span class="quest-state"></span>
                 </button>
               </li>
@@ -155,8 +155,14 @@
             <div class="cargo-heading">
               <h3 id="cargo-title">Грузовой отсек</h3>
               <span id="cargo-count"></span>
+              <button id="storage-unload" class="console-action" type="button" title="Перенести экипировку и весь груз активного корабля" disabled hidden>Снять всё</button>
             </div>
             <div id="cargo-grid" class="cargo-grid"></div>
+            <section id="station-storage" aria-labelledby="station-storage-title" hidden>
+              <h3 id="station-storage-title">Личное хранилище</h3>
+              <p id="storage-empty">Хранилище пусто.</p>
+              <div id="storage-items" class="cargo-grid" role="group" aria-label="Ячейки хранилища"></div>
+            </section>
           </section>
         </div>
         <dialog id="reward-ship-inspector" aria-labelledby="reward-ship-title">

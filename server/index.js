@@ -9,7 +9,7 @@ import { ErrorCode, Room, ServerError, defineRoom, defineServer } from "@colyseu
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { schema } from "@colyseus/schema";
 import { engineModel, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
-import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, SCOUT_HP, STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
+import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, SCOUT_HP, STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { advanceFlight, estimateRouteSeconds, getShipSpeed, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
@@ -20,11 +20,11 @@ import {
 
 import {
   applyInventoryMove, collectCargo, getInventory, initializeInventoryStore, loadCharacter, loseCargoOnDeath,
-  saveLastBase, saveWeaponFitmentAsteroid, selectInventoryShip, updateQuest,
+  saveFlightPosition, saveLastBase, saveQuestAsteroid, saveQuestNoctil, selectInventoryShip, updateQuest,
 } from "./inventory-store.js";
 
 import {
-  acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -54,7 +54,7 @@ function placePirate(pirate, angle, planet) {
   pirate.heading = Math.atan2(-sin, -cos);
 }
 const WEAPON_SLOTS = Object.fromEntries(WEAPON_MOUNTS.map(({ field }) => [field, "string"]));
-const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string" });
+const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", secondaryEngineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string" });
 const PirateShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS });
 const Missile = schema({ x: "float32", y: "float32", heading: "float32", hp: "uint8", owner: "string" });
 const Meteorite = schema({ x: "float32", y: "float32", radius: "float32", vx: "float32", vy: "float32", hp: "uint8", maxHp: "uint8" });
@@ -90,7 +90,7 @@ function shortestPointFlight(start, destination, flight) {
   let best = flight;
   let bestSeconds = flight.route.length && !crossesGate(start, flight.route)
     ? estimateRouteSeconds(start, flight.route) : Infinity;
-  const speed = getShipSpeed(start.model, engineModel(start.engineModel).speed);
+  const speed = getShipSpeed(start.model, engineModel(start.engineModel).speed, start.secondaryEngineModel);
   for (const gate of GATES) {
     const exit = GATES.find((other) => other !== gate);
     if (Math.hypot(gate.x - start.x, gate.y - start.y) / speed >= bestSeconds) continue;
@@ -109,7 +109,7 @@ function shortestPointFlight(start, destination, flight) {
         heading: Math.atan2(exit.exitX * side, -exit.exitY * side), jumpExit: true };
       const onward = prepareFlight(exitStart, planFlight(exitStart, destination, WORLD_SIZE));
       if (!onward.route.length || crossesGate(exitStart, onward.route)) continue;
-      const total = approachSeconds + estimateRouteSeconds({ ...exitStart, model: start.model, engineModel: start.engineModel }, onward.route);
+      const total = approachSeconds + estimateRouteSeconds({ ...exitStart, model: start.model, engineModel: start.engineModel, secondaryEngineModel: start.secondaryEngineModel }, onward.route);
       if (total >= bestSeconds) continue;
       bestSeconds = total;
       best = { ...approach, jump: { sourceId: gate.id, side, exitStart, onward } };
@@ -134,17 +134,21 @@ const SLIME_HIT_RADIUS = 12;
 const LOOT_LIFETIME_MS = 90000;
 const activeLoadouts = new Map();
 
-function updateLoadout(characterId, { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed }) {
+function updateLoadout(characterId, { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils }) {
   const loadout = activeLoadouts.get(characterId);
   if (!loadout) return;
   if (revision >= loadout.revision) {
     loadout.revision = revision;
     loadout.shipModel = shipModel ?? "";
     loadout.activeShipId = activeShipId;
-    loadout.needsFieldAsteroid = aridFlight === "completed" && weaponFitment === "accepted" && !weaponFitmentAsteroidDestroyed;
+    loadout.needsFieldAsteroid =
+      (aridFlight === "completed" && weaponFitment === "accepted" && !weaponFitmentAsteroidDestroyed) ||
+      (materialsQuest === "accepted" && !materialsQuestAsteroidDestroyed);
+    loadout.needsNoctils = materialsQuest === "accepted" && (materialsQuestNoctils ?? 0) < QUEST_NOCTIL_COUNT;
     loadout.engineModel = equipment.engine ?? "";
+    loadout.secondaryEngineModel = shipModel === COURIER_HULL ? equipment["engine-secondary"] ?? "" : "";
     loadout.shieldModel = equipment.shield ?? "";
-    for (const { id, field } of WEAPON_MOUNTS) loadout[field] = equipment[id] ?? "";
+    for (const { id, field } of WEAPON_MOUNTS) loadout[field] = shipModel === COURIER_HULL && id === "weapon-nose" ? "" : equipment[id] ?? "";
   }
   for (const player of loadout.players) {
     const switched = loadout.shipIds.get(player) !== loadout.activeShipId;
@@ -155,6 +159,7 @@ function updateLoadout(characterId, { equipment, revision, shipModel, activeShip
       player.hp = player.maxHp;
     }
     player.engineModel = loadout.engineModel;
+    player.secondaryEngineModel = loadout.secondaryEngineModel;
     player.shieldModel = loadout.shieldModel;
     for (const { field } of WEAPON_MOUNTS) player[field] = loadout[field];
     player.maxShield = SHIELD_MODELS[loadout.shieldModel]?.capacity ?? 0;
@@ -235,29 +240,32 @@ class WorldRoom extends Room {
         loadout.dockAction = undefined;
       }
     });
-    const dockQuest = (destination, change) => async (client, message) => {
+    const dockInventoryAction = (destination, change) => async (client, message) => {
       const player = this.state.players.get(client.sessionId);
       const { characterId } = client.auth;
       const loadout = activeLoadouts.get(characterId);
-      if (!player?.online || player.landing !== "landed" || player.dockTarget !== destination || loadout.dockAction) {
+      if (!player?.online || player.landing !== "landed" || (destination && player.dockTarget !== destination) || loadout.dockAction) {
         client.send("inventory:error", "Действие доступно только после посадки в пункте назначения.");
         return;
       }
-      loadout.dockAction = this.sendInventory(client, () => updateQuest(characterId, message, change));
+      loadout.dockAction = this.sendInventory(client, () => updateQuest(characterId, message, inventory => change(inventory, message)));
       try {
         await loadout.dockAction;
       } finally {
         loadout.dockAction = undefined;
       }
     };
-    this.onMessage("quest:accept", dockQuest("planet", acceptFirstDelivery));
-    this.onMessage("quest:deliver", dockQuest("freight-station", completeFirstDelivery));
-    this.onMessage("quest:arid:accept", dockQuest("freight-station", acceptAridFlight));
-    this.onMessage("quest:arid:complete", dockQuest("arid", completeAridFlight));
-    this.onMessage("quest:fitment:accept", dockQuest("arid", acceptWeaponFitment));
-    this.onMessage("quest:fitment:complete", dockQuest("arid", completeWeaponFitment));
-    this.onMessage("quest:materials:accept", dockQuest("arid", acceptMaterialsQuest));
-    this.onMessage("quest:materials:complete", dockQuest("arid", completeMaterialsQuest));
+    this.onMessage("storage:unload", dockInventoryAction(null, unloadToStation));
+    this.onMessage("storage:withdraw", dockInventoryAction(null, (inventory, message) =>
+      typeof message?.item === "string" && withdrawFromStation(inventory, message.item)));
+    this.onMessage("quest:accept", dockInventoryAction("planet", acceptFirstDelivery));
+    this.onMessage("quest:deliver", dockInventoryAction("freight-station", completeFirstDelivery));
+    this.onMessage("quest:arid:accept", dockInventoryAction("freight-station", acceptAridFlight));
+    this.onMessage("quest:arid:complete", dockInventoryAction("arid", completeAridFlight));
+    this.onMessage("quest:fitment:accept", dockInventoryAction("arid", acceptWeaponFitment));
+    this.onMessage("quest:fitment:complete", dockInventoryAction("arid", completeWeaponFitment));
+    this.onMessage("quest:materials:accept", dockInventoryAction("arid", acceptMaterialsQuest));
+    this.onMessage("quest:materials:complete", dockInventoryAction("arid", completeMaterialsQuest));
     this.onMessage("loot:collect", (client, id) => {
       if (typeof id !== "string") return;
       const player = this.state.players.get(client.sessionId);
@@ -891,6 +899,10 @@ class WorldRoom extends Room {
     if (alien) {
       this.wildRespawns.set(wildId, now + NOCTIL_RESPAWN_MS);
       this.spawnSpaceLoot(ship.x, ship.y, NOCTIL_SLIME, now);
+      const client = attackerId && this.clients.getById(attackerId);
+      if (client && activeLoadouts.get(client.auth.characterId)?.needsNoctils) {
+        void this.sendInventory(client, () => saveQuestNoctil(client.auth.characterId));
+      }
       this.broadcast("noctil:death", { id: effectId, x: ship.x, y: ship.y, radius: ship.radius });
       return true;
     }
@@ -899,12 +911,9 @@ class WorldRoom extends Room {
       if (attackerId && Number(meteoriteId) >= METEORITE_COUNT) {
         const client = this.clients.getById(attackerId);
         if (client && activeLoadouts.get(client.auth.characterId)?.needsFieldAsteroid) {
-          void this.sendInventory(client, () => saveWeaponFitmentAsteroid(client.auth.characterId));
+          void this.sendInventory(client, () => saveQuestAsteroid(client.auth.characterId));
         }
-        const attacker = this.state.players.get(attackerId);
-        const angle = attacker ? Math.atan2(attacker.y - ship.y, attacker.x - ship.x) : 0;
-        const clearance = ship.radius + 39;
-        this.spawnSpaceLoot(ship.x + Math.cos(angle) * clearance, ship.y + Math.sin(angle) * clearance, rollAsteroidLoot(), now);
+        this.spawnSpaceLoot(ship.x, ship.y, rollAsteroidLoot(), now);
       }
       this.breakMeteorite(meteoriteId, ship, ship.x, ship.y, now);
       return true;
@@ -980,11 +989,13 @@ class WorldRoom extends Room {
   }
 
   onJoin(client, _options, auth) {
-    const { nickname, characterId, shipModel, lastBase } = auth;
+    const { nickname, characterId, shipModel, lastBase, flightPosition } = auth;
     const dockTarget = lastBase === "freight-station" || lastBase === "arid" ? lastBase : "planet";
     const hp = shipModel === STARTER_HULL ? STARTER_HP : SCOUT_HP;
+    const inFlight = flightPosition && [flightPosition.x, flightPosition.y, flightPosition.heading].every(Number.isFinite);
+    const spawn = inFlight ? flightPosition : { ...this.dockPosition(dockTarget), heading: 0 };
     const player = new Player({
-      nickname, ...this.dockPosition(dockTarget), heading: 0, online: true, attackTarget: "", landing: "landed", dockTarget,
+      nickname, ...spawn, online: true, attackTarget: "", landing: inFlight ? "" : "landed", dockTarget: inFlight ? "" : dockTarget,
       hp, maxHp: hp, shield: 0, maxShield: 0, model: shipModel ?? "",
     });
     this.pilots.set(player, { characterId, lastBase: dockTarget });
@@ -997,11 +1008,22 @@ class WorldRoom extends Room {
     this.state.players.set(client.sessionId, player);
   }
 
+  persistPlayerPosition(player) {
+    const pilot = this.pilots.get(player);
+    if (!pilot) return;
+    const position = player.hp > 0 && player.landing !== "landed"
+      ? { x: player.x, y: player.y, heading: player.heading } : null;
+    return saveFlightPosition(pilot.characterId, position).catch((error) => {
+      console.error("Save flight position:", error.message);
+    });
+  }
+
   onDrop(client) {
     this.destinations.delete(client.sessionId);
     this.approaches.delete(client.sessionId);
     const player = this.state.players.get(client.sessionId);
     if (player) {
+      void this.persistPlayerPosition(player);
       player.online = false;
       player.attackTarget = "";
       if (player.landing === "approach") {
@@ -1017,7 +1039,9 @@ class WorldRoom extends Room {
     if (player) player.online = true;
   }
 
-  onLeave(client) {
+  async onLeave(client) {
+    const player = this.state.players.get(client.sessionId);
+    const saved = player?.online ? this.persistPlayerPosition(player) : undefined;
     this.laserReadyAt.delete(client.sessionId);
     const characterId = client.auth?.characterId;
     const loadout = activeLoadouts.get(characterId);
@@ -1028,6 +1052,7 @@ class WorldRoom extends Room {
     this.destinations.delete(client.sessionId);
     this.approaches.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
+    await saved;
   }
 }
 

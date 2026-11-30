@@ -67,7 +67,6 @@ export function createEngineEffects() {
     if (!visible) return changed;
 
     clock.value = time / 1000;
-    const material = materialFor(pirate ? "pirate" : sprite.engineModel ?? "");
     const nozzles = capsule ? [0] : pirate ? [-PIRATE_NOZZLE.x, PIRATE_NOZZLE.x] : [-0.69, 0.69];
     jets.children.forEach((jet, index) => {
       jet.visible = index < nozzles.length;
@@ -78,7 +77,8 @@ export function createEngineEffects() {
       jet.scale.x = jet.scale.z = capsule ? 1.36 : 1;
       jet.scale.y = 1.3 + 0.27 * Math.sin(time / 34 + index * 2.3) +
         0.12 * Math.sin(time / 13 + index);
-      jet.material = material;
+      const engine = index === 1 && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
+      jet.material = materialFor(pirate ? "pirate" : engine ?? "");
     });
     return true;
   }

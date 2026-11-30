@@ -19,7 +19,7 @@ export function weaponMount(shipModel, slotIndex) {
   if (shipModel === "capsule" && slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.89, z: -1.01 };
   if (slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.57, z: -1.65 };
   const side = slotIndex === 0 ? -1 : 1;
-  if (shipModel === COURIER_HULL) return { x: side * .92, y: SHIP_HULL_Y + .36, z: .52 };
+  if (shipModel === COURIER_HULL) return { x: side * .78, y: SHIP_HULL_Y + .34, z: 1.28 };
   return shipModel === "pirate"
     ? { x: side * 0.96, y: SHIP_HULL_Y + 0.34, z: 0.19 }
     : { x: side * 1.78, y: SHIP_HULL_Y + 0.27, z: 0.78 };

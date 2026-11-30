@@ -1221,6 +1221,9 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
 .ship-slot[data-slot="shield"] { grid-area: 2 / 3;
 }
 
+.ship-slot[data-slot="engine-secondary"] { grid-area: 3 / 3;
+}
+
 .ship-slot[data-slot="module"] { grid-area: 3 / 1;
 }
 
@@ -1603,3 +1606,6 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
 
 .reward-ship-view canvas { cursor: grab; touch-action: none; }
 .reward-ship-view canvas.is-rotating { cursor: grabbing; }
+
+#station-storage { margin-top: 1rem; border-top: 1px solid #5a728966; padding-top: .75rem; }
+#storage-items { max-height: 14rem; overflow: auto; margin-top: .5rem; }

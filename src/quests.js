@@ -1,6 +1,6 @@
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, ITEMS,
-  WEAPON_FITMENT_REWARD, MATERIALS_REQUIRED, cargoAmount, hasQuestMaterials, hasMountedLaser,
+  QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, hasMountedLaser,
 } from "../shared/inventory.js";
 import { itemIcon, courierReward } from "./inventory.js";
 import { createToolbarFold } from "./toolbar-fold.js";
@@ -44,15 +44,15 @@ const QUESTS = {
     submitLabel: "Получить награду",
   },
   materialsQuest: {
-    title: "Материалы для «Стрижа»",
-    description: "Добудьте 5 единиц железной руды из астероидов и 5 сгустков слизи Ноктилов. Сдайте материалы на Ариде. Награда — корабль «Стриж С‑2» в ангаре.",
+    title: "Испытание для «Стрижа»",
+    description: "Уничтожьте один астероид и двух Ноктилов в Дальнем поясе, затем вернитесь на Арид. Награда — корабль «Стриж С‑2» в ангаре.",
     start: ARID,
     finish: ARID,
     requires: "weaponFitment",
     item: courierReward.id,
     acceptMessage: "quest:materials:accept",
     submitMessage: "quest:materials:complete",
-    submitLabel: "Сдать материалы и получить корабль",
+    submitLabel: "Получить корабль",
   },
 };
 
@@ -135,10 +135,16 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     return "available";
   }
 
+  function questMapTarget(id) {
+    if (stateFor(id) !== "accepted") return undefined;
+    if (id === "materialsQuest") return strizhObjectivesComplete(snapshot) ? ARID : "frontier:field";
+    if (id === "weaponFitment") return snapshot.weaponFitmentAsteroidDestroyed ? ARID : "frontier:field";
+    return QUESTS[id].finish;
+  }
+
   function showQuestPlanet(id) {
-    if (id === "aridFlight" || (id === "weaponFitment" && snapshot?.weaponFitmentAsteroidDestroyed)) {
-      showPlanetOnMap(QUESTS[id].finish);
-    }
+    const target = questMapTarget(id);
+    if (target) showPlanetOnMap(target);
   }
 
   function currentObjective(id) {
@@ -151,8 +157,8 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
         : "Установите двигатель в ангаре.";
     }
     if (id === "materialsQuest") {
-      return hasQuestMaterials(snapshot) ? "Вернитесь на Арид за кораблём."
-        : Object.entries(MATERIALS_REQUIRED).map(([item, count]) => `${ITEMS[item].name} — ${Math.min(cargoAmount(snapshot, item), count)}/${count}`).join(" · ");
+      return strizhObjectivesComplete(snapshot) ? "Вернитесь на Арид за кораблём."
+        : "Уничтожьте один астероид и двух Ноктилов в Дальнем поясе.";
     }
     if (!hasMountedLaser(snapshot)) return "Установите лазер в оружейный слот активного корабля.";
     if (snapshot.weaponFitmentAsteroidDestroyed) return "Вернитесь на Арид за наградой.";
@@ -175,11 +181,9 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     }
     if (id === "materialsQuest") {
       return [
-        ...Object.entries(MATERIALS_REQUIRED).map(([item, count]) => {
-          const amount = Math.min(cargoAmount(snapshot, item), count);
-          return [`${ITEMS[item].name} — ${amount}/${count}`, amount === count];
-        }),
-        ["Вернуться на Арид", hasQuestMaterials(snapshot) && location === ARID],
+        ["Уничтожить астероид в Дальнем поясе", Boolean(snapshot.materialsQuestAsteroidDestroyed)],
+        [`Уничтожить Ноктилов — ${snapshot.materialsQuestNoctils ?? 0}/${QUEST_NOCTIL_COUNT}`, snapshot.materialsQuestNoctils >= QUEST_NOCTIL_COUNT],
+        ["Вернуться на Арид", strizhObjectivesComplete(snapshot) && location === ARID],
       ];
     }
     const destroyed = Boolean(snapshot.weaponFitmentAsteroidDestroyed);
@@ -208,7 +212,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   }
 
   function updateTracker() {
-    if (stateFor(tracking) !== "accepted") tracking = undefined;
+    if (stateFor(tracking) !== "accepted") tracking = Object.keys(QUESTS).find(id => stateFor(id) === "accepted");
     let hasActive = false;
     for (const [id, { entry, button, steps }] of trackerEntries) {
       const active = stateFor(id) === "accepted";
@@ -265,7 +269,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     const atFinish = location === quest.finish;
     const ready = delivery ? snapshot?.cargo.includes(DELIVERY_CARGO)
       : flight ? snapshot?.equipment.engine || snapshot?.aridWeaponReplacement
-      : selected === "materialsQuest" ? hasQuestMaterials(snapshot)
+      : selected === "materialsQuest" ? strizhObjectivesComplete(snapshot)
       : snapshot?.weaponFitmentAsteroidDestroyed && hasMountedLaser(snapshot);
     const canAccept = state === "available" && location === quest.start && (!needsCargoSlot || hasSpace);
     const canSubmit = state === "accepted" && atFinish && ready && (!flight || hasSpace);
@@ -302,7 +306,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
       status.textContent = "Освободите один слот в трюме для лазера.";
     } else if (atFinish && ready) {
       status.textContent = delivery ? "Контейнер готов к передаче."
-        : flight ? "Двигатель установлен. Заберите лазер." : selected === "materialsQuest" ? "Материалы готовы к сдаче." : "Астероид уничтожен. Можно получить награду.";
+        : flight ? "Двигатель установлен. Заберите лазер." : "Астероид уничтожен. Можно получить награду.";
     } else {
       status.textContent = currentObjective(selected);
     }
@@ -310,7 +314,13 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   }
 
   function update(next) {
+    const newActive = Object.keys(QUESTS).find(id => next?.[id] === "accepted" && snapshot?.[id] !== "accepted");
     snapshot = next;
+    if (newActive && stateFor(newActive) === "accepted") {
+      tracking = newActive;
+      trackerOpen = true;
+      setTrackerVisibility(trackerAvailable, trackerOpen);
+    }
     pending = false;
     if (!snapshot) selected = "firstDelivery";
     render();
@@ -334,6 +344,10 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   update(undefined);
 
   return {
+    get mapTarget() {
+      if (tracking) return questMapTarget(tracking);
+      return Object.keys(QUESTS).map(questMapTarget).find(Boolean);
+    },
     update,
     setTrackerAvailable(available) {
       if (trackerAvailable === available) return;

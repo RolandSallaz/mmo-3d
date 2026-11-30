@@ -639,8 +639,9 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
   cache.zoom = cameraZoom;
   cache.missileRange = missileRange;
   const range = Math.min(mapWindow.zoom, worldSize);
-  const focusedPlanet = mapWindow.focusedPlanet === planet.id ? planet :
-    mapWindow.focusedPlanet === desert.id ? desert : undefined;
+  const zones = frontierTargets();
+  const focusedPlanet = [planet, desert, station, ...zones].find(({ id }) => id === mapWindow.focusedPlanet);
+  const questTarget = quests.mapTarget;
   const center = focusedPlanet ?? localSprite;
   const left = Math.max(0, Math.min(worldSize - range, center.x - range / 2));
   const top = Math.max(0, Math.min(worldSize - range, center.y - range / 2));
@@ -705,14 +706,22 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
     mapContext.stroke();
     mark(gate, 8);
   }
-  for (const zone of frontierTargets()) {
+  for (const zone of zones) {
     const x = (zone.x - left) * scale;
     const y = (zone.y - top) * scale;
     const radius = Math.max(6, zone.radius * scale);
-    mapContext.strokeStyle = zone.color;
+    mapContext.save();
+    const highlighted = questTarget === zone.id;
+    mapContext.strokeStyle = highlighted ? "#ffe58a" : zone.color;
     mapContext.beginPath();
     mapContext.arc(x, y, radius, 0, Math.PI * 2);
+    if (highlighted) {
+      mapContext.fillStyle = "#ffdc6950";
+      mapContext.fill();
+      mapContext.lineWidth = 2.5;
+    }
     mapContext.stroke();
+    mapContext.restore();
     markers.push({ x, y, radius, label: `${zone.label} · ${zone.description}`, hoverOnly: true });
   }
   mapContext.fillStyle = "#71e4ff";
@@ -723,6 +732,19 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...g
     mapContext.fillStyle = loot.item === NOCTIL_SLIME ? "#9be8e1" : ITEMS[loot.item]?.oreColor ?? "#e5ba8f";
     mapContext.fillRect((loot.x - left) * scale - 2, (loot.y - top) * scale - 2, 4, 4);
     mark(target, 7);
+  }
+
+  const questDestination = [planet, desert, station].find(({ id }) => id === questTarget);
+  if (questDestination) {
+    const x = (questDestination.x - left) * scale;
+    const y = (questDestination.y - top) * scale;
+    mapContext.save();
+    mapContext.strokeStyle = "#ffe58a";
+    mapContext.lineWidth = 2;
+    mapContext.beginPath();
+    mapContext.arc(x, y, Math.max(8, (questDestination.radius ?? 0) * scale + 4), 0, Math.PI * 2);
+    mapContext.stroke();
+    mapContext.restore();
   }
 
   if (missileRange) {
@@ -1236,7 +1258,7 @@ function drawFlightPath(centerX, centerY) {
 
   const path = {
     x: localSprite.x, y: localSprite.y, heading: localSprite.heading,
-    engineModel: localSprite.engineModel, model: localSprite.model,
+    engineModel: localSprite.engineModel, secondaryEngineModel: localSprite.secondaryEngineModel, model: localSprite.model,
   };
   const originX = centerX - path.x;
   const originY = centerY - path.y;
@@ -1974,6 +1996,7 @@ async function connect(nickname, reconnectionToken) {
           local: id === room.sessionId,
         };
         sprite.engineModel = player.engineModel;
+        sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.model = player.model;
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
