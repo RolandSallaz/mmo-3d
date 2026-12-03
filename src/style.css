@@ -106,7 +106,7 @@ main {
   cursor: pointer;
 }
 
-:is(#fullscreen, #sound-toggle, #touch-flight button):hover:not(:disabled) {
+:is(#fullscreen, #sound-toggle, #touch-zoom-out, #touch-zoom-in):hover:not(:disabled) {
   border-color: var(--console-accent);
   background: var(--console-hover);
 }
@@ -232,6 +232,14 @@ main {
 
   main:has(#world:not([hidden])) #touch-flight {
     display: flex;
+  }
+}
+
+@media (max-width: 359px) {
+  #touch-attack:not([hidden]) {
+    position: absolute;
+    left: 0;
+    bottom: 54px;
   }
 }
 
