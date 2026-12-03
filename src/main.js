@@ -64,6 +64,7 @@ const fullscreenButton = document.querySelector("#fullscreen");
 const zoomOutButton = document.querySelector("#touch-zoom-out");
 const zoomInButton = document.querySelector("#touch-zoom-in");
 const touchAttackButton = document.querySelector("#touch-attack");
+const touchAttackLabel = touchAttackButton.querySelector(".touch-attack-label");
 const mobileInput = matchMedia("(pointer: coarse)");
 const audioButton = document.querySelector("#sound-toggle");
 const gameAudio = createGameAudio(audioButton);
@@ -1015,7 +1016,8 @@ function drawWorld(time) {
   touchAttackButton.hidden = (!showRanges && !attacking) || !localSprite.hp || Boolean(localSprite.landing);
   if (!touchAttackButton.hidden) {
     const label = attacking ? "Прекратить атаку" : "Атаковать";
-    if (touchAttackButton.textContent !== label) touchAttackButton.textContent = label;
+    touchAttackButton.classList.toggle("is-attacking", attacking);
+    if (touchAttackLabel.textContent !== label) touchAttackLabel.textContent = label;
   }
   const missileRange = showRanges && !target.ship.missile &&
     WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;

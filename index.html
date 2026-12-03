@@ -197,7 +197,10 @@
       <div id="touch-flight" role="group" aria-label="Управление полётом">
         <button id="touch-zoom-out" type="button" aria-label="Отдалить камеру">−</button>
         <button id="touch-zoom-in" type="button" aria-label="Приблизить камеру">+</button>
-        <button id="touch-attack" type="button" hidden>Атаковать</button>
+        <button id="touch-attack" type="button" hidden>
+          <span class="touch-attack-icon" aria-hidden="true"></span>
+          <span class="touch-attack-label">Атаковать</span>
+        </button>
       </div>
       <button id="sound-toggle" type="button" aria-label="Звук" hidden></button>
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>

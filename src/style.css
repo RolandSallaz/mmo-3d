@@ -156,6 +156,77 @@ main {
   cursor: default;
 }
 
+#touch-attack:not([hidden]) {
+  --attack-accent: #ffcc86;
+  --attack-edge: #a97340;
+  --attack-top: #38271b;
+  --attack-base: #1a1412;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 164px;
+  min-height: 48px;
+  padding-inline: 10px;
+  border-color: var(--attack-edge);
+  background: linear-gradient(var(--attack-top), var(--attack-base));
+  box-shadow: inset 0 1px 0 #fff2, 0 3px 10px #0008;
+  color: var(--attack-accent);
+  font: 700 .75rem var(--console-type);
+  white-space: nowrap;
+}
+
+#touch-attack.is-attacking {
+  --attack-accent: #ffdce0;
+  --attack-edge: #f07784;
+  --attack-top: #742b38;
+  --attack-base: #3c1823;
+}
+
+#touch-attack:not([hidden]):is(:hover, :active) {
+  border-color: var(--attack-accent);
+}
+
+#touch-attack:not([hidden]):active {
+  box-shadow: inset 0 2px 5px #0007;
+  transform: translateY(1px);
+}
+
+.touch-attack-icon {
+  position: relative;
+  box-sizing: border-box;
+  flex: 0 0 18px;
+  height: 18px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: radial-gradient(circle, currentColor 0 1px, transparent 2px);
+}
+
+.touch-attack-icon::before,
+.touch-attack-icon::after {
+  position: absolute;
+  inset: 50% -3px auto;
+  height: 1px;
+  background: linear-gradient(90deg, currentColor 4px, transparent 4px calc(100% - 4px), currentColor calc(100% - 4px));
+  content: "";
+}
+
+.touch-attack-icon::after { transform: rotate(90deg); }
+
+.is-attacking .touch-attack-icon {
+  border-radius: 3px;
+  background: none;
+}
+
+.is-attacking .touch-attack-icon::before {
+  inset: 4px;
+  height: auto;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.is-attacking .touch-attack-icon::after { content: none; }
+
 @media (any-pointer: coarse) {
   .inventory-header { flex-wrap: wrap; }
 
