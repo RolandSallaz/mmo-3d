@@ -61,6 +61,10 @@ const targetStatus = document.querySelector("#target-status");
 const flightEta = document.querySelector("#flight-eta");
 const lootNotice = document.querySelector("#loot-notice");
 const fullscreenButton = document.querySelector("#fullscreen");
+const zoomOutButton = document.querySelector("#touch-zoom-out");
+const zoomInButton = document.querySelector("#touch-zoom-in");
+const touchAttackButton = document.querySelector("#touch-attack");
+const mobileInput = matchMedia("(pointer: coarse)");
 const audioButton = document.querySelector("#sound-toggle");
 const gameAudio = createGameAudio(audioButton);
 const SHIP_FRAME_SIZE = 112;
@@ -71,27 +75,42 @@ const SHIP_HIT_RADIUS = 32;
 async function toggleFullscreen() {
   if (document.fullscreenElement) {
     await document.exitFullscreen();
-  } else {
-    await document.documentElement.requestFullscreen();
+    return;
+  }
+
+  await document.documentElement.requestFullscreen();
+  if (mobileInput.matches && document.fullscreenElement && screen.orientation?.lock) {
+    try {
+      await screen.orientation.lock("portrait");
+    } catch {
+      // The portrait prompt handles browsers that deny orientation locking.
+    }
   }
 }
 
 if (document.fullscreenEnabled) {
   fullscreenButton.hidden = false;
+  const controls = fullscreenButton.parentElement;
+  const inventoryHeader = inventoryDialog.querySelector(".inventory-header");
+  new MutationObserver(() => {
+    (inventoryDialog.open ? inventoryHeader : controls).append(fullscreenButton);
+  }).observe(inventoryDialog, { attributes: true, attributeFilter: ["open"] });
   const requestFullscreenChange = () => toggleFullscreen().catch(console.warn);
   fullscreenButton.addEventListener("click", requestFullscreenChange);
   document.addEventListener("keydown", (event) => {
-    if (!world.hidden && !event.repeat && !event.ctrlKey && !event.altKey &&
-        !event.metaKey && event.code === "KeyF" &&
+    if (!event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && event.code === "KeyF" &&
         !event.target.closest?.("input, textarea, select, [contenteditable]")) requestFullscreenChange();
   });
   document.addEventListener("fullscreenchange", () => {
     const fullscreen = Boolean(document.fullscreenElement);
-    fullscreenButton.textContent = fullscreen ? "Выйти из полноэкранного режима" : "На весь экран";
+    const label = fullscreen ? "Выйти из полноэкранного режима" : "На весь экран";
+    fullscreenButton.setAttribute("aria-label", label);
+    fullscreenButton.title = label + " (F)";
+    if (!fullscreen && mobileInput.matches) screen.orientation?.unlock?.();
   });
 }
 const context = world.getContext("2d");
-const minimap = createMap("#map-hud", "#minimap", "#minimap-open");
+const minimap = createMap("#map-hud", "#minimap", "#minimap-open", { initiallyOpen: !mobileInput.matches });
 const worldMap = createMap("#world-map-hud", "#world-map", "#world-map-open",
   { initiallyOpen: false, range: 36000, maxWidth: 760 });
 const maps = [minimap, worldMap];
@@ -425,8 +444,7 @@ world.addEventListener("wheel", (event) => {
   if (!activeRoom || !localSprite || world.hidden || localSprite.landing === "landing") return;
   event.preventDefault();
   const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? world.clientHeight : 1;
-  targetCameraZoom = Math.max(0.55, Math.min(1.85, targetCameraZoom * Math.exp(-event.deltaY * units * 0.0014)));
-  if (!frame) frame = requestAnimationFrame(drawWorld);
+  zoomCamera(targetCameraZoom * Math.exp(-event.deltaY * units * 0.0014));
 }, { passive: false });
 
 document.addEventListener("keydown", (event) => {
@@ -450,15 +468,41 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.code !== "Space") return;
   event.preventDefault();
+  const target = selectedTarget(celestialTargets(performance.now()));
+  if (isCombatTarget(target)) attackTarget(target.id);
+});
+
+function attackTarget(id) {
   if (!WEAPON_MOUNTS.some(({ field }) => Object.hasOwn(WEAPON_MODELS, localSprite[field]))) {
     showFlightNotice("Нет оружия для стрельбы");
     return;
   }
-  const target = selectedTarget(celestialTargets(performance.now()));
-  if (isCombatTarget(target)) {
-    activeRoom.send("attack", target.id);
+  activeRoom.send("attack", id);
+}
+
+touchAttackButton.addEventListener("click", () => {
+  if (!canNavigate() || localSprite.landing || world.hidden) return;
+  if (localSprite.attackTarget) {
+    activeRoom.send("attack", "");
+    return;
   }
+  const target = selectedTarget(celestialTargets(performance.now()));
+  if (isCombatTarget(target)) attackTarget(target.id);
 });
+
+const MIN_CAMERA_ZOOM = 0.55;
+const MAX_CAMERA_ZOOM = 1.85;
+const TOUCH_ZOOM_STEP = 1.25;
+
+zoomOutButton.addEventListener("click", () => zoomCamera(targetCameraZoom / TOUCH_ZOOM_STEP));
+zoomInButton.addEventListener("click", () => zoomCamera(targetCameraZoom * TOUCH_ZOOM_STEP));
+
+function zoomCamera(zoom) {
+  targetCameraZoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, zoom));
+  zoomOutButton.disabled = targetCameraZoom === MIN_CAMERA_ZOOM;
+  zoomInButton.disabled = targetCameraZoom === MAX_CAMERA_ZOOM;
+  if (!frame) frame = requestAnimationFrame(drawWorld);
+}
 
 function canNavigate() {
   return activeRoom && localSprite?.hp && (!localSprite.landing || localSprite.landing === "approach");
@@ -499,6 +543,13 @@ function setDestination(x, y, direct = false, useGates = true) {
 
 let flightPointer;
 let steeringTimer;
+const touchPointers = new Map();
+let pinch;
+
+function pinchDistance() {
+  const [first, second] = touchPointers.values();
+  return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+}
 const STEERING_HOLD_MS = 300;
 const STEERING_DRAG_PX = 6;
 
@@ -523,18 +574,28 @@ function stopSteering() {
 }
 
 world.addEventListener("pointerdown", (event) => {
-  if (!canNavigate() || !event.isPrimary || event.button !== 0 || flightPointer) return;
+  if (!canNavigate() || event.button !== 0) return;
+  const touch = event.pointerType === "touch";
+  if (touch) {
+    world.setPointerCapture(event.pointerId);
+    touchPointers.set(event.pointerId, event);
+    if (touchPointers.size === 2) {
+      stopSteering();
+      pinch = { distance: Math.max(1, pinchDistance()), zoom: targetCameraZoom };
+    }
+    if (touchPointers.size > 1 || !event.isPrimary) return;
+  } else if (!event.isPrimary || flightPointer) return;
   const point = viewToWorld({ x: event.clientX, y: event.clientY });
   const target = targetAt(point.x, point.y, celestialTargets(performance.now()));
-  if (target && !event.shiftKey) {
+  if (target && !event.shiftKey && !touch) {
     selectNavigationTarget(target.id);
     return;
   }
 
   flightPointer = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX,
-    startY: event.clientY, direct: event.shiftKey, point };
-  world.setPointerCapture(event.pointerId);
-  steeringTimer = setTimeout(startSteering, STEERING_HOLD_MS);
+    startY: event.clientY, direct: event.shiftKey, point, targetId: touch ? target?.id : undefined };
+  if (!touch) world.setPointerCapture(event.pointerId);
+  if (!flightPointer.targetId) steeringTimer = setTimeout(startSteering, STEERING_HOLD_MS);
 });
 
 world.addEventListener("pointermove", (event) => {
@@ -548,6 +609,13 @@ world.addEventListener("pointermove", (event) => {
     if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
   }
 
+  if (touchPointers.has(event.pointerId)) {
+    touchPointers.set(event.pointerId, event);
+    if (pinch && touchPointers.size >= 2) {
+      zoomCamera(pinch.zoom * pinchDistance() / pinch.distance);
+      return;
+    }
+  }
   if (event.pointerId !== flightPointer?.id) return;
   flightPointer.x = event.clientX;
   flightPointer.y = event.clientY;
@@ -558,10 +626,16 @@ world.addEventListener("pointermove", (event) => {
 
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   world.addEventListener(type, (event) => {
+    if (touchPointers.delete(event.pointerId) && pinch) {
+      pinch = touchPointers.size >= 2
+        ? { distance: Math.max(1, pinchDistance()), zoom: targetCameraZoom } : undefined;
+    }
     if (event.pointerId !== flightPointer?.id) return;
-    const { steering, direct, point } = flightPointer;
+    const { steering, direct, point, targetId } = flightPointer;
     stopSteering();
-    if (type === "pointerup" && !steering && canNavigate()) setDestination(point.x, point.y, direct);
+    if (type !== "pointerup" || steering || !canNavigate()) return;
+    if (targetId) selectNavigationTarget(targetId);
+    else setDestination(point.x, point.y, direct);
   });
 }
 function clearHover() {
@@ -572,6 +646,8 @@ function clearHover() {
 
 world.addEventListener("pointerleave", clearHover);
 window.addEventListener("blur", () => {
+  touchPointers.clear();
+  pinch = undefined;
   stopSteering();
   clearHover();
 });
@@ -935,6 +1011,12 @@ function drawWorld(time) {
   if (drawJumpGates(bodies.slice(4), centerX, centerY, width, height, time)) animating = true;
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
   const showRanges = isCombatTarget(target);
+  const attacking = Boolean(localSprite.attackTarget);
+  touchAttackButton.hidden = (!showRanges && !attacking) || !localSprite.hp || Boolean(localSprite.landing);
+  if (!touchAttackButton.hidden) {
+    const label = attacking ? "Прекратить атаку" : "Атаковать";
+    if (touchAttackButton.textContent !== label) touchAttackButton.textContent = label;
+  }
   const missileRange = showRanges && !target.ship.missile &&
     WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;
   for (const map of maps) drawMap(map, width, height, bodies, missileRange, time);
@@ -948,7 +1030,7 @@ function drawWorld(time) {
   targetStatus.hidden = !target;
   if (target) {
     const attacking = localSprite.attackTarget === target.id;
-    const label = target.lootId ? `${target.label} · ЛКМ — подобрать` : `${attacking ? "Атака" : "Цель"} · ${target.label}`;
+    const label = target.lootId ? `${target.label} · ${mobileInput.matches ? "Коснитесь, чтобы подобрать" : "ЛКМ — подобрать"}` : `${attacking ? "Атака" : "Цель"} · ${target.label}`;
     if (targetStatus.textContent !== label) targetStatus.textContent = label;
     if (!target.description) drawSelection(target, centerX, centerY, attacking);
   }

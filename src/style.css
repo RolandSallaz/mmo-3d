@@ -22,10 +22,11 @@ body {
 }
 
 main {
-  padding: 16px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 
-#menu, #status, #fullscreen {
+#menu, #status {
   position: relative;
   z-index: 1;
 }
@@ -88,10 +89,13 @@ main {
   text-shadow: 0 1px 4px #000;
 }
 
-#fullscreen, #sound-toggle {
+#fullscreen, #sound-toggle, #touch-flight {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+#fullscreen, #sound-toggle, #touch-flight button {
   padding: 0.55rem 0.8rem;
   border: 1px solid var(--console-edge);
   border-radius: var(--console-radius);
@@ -102,14 +106,84 @@ main {
   cursor: pointer;
 }
 
-:is(#fullscreen, #sound-toggle):hover {
+:is(#fullscreen, #sound-toggle, #touch-flight button):hover:not(:disabled) {
   border-color: var(--console-accent);
   background: var(--console-hover);
 }
 
+#fullscreen:not([hidden]) {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  z-index: 8;
+}
+
+#inventory #fullscreen:not([hidden]) {
+  position: static;
+  flex: 0 0 44px;
+  padding: 0;
+}
+
+:root:not(:fullscreen) .fullscreen-exit,
+:root:fullscreen .fullscreen-enter {
+  display: none;
+}
+
 #sound-toggle {
   z-index: 1;
-  bottom: 64px;
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 52px);
+}
+
+#touch-flight {
+  display: none;
+  z-index: 3;
+  left: max(16px, env(safe-area-inset-left));
+  right: auto;
+  gap: 6px;
+  align-items: center;
+}
+
+#touch-flight button {
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+#touch-flight button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+@media (any-pointer: coarse) {
+  .inventory-header { flex-wrap: wrap; }
+
+  main:has(#world:not([hidden])) #touch-flight {
+    display: flex;
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  main, dialog::backdrop {
+    visibility: hidden;
+  }
+
+  #fullscreen:not([hidden]) {
+    visibility: visible;
+  }
+
+  #portrait-prompt {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 24px;
+    text-align: center;
+    color: var(--console-text);
+    background: #080f17;
+  }
 }
 
 #world {
