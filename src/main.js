@@ -2250,6 +2250,7 @@ async function connect(nickname, reconnectionToken) {
         sprite.engineModel = player.engineModel;
         sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.model = player.model;
+        sprite.hostile = player.model === "pirate";
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
           Math.hypot(player.x - sprite.x, player.y - sprite.y) > 1000;
@@ -2272,6 +2273,7 @@ async function connect(nickname, reconnectionToken) {
         selectionId = undefined;
       }
       inventoryPanel.setPilot(localPlayer.nickname);
+      market.updateQuotes(localPlayer.landing === "landed" ? localPlayer.dockTarget : undefined, state.tradeMarkets);
       showDockPhase(localPlayer.landing, localPlayer.dockTarget);
       audioButton.hidden = false;
       gameAudio.setInGame(true);

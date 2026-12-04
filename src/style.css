@@ -718,6 +718,22 @@ main {
 .market-categories button[aria-pressed="true"] { background: var(--console-accent); color: #0b252c; border-color: transparent; }
 .market-categories button:hover:not([aria-pressed="true"]) { border-color: var(--console-accent); }
 .market-content { overflow-y: auto; padding: 1rem clamp(.75rem, 3vw, 1.6rem); }
+#ore-market {
+  margin-top: .8rem;
+  padding: .55rem;
+  border: 1px solid var(--console-edge);
+  background: var(--console-control);
+}
+#ore-market summary { cursor: pointer; }
+#ore-market-quotes {
+  display: grid;
+  gap: .35rem;
+  margin: .55rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--console-muted);
+  font-size: .8rem;
+}
 #planet-market-items {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

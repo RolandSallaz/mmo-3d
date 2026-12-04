@@ -19,6 +19,9 @@ export function setupPlanetMarket(requestInventory) {
   const list = document.querySelector("#planet-market-items");
   const categories = document.querySelector("#market-categories");
   const categoryButtons = [...categories.querySelectorAll("button")];
+  const oreMarket = document.querySelector("#ore-market");
+  const oreQuotes = document.querySelector("#ore-market-quotes");
+  let lastQuotes;
   let mode;
   let category = "weapon";
 
@@ -81,6 +84,23 @@ export function setupPlanetMarket(requestInventory) {
   show("buy");
 
   return {
+    updateQuotes(port, markets) {
+      const quotes = [];
+      for (const [key, row] of markets ?? []) {
+        const [location, item] = key.split(":");
+        if (location !== port || !ITEMS[item]) continue;
+        quotes.push(`${ITEMS[item].name} · на складе ${row.stock} · купить ${row.ask} / продать ${row.bid} кр. · пилоты купили ${row.bought}, продали ${row.sold}`);
+      }
+      const snapshot = quotes.join("\n");
+      if (snapshot === lastQuotes) return;
+      lastQuotes = snapshot;
+      oreMarket.hidden = !quotes.length;
+      oreQuotes.replaceChildren(...quotes.map((quote) => {
+        const row = document.createElement("li");
+        row.textContent = quote;
+        return row;
+      }));
+    },
     update({ cargo }) {
       if (mode !== "sell") return;
       const quantities = new Map();
