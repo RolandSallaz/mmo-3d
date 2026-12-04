@@ -1,10 +1,13 @@
 import { createToolbarFold } from "./toolbar-fold.js";
+import { systemRoute } from "../shared/world.js";
 
 import { enableHudDrag, HUD_MARGIN as EDGE, positionHudWindow } from "./hud-window.js";
 const MIN_WIDTH = 156;
 const ZOOM_STEP = 1.35;
 const LIMITS = { location: [600, 36000], galaxy: [.45, 2.4] };
-const SYSTEM_LABEL = "Система Люмены";
+const SOLAR_MARKER_COLOR = "#7cddff";
+const MINING_MARKER_COLOR = "#ffab65";
+const PIRATE_MARKER_COLOR = "#ff777b";
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -12,16 +15,22 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   initiallyOpen = true, range = 2400, maxWidth = 460,
 } = {}) {
   const header = panel.querySelector(".minimap-header");
+  const title = header.querySelector("strong");
+  const defaultTitle = title.textContent;
   const resize = panel.querySelector("[data-map-resize]");
   const closeButton = panel.querySelector("[data-map-close]");
   const zoomIn = panel.querySelector("[data-zoom-in]");
   const zoomOut = panel.querySelector("[data-zoom-out]");
   const modes = [...panel.querySelectorAll("[data-map-mode]")];
   const tooltip = panel.querySelector(".map-tooltip");
+  const contextMenu = panel.querySelector(".map-context-menu");
   const setVisibility = createToolbarFold(panel, openButton);
   const zoom = { location: range, galaxy: 1 };
   let mode = "location";
   let focusedPlanet;
+  let inspectedSystem;
+  let inspectionZoom = 12_800;
+  let contextMarker;
   let available = false;
   let open = initiallyOpen;
   let markers = [];
@@ -29,15 +38,30 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   let resizing;
   enableHudDrag(panel, header);
 
+  function currentZoom() {
+    return mode === "location" && inspectedSystem ? inspectionZoom : zoom[mode];
+  }
+
   function updateControls() {
+    const inspecting = mode === "location" && Boolean(inspectedSystem);
+    title.textContent = inspecting ? `Карта · ${inspectedSystem.name}` : defaultTitle;
+    panel.toggleAttribute("data-map-inspecting", inspecting);
+    canvas.setAttribute("aria-label", inspecting ? `Карта системы ${inspectedSystem.name} · Осмотр` :
+      mode === "location" ? "Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс" :
+        "Карта галактики. ЛКМ — маршрут, ПКМ — меню системы");
     const [min, max] = LIMITS[mode];
-    zoomIn.disabled = zoom[mode] <= min;
-    zoomOut.disabled = zoom[mode] >= max;
+    zoomIn.disabled = currentZoom() <= min;
+    zoomOut.disabled = currentZoom() >= max;
+    title.textContent = mode === "location" && inspectedSystem ? `Карта · ${inspectedSystem.name}` : defaultTitle;
+    panel.toggleAttribute("data-inspecting", mode === "location" && Boolean(inspectedSystem));
     for (const button of modes) button.setAttribute("aria-pressed", String(button.dataset.mapMode === mode));
   }
 
   function setZoom(value) {
-    zoom[mode] = clamp(value, ...LIMITS[mode]);
+    const next = clamp(value, ...LIMITS[mode]);
+    if (mode === "location" && inspectedSystem) inspectionZoom = next;
+    else zoom[mode] = next;
+    closeContextMenu();
     updateControls();
     redraw();
   }
@@ -57,7 +81,9 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
         if (includeAreas && distance <= marker.radius) area = { ...marker, x, y };
         continue;
       }
-      if (distance <= marker.radius && distance < best) {
+      const overLabel = marker.captionWidth && Math.abs(x - marker.x) <= marker.captionWidth / 2 &&
+        y >= marker.y + 9 && y <= marker.y + 25;
+      if ((distance <= marker.radius || overLabel) && distance < best) {
         nearest = marker;
         best = distance;
       }
@@ -66,6 +92,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   }
 
   function updateTooltip() {
+    if (contextMarker) return;
     const item = markerAt(pointer, true);
     tooltip.hidden = !item;
     if (!item) return;
@@ -74,14 +101,19 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     tooltip.style.top = `${clamp(item.y + 9, 4, canvas.clientHeight - tooltip.offsetHeight - 4)}px`;
   }
 
+  function closeContextMenu() {
+    if (!contextMarker) return;
+    contextMarker = undefined;
+    contextMenu.hidden = true;
+  }
+
   function setMode(next) {
     if (next === mode) return;
+    closeContextMenu();
     mode = next;
     panel.dataset.mapMode = mode;
     markers = [];
     updateTooltip();
-    canvas.setAttribute("aria-label", mode === "location" ? "Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс" :
-      "Карта галактики. Клик по системе Люмены — открыть карту локации");
     updateControls();
     redraw();
   }
@@ -105,6 +137,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   }
 
   function refreshVisibility(animate = false) {
+    closeContextMenu();
     setVisibility(available, open, animate);
     pointer = undefined;
     tooltip.hidden = true;
@@ -118,7 +151,11 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     if (!available) return;
     const wasFocused = panel.contains(document.activeElement) || document.activeElement === openButton;
     open = !open;
-    if (!open) focusedPlanet = undefined;
+    if (!open) {
+      focusedPlanet = undefined;
+      inspectedSystem = undefined;
+      updateControls();
+    }
     refreshVisibility(true);
     if (wasFocused) (open ? closeButton : openButton).focus();
   }
@@ -158,15 +195,56 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   window.addEventListener("resize", keepOnscreen);
   openButton.addEventListener("click", toggle);
   closeButton.addEventListener("click", toggle);
-  zoomIn.addEventListener("click", () => setZoom(zoom[mode] / ZOOM_STEP));
-  zoomOut.addEventListener("click", () => setZoom(zoom[mode] * ZOOM_STEP));
-  for (const button of modes) button.addEventListener("click", () => setMode(button.dataset.mapMode));
+  zoomIn.addEventListener("click", () => setZoom(currentZoom() / ZOOM_STEP));
+  zoomOut.addEventListener("click", () => setZoom(currentZoom() * ZOOM_STEP));
+  for (const button of modes) button.addEventListener("click", () => {
+    inspectedSystem = undefined;
+    if (button.dataset.mapMode === mode) {
+      updateControls();
+      redraw();
+    } else setMode(button.dataset.mapMode);
+  });
+
+  if (contextMenu) {
+    canvas.addEventListener("contextmenu", (event) => {
+      if (!available || !open || mode !== "galaxy") return;
+      event.preventDefault();
+      const marker = markerAt({ x: event.clientX, y: event.clientY });
+      if (!marker) return;
+      contextMarker = marker;
+      tooltip.hidden = true;
+      contextMenu.hidden = false;
+      contextMenu.setAttribute("aria-label", `Действия · ${marker.name}`);
+      const routeButton = contextMenu.querySelector('[data-galaxy-action="route"]');
+      routeButton.disabled = marker.current;
+      const bounds = canvas.getBoundingClientRect();
+      contextMenu.style.left = `${clamp(event.clientX - bounds.left, 3, Math.max(3, bounds.width - contextMenu.offsetWidth - 3))}px`;
+      contextMenu.style.top = `${clamp(event.clientY - bounds.top, 3, Math.max(3, bounds.height - contextMenu.offsetHeight - 3))}px`;
+      (routeButton.disabled ? contextMenu.querySelector('[data-galaxy-action="inspect"]') : routeButton).focus();
+    });
+    contextMenu.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-galaxy-action]")?.dataset.galaxyAction;
+      if (!action || !contextMarker) return;
+      const marker = contextMarker;
+      closeContextMenu();
+      canvas.dispatchEvent(new CustomEvent("galaxy:action", { detail: { action, marker } }));
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (!contextMenu.contains(event.target)) closeContextMenu();
+    });
+    panel.addEventListener("keydown", (event) => {
+      if (!contextMarker || event.key !== "Escape") return;
+      event.stopPropagation();
+      closeContextMenu();
+      modes.find((button) => button.dataset.mapMode === "galaxy")?.focus();
+    });
+  }
 
   canvas.addEventListener("wheel", (event) => {
     if (!available || !open || event.ctrlKey) return;
     event.preventDefault();
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
-    setZoom(zoom[mode] * Math.exp(event.deltaY * units * .002));
+    setZoom(currentZoom() * Math.exp(event.deltaY * units * .002));
   }, { passive: false });
   canvas.addEventListener("pointermove", (event) => {
     pointer = { x: event.clientX, y: event.clientY };
@@ -182,12 +260,24 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   return {
     get hidden() { return !available || !open; },
     get mode() { return mode; },
-    get zoom() { return zoom[mode]; },
+    get zoom() { return currentZoom(); },
     get focusedPlanet() { return focusedPlanet; },
+    get inspectedSystemId() { return inspectedSystem?.id; },
+    inspectSystem(id, name) {
+      focusedPlanet = undefined;
+      inspectedSystem = { id, name };
+      inspectionZoom = 12_800;
+      setMode("location");
+      updateControls();
+      refreshVisibility();
+      modes.find((button) => button.dataset.mapMode === "galaxy")?.focus();
+    },
     showPlanet(id) {
       if (!available) return;
+      inspectedSystem = undefined;
       focusedPlanet = id;
       setMode("location");
+      updateControls();
       open = true;
       refreshVisibility();
       closeButton.focus();
@@ -195,7 +285,11 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     setAvailable(value) {
       if (available === value) return;
       available = value;
-      if (!available) focusedPlanet = undefined;
+      if (!available) {
+        focusedPlanet = undefined;
+        inspectedSystem = undefined;
+        updateControls();
+      }
       refreshVisibility();
     },
     toggle,
@@ -204,9 +298,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
       updateTooltip();
     },
     selectMarkerAt(x, y) {
-      const marker = markerAt({ x, y });
-      if (marker?.system) setMode("location");
-      return marker?.id;
+      return markerAt({ x, y })?.id;
     },
   };
 }
@@ -245,7 +337,7 @@ const galaxyStars = Array.from({ length: 165 }, (_, index) => {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, alpha: .12 + (index % 7) * .07 };
 });
 
-export function drawGalaxyMap(context, size, range) {
+export function drawGalaxyMap(context, size, range, systems, currentId, destinationId) {
   const center = size / 2;
   const extent = size / range;
   const haze = context.createRadialGradient(center, center, 0, center, center, Math.min(size, extent) * .55);
@@ -270,17 +362,76 @@ export function drawGalaxyMap(context, size, range) {
     context.fillRect(center + star.x * extent, center + star.y * extent, 1.2, 1.2);
   }
 
-  context.strokeStyle = "#89ecf7";
-  context.lineWidth = 1.3;
-  context.beginPath();
-  context.arc(center, center, 7, 0, 2 * Math.PI);
-  context.stroke();
-  context.fillStyle = "#e2fbff";
-  context.beginPath();
-  context.arc(center, center, 3, 0, 2 * Math.PI);
-  context.fill();
+  context.strokeStyle = "#8dbde877";
+  context.lineWidth = 1;
+  const positions = new Map(systems.map(({ id, mapX, mapY }) =>
+    [id, { x: center + mapX * extent, y: center + mapY * extent }]));
+  for (const { mapX, mapY } of systems.slice(1)) {
+    context.beginPath();
+    context.moveTo(center, center);
+    context.lineTo(center + mapX * extent, center + mapY * extent);
+    context.stroke();
+  }
+  const route = destinationId && positions.has(destinationId) ? systemRoute(currentId, destinationId) : [];
+  if (route.length) {
+    context.save();
+    context.strokeStyle = "#ffe486";
+    context.shadowColor = "#ffbd59";
+    context.shadowBlur = 9;
+    context.lineWidth = 2.5;
+    context.lineJoin = "round";
+    context.beginPath();
+    const start = positions.get(route[0]);
+    context.moveTo(start.x, start.y);
+    for (const id of route.slice(1)) {
+      const point = positions.get(id);
+      context.lineTo(point.x, point.y);
+    }
+    context.stroke();
+    context.restore();
+  }
   context.font = "600 11px system-ui";
   context.textAlign = "center";
-  context.fillText(SYSTEM_LABEL, center, center + 24);
-  return [{ x: center, y: center, radius: 14, label: SYSTEM_LABEL, system: true }];
+  return systems.map(({ id, label, kind, fieldId, description }) => {
+    const { x, y } = positions.get(id);
+    const current = id === currentId;
+    const destination = !current && id === destinationId;
+    const pirate = kind === "pirate";
+    const color = pirate ? PIRATE_MARKER_COLOR : fieldId ? MINING_MARKER_COLOR : SOLAR_MARKER_COLOR;
+    context.strokeStyle = color;
+    context.lineWidth = current ? 2 : 1.2;
+    context.beginPath();
+    const radius = current ? 8 : 6;
+    if (pirate) {
+      context.moveTo(x, y - radius);
+      context.lineTo(x + radius, y + radius * .7);
+      context.lineTo(x - radius, y + radius * .7);
+      context.closePath();
+    } else if (fieldId) {
+      context.moveTo(x, y - radius);
+      context.lineTo(x + radius, y);
+      context.lineTo(x, y + radius);
+      context.lineTo(x - radius, y);
+      context.closePath();
+    } else {
+      context.arc(x, y, radius, 0, 2 * Math.PI);
+    }
+    context.stroke();
+    if (destination) {
+      context.strokeStyle = "#ffe486";
+      context.beginPath();
+      context.arc(x, y, 11, 0, 2 * Math.PI);
+      context.stroke();
+    }
+    context.fillStyle = color;
+    context.beginPath();
+    context.arc(x, y, 3, 0, 2 * Math.PI);
+    context.fill();
+    context.fillText(label, x, y + 21);
+    const viaLumena = id !== "lumena" && currentId !== "lumena";
+    const hint = current ? "Вы здесь" : `Курс ${viaLumena ? "через Люмену" : "к вратам"}`;
+    return { x, y, radius: 14, id, name: label, current,
+      captionWidth: context.measureText(label).width + 8,
+      label: [label, description, hint].filter(Boolean).join(" · ") };
+  });
 }

@@ -1,7 +1,6 @@
-import { SUN_HEAT_RADIUS, sunPosition } from "./world.js";
+import { solarSystems } from "./world.js";
 import { advanceFlight, estimateRouteSeconds } from "./flight.js";
 
-const CLEARANCE = SUN_HEAT_RADIUS + 48;
 const FULL_TURN = 2 * Math.PI;
 const ARC_STEP = Math.PI / 15;
 
@@ -26,30 +25,44 @@ function closestDistance(start, end, center) {
 
 export function advanceSafeFlight(ship, waypoint, seconds, worldSize) {
   const start = { x: ship.x, y: ship.y };
-  const sun = sunPosition(worldSize);
-  const distance = Math.hypot(start.x - sun.x, start.y - sun.y);
   const arrived = advanceFlight(ship, waypoint, seconds, worldSize);
-  const limit = Math.min(distance, SUN_HEAT_RADIUS);
-  if (closestDistance(start, ship, sun) >= limit - 1e-6) return arrived;
+  const blocked = solarSystems(worldSize).some((star) => {
+    const distance = Math.hypot(start.x - star.x, start.y - star.y);
+    return closestDistance(start, ship, star) < Math.min(distance, star.heatRadius) - 1e-6;
+  });
+  if (!blocked) return arrived;
   Object.assign(ship, start);
   return false;
 }
 
 export function planFlight(start, destination, worldSize, direct = false) {
   if (direct) return [destination];
-  const sun = sunPosition(worldSize);
+  let route = [destination];
+  for (const star of solarSystems(worldSize)) {
+    let previous = start;
+    route = route.flatMap((point) => {
+      const segment = planAroundStar(previous, point, star);
+      previous = segment.at(-1);
+      return segment;
+    });
+  }
+  return route;
+}
+
+function planAroundStar(start, destination, sun) {
+  const clearance = sun.heatRadius + 48;
   const startDistance = Math.hypot(start.x - sun.x, start.y - sun.y);
   const endDistance = Math.hypot(destination.x - sun.x, destination.y - sun.y);
-  if (endDistance >= CLEARANCE && closestDistance(start, destination, sun) >= CLEARANCE) return [destination];
+  if (endDistance >= clearance && closestDistance(start, destination, sun) >= clearance) return [destination];
 
   const startAngle = Math.atan2(start.y - sun.y, start.x - sun.x);
   const endAngle = endDistance ? Math.atan2(destination.y - sun.y, destination.x - sun.x) : startAngle;
   const pointAt = (angle) => ({
-    x: sun.x + CLEARANCE * Math.cos(angle),
-    y: sun.y + CLEARANCE * Math.sin(angle),
+    x: sun.x + clearance * Math.cos(angle),
+    y: sun.y + clearance * Math.sin(angle),
   });
-  const startOffset = Math.acos(CLEARANCE / Math.max(CLEARANCE, startDistance));
-  const endOffset = Math.acos(CLEARANCE / Math.max(CLEARANCE, endDistance));
+  const startOffset = Math.acos(clearance / Math.max(clearance, startDistance));
+  const endOffset = Math.acos(clearance / Math.max(clearance, endDistance));
   const cw = (endAngle - endOffset - startAngle - startOffset + 2 * FULL_TURN) % FULL_TURN;
   const ccw = (startAngle - startOffset - endAngle - endOffset + 2 * FULL_TURN) % FULL_TURN;
   const direction = cw <= ccw + 1e-6 ? 1 : -1;
@@ -62,6 +75,6 @@ export function planFlight(start, destination, worldSize, direct = false) {
     const previous = route.at(-1) ?? start;
     if (Math.hypot(point.x - previous.x, point.y - previous.y) > 0.08) route.push(point);
   }
-  if (endDistance > CLEARANCE || !route.length) route.push(endDistance >= CLEARANCE ? destination : pointAt(endAngle));
+  if (endDistance > clearance || !route.length) route.push(endDistance >= clearance ? destination : pointAt(endAngle));
   return route;
 }

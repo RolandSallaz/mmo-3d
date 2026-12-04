@@ -350,6 +350,54 @@ main {
     linear-gradient(#553640, #c28b70 54%, #e3aa73 74%);
 }
 
+[data-remote-planet="planet:nival:0"] {
+  --atmosphere: #b9f3fb;
+  --sky-horizon: #537ba2;
+  --sky-top: #132d4a;
+  --ground-light: #8fc4d5;
+  --ground-dark: #365979;
+}
+
+[data-remote-planet="planet:nival:1"] {
+  --atmosphere: #d4cbfe;
+  --sky-horizon: #777cbd;
+  --sky-top: #22244c;
+  --ground-light: #8c93c8;
+  --ground-dark: #36365b;
+}
+
+[data-remote-planet="planet:saffron:0"] {
+  --atmosphere: #ffd79d;
+  --sky-horizon: #c58053;
+  --sky-top: #50243a;
+  --ground-light: #c68558;
+  --ground-dark: #713b31;
+}
+
+[data-remote-planet="planet:saffron:1"] {
+  --atmosphere: #f7c1aa;
+  --sky-horizon: #a96277;
+  --sky-top: #391f3e;
+  --ground-light: #b97183;
+  --ground-dark: #573447;
+}
+
+#landing-transition[data-remote-planet^="planet:"] {
+  background: radial-gradient(ellipse at 50% 44%, var(--atmosphere), var(--sky-horizon) 48%, var(--sky-top) 86%);
+}
+
+[data-remote-planet^="planet:"] .planet-surface-scene {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  background:
+    radial-gradient(ellipse at 20% 110%, var(--ground-dark) 0 36%, transparent 37%),
+    radial-gradient(ellipse at 80% 105%, var(--ground-light) 0 35%, transparent 36%),
+    radial-gradient(ellipse at 48% 120%, var(--sky-horizon) 0 51%, transparent 52%),
+    linear-gradient(var(--sky-top), var(--sky-horizon) 54%, var(--atmosphere) 80%);
+}
+
 #planet-surface:not([hidden]) {
   display: grid;
   place-items: center;
@@ -824,6 +872,8 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-map-
   background: transparent;
 }
 
+.map-window[data-map-inspecting] .map-canvas { cursor: default; }
+
 .map-tooltip {
   position: absolute;
   z-index: 1;
@@ -838,6 +888,37 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-map-
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+
+.map-context-menu {
+  position: absolute;
+  z-index: 2;
+  min-width: 7.5rem;
+  padding: 3px;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  box-shadow: 0 6px 16px #0009;
+}
+
+.map-context-menu button {
+  display: block;
+  width: 100%;
+  padding: .4rem .55rem;
+  border: 0;
+  background: transparent;
+  color: var(--console-text);
+  text-align: left;
+  font: inherit;
+  font-size: .78rem;
+  cursor: pointer;
+}
+
+.map-context-menu button:hover:not(:disabled),
+.map-context-menu button:focus-visible {
+  background: var(--console-hover);
+}
+
+.map-context-menu button:disabled { opacity: .45; cursor: default; }
 
 .map-resize {
   position: absolute;

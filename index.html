@@ -248,6 +248,10 @@
         <div class="minimap-view">
           <canvas id="world-map" class="map-canvas" width="450" height="450" aria-label="Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс"></canvas>
           <span class="map-tooltip" role="tooltip" hidden></span>
+          <div class="map-context-menu" role="group" aria-label="Действия для системы" hidden>
+            <button type="button" data-galaxy-action="route">Маршрут</button>
+            <button type="button" data-galaxy-action="inspect">Осмотреть</button>
+          </div>
         </div>
         <button data-map-resize class="map-resize" type="button" aria-label="Изменить размер карты" title="Потяните за угол или используйте стрелки"></button>
       </aside>

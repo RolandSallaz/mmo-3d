@@ -75,6 +75,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   const hangarPanel = dialog.querySelector("#dock-hangar");
   let activeTab = 0;
   let dockDestination;
+  let dockName;
   const fleet = dialog.querySelector("#hangar-fleet");
   const shipList = dialog.querySelector("#hangar-ships");
   const credits = dialog.querySelector("#inventory-credits");
@@ -647,6 +648,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     const quests = panel === questPanel;
     const atStation = destination === "freight-station";
     dialogTitle.textContent = atStation ? "Грузовая станция Люмены"
+      : dockName ? `Космопорт · ${dockName}`
       : destination === "arid" ? "Космопорт Арида"
       : services ? "Космопорт Люмены" : quests ? "Журнал квестов" : "Корабль";
     dockTabs.hidden = !services;
@@ -707,17 +709,20 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       itemMenu.hidden = false;
       showSelection();
     },
-    openServices(destination) {
+    openServices(destination, name) {
       dockDestination = destination;
+      dockName = name;
       openDialog(destination);
     },
     close() {
       dockDestination = undefined;
+      dockName = undefined;
       dialog.close();
     },
     bind(nextRoom) {
       room = nextRoom;
       dockDestination = undefined;
+      dockName = undefined;
       tools.hidden = true;
       dialog.close();
       stopShipPreview();

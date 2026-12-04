@@ -14,8 +14,9 @@ import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { advanceFlight, estimateRouteSeconds, getShipSpeed, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import {
-  ASTEROID_FIELD_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, WORLD_SIZE,
-  desertPlanetPosition, freightStationPosition, frontierPositions, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS, meteoritePosition, planetPosition, sunPosition,
+  ASTEROID_FIELD_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
+  desertPlanetPosition, freightStationPosition, jumpGateCapture, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS,
+  meteoritePosition, miningSystems, planetPosition, remotePlanets, solarSystems, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 
 import {
@@ -29,8 +30,10 @@ import {
 
 const SUN = sunPosition(WORLD_SIZE);
 const METEORITE_CENTER = meteoritePosition(WORLD_SIZE);
-const FRONTIER = frontierPositions(WORLD_SIZE);
 const GATES = jumpGates(WORLD_SIZE);
+const GATES_BY_ID = new Map(GATES.map((gate) => [gate.id, gate]));
+const STARS = solarSystems(WORLD_SIZE);
+const SYSTEMS = travelSystems(WORLD_SIZE);
 const SOLAR_DAMAGE = 6;
 const SOLAR_DAMAGE_INTERVAL = 500;
 const orbitStartedAt = performance.now();
@@ -63,24 +66,43 @@ const SlimeCharge = schema({ x: "float32", y: "float32", heading: "float32", ori
 const SpaceLoot = schema({ x: "float32", y: "float32", item: "string" });
 const WorldState = schema({ size: "uint32", players: { map: Player }, pirate: PirateShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32", slimeCharges: { map: SlimeCharge }, spaceLoot: { map: SpaceLoot }, wildNoctils: { map: Noctil } });
 const METEORITE_COUNT = 4;
+const ASTEROID_FIELDS = miningSystems(WORLD_SIZE);
+const FIELD_ASTEROID_SPAWNS = ASTEROID_FIELDS.flatMap((field) => {
+  const count = field.asteroids ?? FIELD_ASTEROID_COUNT;
+  return Array.from({ length: count }, (_, index) => ({
+    field, slot: Math.floor(index * FIELD_ASTEROID_COUNT / count),
+  }));
+});
+const FIELD_NOCTIL_SPAWNS = ASTEROID_FIELDS.flatMap((field) =>
+  Array.from({ length: field.noctils }, (_, slot) => ({ field, slot })));
 const FIELD_BUMP_COOLDOWN_MS = 950;
-let navigateAsteroidField = createAsteroidNavigator([]);
+let fieldNavigators = new Map();
 let advanceFieldFlight = createFieldFlight([]);
 const GATE_EXIT_CLEARANCE = JUMP_GATE_RADIUS * .75;
 const GATE_APPROACH_DISTANCE = 100;
 
 function prepareFlight(start, route, direct = false) {
-  const fieldFlight = !direct && routeCrossesField(start, route, FRONTIER.field, ASTEROID_FIELD_RADIUS + 100);
-  return { route: fieldFlight ? navigateAsteroidField(start, route) : route, fieldFlight };
+  const fields = direct ? [] : ASTEROID_FIELDS.filter((field) => routeCrossesField(start, route, field, field.radius + 100));
+  for (const field of fields) route = fieldNavigators.get(field)(start, route);
+  return { route, fieldFlight: fields.length > 0 };
 }
 
 function gatePoint(gate, offset) {
   return { x: gate.x + gate.exitX * offset, y: gate.y + gate.exitY * offset };
 }
 
+function alignForGateTransit(ship, through, seconds) {
+  const heading = Math.atan2(through.x - ship.x, ship.y - through.y);
+  const turn = Math.atan2(Math.sin(heading - ship.heading), Math.cos(heading - ship.heading));
+  const limit = engineModel(ship.engineModel).turnSpeed * seconds;
+  if (Math.abs(turn) <= limit) return true;
+  ship.heading += Math.sign(turn) * limit;
+  return false;
+}
+
 function crossesGate(start, route) {
   for (const point of route) {
-    if (GATES.some((gate) => jumpGateCrossing(gate, start, point))) return true;
+    if (GATES.some((gate) => jumpGateCapture(gate, start, point))) return true;
     start = point;
   }
   return false;
@@ -92,7 +114,7 @@ function shortestPointFlight(start, destination, flight) {
     ? estimateRouteSeconds(start, flight.route) : Infinity;
   const speed = getShipSpeed(start.model, engineModel(start.engineModel).speed, start.secondaryEngineModel);
   for (const gate of GATES) {
-    const exit = GATES.find((other) => other !== gate);
+    const exit = GATES_BY_ID.get(gate.exitId);
     if (Math.hypot(gate.x - start.x, gate.y - start.y) / speed >= bestSeconds) continue;
     for (const side of [1, -1]) {
       const entry = gatePoint(gate, side * GATE_APPROACH_DISTANCE);
@@ -122,7 +144,6 @@ function sendFlightRoute(client, { route, jump }) {
   client?.send("flight:route", jump ? [...route, jump.exitStart, ...jump.onward.route] : route);
 }
 
-const WILD_NOCTIL_COUNT = 12;
 const NOCTIL_HP = 10;
 const NOCTIL_RESPAWN_MS = 30_000;
 const METEORITE_RESPAWN_MS = 120_000;
@@ -199,10 +220,11 @@ class WorldRoom extends Room {
 
   onCreate() {
     this.updateOrbit(performance.now());
-    for (let index = 0; index < METEORITE_COUNT + FIELD_ASTEROID_COUNT; index++) {
-      this.spawnMeteorite(String(index));
+    for (let index = 0; index < METEORITE_COUNT + FIELD_ASTEROID_SPAWNS.length; index++) {
+      this.spawnMeteorite(String(index), false);
     }
-    for (let index = 0; index < WILD_NOCTIL_COUNT; index++) this.spawnWildNoctil(String(index));
+    this.updateFieldNavigation();
+    for (let index = 0; index < FIELD_NOCTIL_SPAWNS.length; index++) this.spawnWildNoctil(String(index));
     this.onMessage("chat:send", (client, message) => {
       const player = this.state.players.get(client.sessionId);
       if (!player?.online || typeof message !== "string" || message.length > CHAT_MESSAGE_LIMIT) return;
@@ -277,12 +299,21 @@ class WorldRoom extends Room {
     });
     this.onMessage("gate:approach", (client, gateId) => {
       const player = this.state.players.get(client.sessionId);
-      const gate = GATES.find(({ id }) => id === gateId);
+      const gate = GATES_BY_ID.get(gateId);
       if (!gate || !player?.online || !player.hp || (player.landing && player.landing !== "approach")) return;
-      const entry = gatePoint(gate, GATE_APPROACH_DISTANCE);
-      const approach = planFlight(player, entry, WORLD_SIZE);
-      approach.push({ x: gate.x - gate.exitX * 18, y: gate.y - gate.exitY * 18 });
-      this.setFlightDestination(client, player, entry, false, { route: approach });
+      this.approachJumpGate(client, player, gate);
+    });
+    this.onMessage("system:travel", (client, systemId) => {
+      const player = this.state.players.get(client.sessionId);
+      if (!player?.online || !player.hp || (player.landing && player.landing !== "approach")) return;
+      if (!SYSTEMS.some(({ id }) => id === systemId)) return;
+      const distance = (system) => Math.hypot(system.x - player.x, system.y - player.y);
+      const current = SYSTEMS.reduce((nearest, system) => distance(system) < distance(nearest) ? system : nearest).id;
+      const [from, via, to] = systemRoute(current, systemId);
+      if (!via) return;
+      const firstGate = GATES_BY_ID.get(`gate:${from}:${via}`);
+      const nextGate = to ? GATES_BY_ID.get(`gate:${via}:${to}`) : undefined;
+      this.approachJumpGate(client, player, firstGate, nextGate);
     });
     this.onMessage("attack", (client, targetId) => {
       const player = this.state.players.get(client.sessionId);
@@ -330,9 +361,15 @@ class WorldRoom extends Room {
     this.onMessage("planet:land", (client) => beginApproach(client, "planet"));
     this.onMessage("station:dock", (client) => beginApproach(client, "freight-station"));
     this.onMessage("arid:land", (client) => beginApproach(client, "arid"));
+    this.onMessage("remote-planet:land", (client, id) => {
+      if (this.remotePlanets.has(id)) beginApproach(client, id);
+    });
     this.onMessage("planet:launch", (client) => launch(client, "planet"));
     this.onMessage("station:launch", (client) => launch(client, "freight-station"));
     this.onMessage("arid:launch", (client) => launch(client, "arid"));
+    this.onMessage("remote-planet:launch", (client, id) => {
+      if (this.remotePlanets.has(id)) return launch(client, id);
+    });
 
     this.setSimulationInterval((deltaMs) => {
       const previousPositions = new Map();
@@ -341,6 +378,7 @@ class WorldRoom extends Room {
       }
       const previousPlanet = this.planet;
       const previousDesert = this.desertPlanet;
+      const previousRemotePlanets = this.remotePlanets;
       const seconds = Math.min(deltaMs, 100) / 1000;
       this.pirateAngle = (this.pirateAngle + PIRATE_ORBIT_SPEED * seconds) % (2 * Math.PI);
       const now = performance.now();
@@ -363,6 +401,7 @@ class WorldRoom extends Room {
             continue;
           }
         }
+        if (flight.gateTrip && route.length === 1 && !alignForGateTransit(player, route[0], seconds)) continue;
         const fly = direct ? advanceFlight : fieldFlight ? advanceFieldFlight : advanceSafeFlight;
         if (fly(player, route[0], seconds, WORLD_SIZE)) {
           route.shift();
@@ -389,7 +428,7 @@ class WorldRoom extends Room {
           this.updateAttack(client, player, now);
         }
       }
-      this.updateMeteorites(seconds, now, previousPositions, previousPlanet, previousDesert);
+      this.updateMeteorites(seconds, now, previousPositions, previousPlanet, previousDesert, previousRemotePlanets);
       for (const [id, readyAt] of this.wildRespawns) {
         if (now < readyAt) continue;
         this.wildRespawns.delete(id);
@@ -404,24 +443,37 @@ class WorldRoom extends Room {
     }, FLIGHT_TICK_MS);
   }
 
+  approachJumpGate(client, player, gate, nextGate) {
+    const depth = (player.x - gate.x) * gate.exitX + (player.y - gate.y) * gate.exitY;
+    const side = depth < 0 ? -1 : 1;
+    const entry = gatePoint(gate, side * GATE_APPROACH_DISTANCE);
+    const route = [...planFlight(player, entry, WORLD_SIZE), gatePoint(gate, -side * 48)];
+    this.setFlightDestination(client, player, entry, false, { route, gateTrip: { gateId: gate.id, nextGate } });
+  }
+
   crossJumpGate(client, player, previousPositions) {
     const start = previousPositions.get(player);
     for (const gate of GATES) {
-      const crossing = jumpGateCrossing(gate, start, player);
+      const crossing = jumpGateCapture(gate, start, player);
       if (!crossing) continue;
       const { lateral, side } = crossing;
-      const exit = GATES.find((option) => option !== gate);
+      const exit = GATES_BY_ID.get(gate.exitId);
       const exitX = exit.exitX * side;
       const exitY = exit.exitY * side;
       const clearance = GATE_EXIT_CLEARANCE;
       const approach = this.approaches.get(client.sessionId);
-      const jump = (approach ?? this.destinations.get(client.sessionId))?.jump;
+      const flight = approach ?? this.destinations.get(client.sessionId);
+      const jump = flight?.jump;
       player.x = exit.x + exitX * clearance - exit.exitY * lateral;
       player.y = exit.y + exitY * clearance + exit.exitX * lateral;
       player.heading = Math.atan2(exitX, -exitY);
       player.attackTarget = "";
       previousPositions.set(player, { x: player.x, y: player.y });
       client.send("gate:jump", { sourceId: gate.id, x: player.x, y: player.y });
+      if (flight?.gateTrip?.gateId === gate.id && flight.gateTrip.nextGate) {
+        this.approachJumpGate(client, player, flight.gateTrip.nextGate);
+        break;
+      }
       if (jump?.sourceId === gate.id && jump.side === side) {
         if (approach) Object.assign(approach, jump.onward, { jump: undefined, refreshAt: 0 });
         else this.destinations.set(client.sessionId, jump.onward);
@@ -436,12 +488,12 @@ class WorldRoom extends Room {
     }
   }
 
-  setFlightDestination(client, player, destination, direct, { lootId, useGates, route = planFlight(player, destination, WORLD_SIZE, direct) } = {}) {
+  setFlightDestination(client, player, destination, direct, { lootId, useGates, gateTrip, route = planFlight(player, destination, WORLD_SIZE, direct) } = {}) {
     this.approaches.delete(client.sessionId);
     player.landing = "";
     player.dockTarget = "";
     const prepared = prepareFlight(player, route, direct);
-    const flight = { ...(useGates && !direct ? shortestPointFlight(player, destination, prepared) : prepared), direct, lootId };
+    const flight = { ...(useGates && !direct ? shortestPointFlight(player, destination, prepared) : prepared), direct, lootId, gateTrip };
     if (flight.route.length) this.destinations.set(client.sessionId, flight);
     else this.destinations.delete(client.sessionId);
     sendFlightRoute(client, flight);
@@ -506,16 +558,18 @@ class WorldRoom extends Room {
 
   spawnWildNoctil(id) {
     const index = Number(id);
-    const inner = index < 4;
-    const { x, y } = FRONTIER.field;
+    const { field, slot } = FIELD_NOCTIL_SPAWNS[index];
+    const inner = slot < Math.ceil(field.noctils / 3);
+    const { x, y } = field;
+    const spread = field.radius / ASTEROID_FIELD_RADIUS;
     const radius = 24;
     const neighbors = [...this.state.wildNoctils.values()].filter((other) => other.hp);
     for (let attempt = 0; attempt < 32; attempt++) {
       const direction = Math.random() * 2 * Math.PI;
-      const distance = (inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470);
+      const distance = spread * ((inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470));
       const px = x + Math.cos(direction) * distance;
       const py = y + Math.sin(direction) * distance;
-      if (Math.hypot(px - x, py - y) > ASTEROID_FIELD_RADIUS - 600) continue;
+      if (Math.hypot(px - x, py - y) > spread * (ASTEROID_FIELD_RADIUS - 600)) continue;
       if ([...this.state.meteorites.values()].some((rock) => Math.hypot(px - rock.x, py - rock.y) < rock.radius + radius + 15)) continue;
       if (neighbors.some((other) => Math.hypot(px - other.x, py - other.y) < 110)) continue;
       const noctil = new Noctil({ x: px, y: py, heading: direction, radius, hp: NOCTIL_HP, maxHp: NOCTIL_HP });
@@ -582,31 +636,36 @@ class WorldRoom extends Room {
     this.slimeTargets.set(id, { targetId, expiresAt: now + SLIME_LIFETIME_MS });
   }
 
-  spawnMeteorite(id) {
+  spawnMeteorite(id, updateNavigation = true) {
     const index = Number(id) - METEORITE_COUNT;
-    const field = index >= 0;
-    const rock = field ? this.findFieldAsteroidSpawn(index) : createMeteorite(METEORITE_CENTER);
+    const spawn = FIELD_ASTEROID_SPAWNS[index];
+    const rock = spawn ? this.findFieldAsteroidSpawn(spawn) : createMeteorite(METEORITE_CENTER);
     if (!rock) {
       this.meteoriteRespawns.set(id, performance.now() + 500);
       return;
     }
-    const maxHp = meteoriteStrength(rock.radius, field);
+    const maxHp = meteoriteStrength(rock.radius, Boolean(spawn));
     this.state.meteorites.set(id, new Meteorite({ ...rock, hp: maxHp, maxHp }));
-    if (field) this.updateFieldNavigation();
+    if (spawn && updateNavigation) this.updateFieldNavigation(spawn.field);
   }
 
-  updateFieldNavigation() {
-    const rocks = [...this.state.meteorites].filter(([id]) => Number(id) >= METEORITE_COUNT).map(([, rock]) => ({
-      x: rock.x, y: rock.y, radius: rock.radius,
-    }));
-    navigateAsteroidField = createAsteroidNavigator(rocks);
-    advanceFieldFlight = createFieldFlight(rocks);
+  updateFieldNavigation(changedField) {
+    const groups = new Map(ASTEROID_FIELDS.map((field) => [field, []]));
+    for (const [id, rock] of this.state.meteorites) {
+      const spawn = FIELD_ASTEROID_SPAWNS[Number(id) - METEORITE_COUNT];
+      if (spawn) groups.get(spawn.field).push({ x: rock.x, y: rock.y, radius: rock.radius });
+    }
+    for (const field of changedField ? [changedField] : ASTEROID_FIELDS) {
+      fieldNavigators.set(field, createAsteroidNavigator(groups.get(field)));
+    }
+    advanceFieldFlight = createFieldFlight([...groups.values()].flat());
   }
 
-  findFieldAsteroidSpawn(index) {
+  findFieldAsteroidSpawn({ field, slot }) {
     const neighbors = [...this.state.meteorites.values(), ...this.state.wildNoctils.values(), ...this.state.players.values()];
+    const spread = field.radius === ASTEROID_FIELD_RADIUS ? 1 : .98 * field.radius / ASTEROID_FIELD_RADIUS;
     for (let attempt = 0; attempt < 32; attempt++) {
-      const rock = createFieldAsteroid(FRONTIER.field, index);
+      const rock = createFieldAsteroid(field, slot, Math.random, spread);
       if (neighbors.every(other => !other.hp || Math.hypot(rock.x - other.x, rock.y - other.y) >= rock.radius + (other.radius ?? 21) + 25)) {
         return rock;
       }
@@ -616,7 +675,8 @@ class WorldRoom extends Room {
   breakMeteorite(id, rock, x, y, now, surface = false) {
     rock.hp = 0;
     this.state.meteorites.delete(id);
-    if (Number(id) >= METEORITE_COUNT) this.updateFieldNavigation();
+    const spawn = FIELD_ASTEROID_SPAWNS[Number(id) - METEORITE_COUNT];
+    if (spawn) this.updateFieldNavigation(spawn.field);
     this.meteoriteTurns.delete(id);
     this.meteoriteRespawns.set(id, now + METEORITE_RESPAWN_MS);
     this.broadcast("meteorite:impact", {
@@ -624,7 +684,7 @@ class WorldRoom extends Room {
     });
   }
 
-  updateMeteorites(seconds, now, previousPositions, previousPlanet, previousDesert) {
+  updateMeteorites(seconds, now, previousPositions, previousPlanet, previousDesert, previousRemotePlanets) {
     const targets = [
       { ...this.planet, previous: previousPlanet, radius: PLANET_RADIUS, surface: true },
       { ...this.desertPlanet, previous: previousDesert, radius: DESERT_PLANET_RADIUS, surface: true },
@@ -634,6 +694,7 @@ class WorldRoom extends Room {
         radius: FREIGHT_STATION_RADIUS,
         surface: true,
       },
+      ...Array.from(this.remotePlanets, ([id, body]) => ({ ...body, previous: previousRemotePlanets.get(id), surface: true })),
     ];
     const addShip = (ship, id) => {
       if (!ship?.hp || ship.online === false || ship.landing === "landing" || ship.landing === "landed") return;
@@ -645,7 +706,7 @@ class WorldRoom extends Room {
     const fieldShips = [];
     for (const target of targets) {
       if (!target.ship) continue;
-      if (Math.hypot(target.x - FRONTIER.field.x, target.y - FRONTIER.field.y) > ASTEROID_FIELD_RADIUS + 180) {
+      if (!ASTEROID_FIELDS.some((field) => Math.hypot(target.x - field.x, target.y - field.y) <= field.radius + 180)) {
         this.fieldContacts.delete(target.ship);
         continue;
       }
@@ -702,6 +763,8 @@ class WorldRoom extends Room {
   }
 
   dockPosition(target) {
+    const remote = this.remotePlanets.get(target);
+    if (remote) return { x: remote.x, y: remote.y };
     if (target === "arid") return this.desertPlanet;
     return target === "freight-station" ? freightStationPosition(this.planet, SUN) : this.planet;
   }
@@ -709,13 +772,15 @@ class WorldRoom extends Room {
   advanceLaunch(player, now) {
     const atStation = player.dockTarget === "freight-station";
     const dock = this.dockPosition(player.dockTarget);
-    const dx = dock.x - SUN.x;
-    const dy = dock.y - SUN.y;
+    const remote = this.remotePlanets.get(player.dockTarget);
+    const sun = remote?.system ?? SUN;
+    const dx = dock.x - sun.x;
+    const dy = dock.y - sun.y;
     const distance = Math.hypot(dx, dy);
     const progress = Math.min(1, (now - this.launchStartedAt.get(player)) / LAUNCH_MS);
-    const planetRadius = player.dockTarget === "arid" ? DESERT_PLANET_RADIUS : PLANET_RADIUS;
+    const planetRadius = remote?.radius ?? (player.dockTarget === "arid" ? DESERT_PLANET_RADIUS : PLANET_RADIUS);
     const launchPoint = atStation ? FREIGHT_STATION_RADIUS : planetRadius * 0.42;
-    const clearance = atStation ? FREIGHT_STATION_RADIUS + 42 : 190;
+    const clearance = atStation ? FREIGHT_STATION_RADIUS + 42 : Math.max(190, planetRadius + 42);
     const offset = launchPoint + (clearance - launchPoint) * progress ** 1.25;
     player.x = dock.x + dx * offset / distance;
     player.y = dock.y + dy * offset / distance;
@@ -741,7 +806,6 @@ class WorldRoom extends Room {
         if (player.landing !== "landing" || this.state.players.get(client.sessionId) !== player) return;
         player.landing = "landed";
         const pilot = this.pilots.get(player);
-        if (pilot.lastBase === player.dockTarget) return;
         pilot.lastBase = player.dockTarget;
         void saveLastBase(pilot.characterId, pilot.lastBase).catch((error) => {
           console.error("Last base:", error.message);
@@ -768,6 +832,7 @@ class WorldRoom extends Room {
     this.state.orbitSeconds = Math.floor(elapsed / 1000);
     this.planet = planetPosition(WORLD_SIZE, elapsed);
     this.desertPlanet = desertPlanetPosition(WORLD_SIZE, elapsed);
+    this.remotePlanets = new Map(remotePlanets(WORLD_SIZE, elapsed).map((body) => [body.id, body]));
     if (this.state.pirate) placePirate(this.state.pirate, this.pirateAngle, this.planet);
   }
 
@@ -868,7 +933,7 @@ class WorldRoom extends Room {
   }
 
   applySolarDamage(ship, client, now) {
-    if (Math.hypot(ship.x - SUN.x, ship.y - SUN.y) >= SUN_HEAT_RADIUS ||
+    if (!STARS.some((star) => Math.hypot(ship.x - star.x, ship.y - star.y) < star.heatRadius) ||
         now < (this.solarDamageAt.get(ship) ?? 0)) return false;
     this.solarDamageAt.set(ship, now + SOLAR_DAMAGE_INTERVAL);
     client.send("solar:hit");
@@ -913,7 +978,8 @@ class WorldRoom extends Room {
         if (client && activeLoadouts.get(client.auth.characterId)?.needsFieldAsteroid) {
           void this.sendInventory(client, () => saveQuestAsteroid(client.auth.characterId));
         }
-        this.spawnSpaceLoot(ship.x, ship.y, rollAsteroidLoot(), now);
+        const spawn = FIELD_ASTEROID_SPAWNS[Number(meteoriteId) - METEORITE_COUNT];
+        this.spawnSpaceLoot(ship.x, ship.y, rollAsteroidLoot(spawn.field.loot), now);
       }
       this.breakMeteorite(meteoriteId, ship, ship.x, ship.y, now);
       return true;
@@ -990,7 +1056,7 @@ class WorldRoom extends Room {
 
   onJoin(client, _options, auth) {
     const { nickname, characterId, shipModel, lastBase, flightPosition } = auth;
-    const dockTarget = lastBase === "freight-station" || lastBase === "arid" ? lastBase : "planet";
+    const dockTarget = lastBase === "freight-station" || lastBase === "arid" || this.remotePlanets.has(lastBase) ? lastBase : "planet";
     const hp = shipModel === STARTER_HULL ? STARTER_HP : SCOUT_HP;
     const inFlight = flightPosition && [flightPosition.x, flightPosition.y, flightPosition.heading].every(Number.isFinite);
     const spawn = inFlight ? flightPosition : { ...this.dockPosition(dockTarget), heading: 0 };

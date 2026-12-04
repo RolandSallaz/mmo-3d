@@ -38,19 +38,26 @@ export async function loadCharacter(characterId, nickname) {
   return { nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
 }
 
-export function saveFlightPosition(characterId, position) {
+function queuePositionSave(characterId, write) {
   const previous = pendingPositionSaves.get(characterId) ?? Promise.resolve();
-  const save = previous.catch(() => {}).then(() => pool.query(
-    "UPDATE player_inventory SET flight_position = $2 WHERE character_id = $1", [characterId, position],
-  )).finally(() => {
+  const save = previous.catch(() => {}).then(write).finally(() => {
     if (pendingPositionSaves.get(characterId) === save) pendingPositionSaves.delete(characterId);
   });
   pendingPositionSaves.set(characterId, save);
   return save;
 }
 
-export async function saveLastBase(characterId, base) {
-  await pool.query("UPDATE player_inventory SET last_base = $2 WHERE character_id = $1", [characterId, base]);
+export function saveFlightPosition(characterId, position) {
+  return queuePositionSave(characterId, () => pool.query(
+    "UPDATE player_inventory SET flight_position = $2 WHERE character_id = $1", [characterId, position],
+  ));
+}
+
+export function saveLastBase(characterId, base) {
+  return queuePositionSave(characterId, () => pool.query(
+    "UPDATE player_inventory SET last_base = $2, flight_position = NULL WHERE character_id = $1",
+    [characterId, base],
+  ));
 }
 
 function inventorySnapshot(inventory, revision) {

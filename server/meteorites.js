@@ -32,7 +32,7 @@ export function createMeteorite(center, random = Math.random) {
   };
 }
 
-export function createFieldAsteroid(center, index, random = Math.random) {
+export function createFieldAsteroid(center, index, random = Math.random, spread = 1) {
   let slot = index;
   const ring = FIELD_RINGS.find(({ count }) => {
     if (slot < count) return true;
@@ -40,7 +40,7 @@ export function createFieldAsteroid(center, index, random = Math.random) {
     return false;
   });
   const angle = random() * 2 * Math.PI;
-  const distance = ring.distance + 230 * (random() - .5);
+  const distance = spread * (ring.distance + 230 * (random() - .5));
   const size = (index * 17 % FIELD_ASTEROID_COUNT) / (FIELD_ASTEROID_COUNT - 1);
   const radius = MIN_FIELD_ASTEROID_RADIUS + size * (MAX_FIELD_ASTEROID_RADIUS - MIN_FIELD_ASTEROID_RADIUS);
   return {
@@ -50,13 +50,13 @@ export function createFieldAsteroid(center, index, random = Math.random) {
   };
 }
 
-export function rollAsteroidLoot(random = Math.random) {
-  const roll = random();
-  if (roll < .40) return "ironOre";
-  if (roll < .65) return "copperOre";
-  if (roll < .80) return "cobaltOre";
-  if (roll < .85) return "iridiumOre";
-  return "alloy";
+export function rollAsteroidLoot(table, random = Math.random) {
+  let roll = random() * table.reduce((sum, [, weight]) => sum + weight, 0);
+  for (const [item, weight] of table) {
+    if (roll < weight) return item;
+    roll -= weight;
+  }
+  return table.at(-1)[0];
 }
 
 export function meteoriteStrength(radius, field = false) {
