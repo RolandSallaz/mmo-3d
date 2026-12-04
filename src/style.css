@@ -719,21 +719,47 @@ main {
 .market-categories button:hover:not([aria-pressed="true"]) { border-color: var(--console-accent); }
 .market-content { overflow-y: auto; padding: 1rem clamp(.75rem, 3vw, 1.6rem); }
 #ore-market {
-  margin-top: .8rem;
+  margin-bottom: 1rem;
   padding: .55rem;
   border: 1px solid var(--console-edge);
   background: var(--console-control);
 }
 #ore-market summary { cursor: pointer; }
+#ore-trade-status { margin: .45rem 0; color: var(--console-accent); font-size: .82rem; }
+#ore-trade-status:empty { display: none; }
 #ore-market-quotes {
   display: grid;
-  gap: .35rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: .5rem;
   margin: .55rem 0 0;
   padding: 0;
   list-style: none;
   color: var(--console-muted);
   font-size: .8rem;
 }
+#ore-market-quotes li {
+  display: grid;
+  align-content: start;
+  gap: .32rem;
+  padding: .55rem;
+  border: 1px solid var(--console-edge);
+  background: var(--console-panel);
+}
+#ore-market-quotes strong { color: var(--console-text); }
+.ore-trade-controls { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .2rem; }
+.ore-trade-controls :is(input, button) {
+  min-height: 36px;
+  padding: .3rem .42rem;
+  color: var(--console-text);
+  background: var(--console-control);
+  border: 1px solid var(--console-edge);
+  border-radius: 3px;
+  font: inherit;
+}
+.ore-trade-controls input { width: 3.35rem; }
+.ore-trade-controls button:not(:disabled) { cursor: pointer; }
+.ore-trade-controls button:not(:disabled):hover { border-color: var(--console-accent); }
+.ore-trade-controls button:disabled { opacity: .55; }
 #planet-market-items {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -760,12 +786,6 @@ main {
 #planet-market-items strong { font-size: .88rem; }
 #planet-market-items small { margin-top: .18rem; color: var(--console-muted); font-size: .73rem; }
 .market-item-count { color: var(--console-text); font-variant-numeric: tabular-nums; font-size: .83rem; }
-.market-footer {
-  border-top: 1px solid var(--console-edge);
-  padding: .7rem clamp(.75rem, 3vw, 1.6rem);
-  color: var(--console-muted);
-  font-size: .76rem;
-}
 
 
 @media (max-height: 420px) {

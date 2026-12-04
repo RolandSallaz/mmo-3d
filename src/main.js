@@ -205,7 +205,10 @@ function currentPlanet(time) {
   return planetPosition(worldSize, orbitTime(time));
 }
 const chat = setupChat();
-const market = setupPlanetMarket(() => activeRoom?.send("inventory:get"));
+const market = setupPlanetMarket(
+  () => activeRoom?.send("inventory:get"),
+  (order) => activeRoom?.send("market:trade", order),
+);
 const quests = setupQuests(
   (type, message) => activeRoom?.send(type, message),
   (item, button) => inventoryPanel.inspectItem(item, button),
@@ -2057,6 +2060,12 @@ async function connect(nickname, reconnectionToken) {
     const saveToken = () => sessionStorage.setItem(sessionKey, room.reconnectionToken);
     saveToken();
     room.onReconnect(saveToken);
+    room.onReconnect(() => {
+      if (activeRoom === room) market.tradeResult("");
+    });
+    room.onMessage("market:result", ({ error }) => {
+      if (activeRoom === room) market.tradeResult(error);
+    });
     room.onMessage("laser:shots", (shots) => {
       if (activeRoom !== room) return;
       receiveLaserShots(laserEffects, shots, performance.now());
@@ -2312,6 +2321,7 @@ async function connect(nickname, reconnectionToken) {
       solarHitAt = -Infinity;
       damageNumbers.length = 0;
       inventoryPanel.bind(null);
+      market.reset();
       chat.bind(null);
       quests.setTrackerAvailable(false);
       quests.update(undefined);

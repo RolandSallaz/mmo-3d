@@ -216,6 +216,34 @@ export function completeMaterialsQuest(inventory) {
   return true;
 }
 
+export function tradeOre(inventory, { item, side, quantity }, total) {
+  const { cargo } = inventory;
+  const slots = cargo.flatMap((entry, slot) => entry === item ? [slot] : []);
+  const extras = inventory.cargoExtras?.[item] ?? 0;
+  if (side === "buy") {
+    if (inventory.credits < total) return "Недостаточно кредитов.";
+    if (!slots.length) {
+      const empty = cargo.indexOf(null);
+      if (empty < 0) return "В трюме нет свободной ячейки.";
+      cargo[empty] = item;
+    }
+    const addedExtras = quantity - Number(!slots.length);
+    if (addedExtras) {
+      inventory.cargoExtras ??= {};
+      inventory.cargoExtras[item] = extras + addedExtras;
+    }
+    inventory.credits -= total;
+  } else {
+    if (slots.length + extras < quantity) return "В трюме недостаточно этой руды.";
+    if (extras) {
+      if (quantity < extras) inventory.cargoExtras[item] -= quantity;
+      else delete inventory.cargoExtras[item];
+    }
+    for (const slot of slots.slice(0, Math.max(0, quantity - extras))) cargo[slot] = null;
+    inventory.credits += total;
+  }
+}
+
 export function unloadToStation(inventory) {
   const items = [...inventory.cargo, ...(inventory.storedCargo ?? []), ...Object.values(inventory.equipment)].filter(Boolean);
   if (!items.length) return false;

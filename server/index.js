@@ -12,6 +12,7 @@ import { engineModel, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../sha
 import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, SCOUT_HP, STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { TraderFleet } from "./trader-fleet.js";
+import { ORE_STOCK_LIMIT } from "../shared/ore-market.js";
 import { PirateFleet } from "./pirate-fleet.js";
 import { SecurityFleet } from "./security-fleet.js";
 import { advanceFlight, estimateRouteSeconds, getShipSpeed, FLIGHT_TICK_MS } from "../shared/flight.js";
@@ -29,7 +30,7 @@ import {
 } from "./inventory-store.js";
 
 import {
-  unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  tradeOre, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -291,6 +292,45 @@ class WorldRoom extends Room {
       }
     };
     this.onMessage("storage:unload", dockInventoryAction(null, unloadToStation));
+    this.onMessage("market:trade", async (client, order) => {
+      const reply = (error) => client.send("market:result", { error });
+      const { characterId } = client.auth;
+      const player = this.state.players.get(client.sessionId);
+      const loadout = activeLoadouts.get(characterId);
+      if (!player?.online || player.landing !== "landed" || !loadout || loadout.dockAction) {
+        reply("Дождитесь посадки и завершения предыдущей операции.");
+        return;
+      }
+      if (!order || !["buy", "sell"].includes(order.side) || typeof order.item !== "string" ||
+          !Number.isInteger(order.quantity) || order.quantity < 1 || order.quantity > ORE_STOCK_LIMIT ||
+          !Number.isInteger(order.total) || !Number.isInteger(order.revision)) {
+        reply("Проверьте количество и цену.");
+        return;
+      }
+      let inventory;
+      const action = this.traders.trade(player.dockTarget, order, async (total) => {
+        let error = "Трюм изменился. Проверьте остаток и повторите сделку.";
+        inventory = await updateQuest(characterId, order, (state) => {
+          error = tradeOre(state, order, total);
+          return !error;
+        });
+        return error;
+      });
+      loadout.dockAction = action;
+      try {
+        const error = await action;
+        if (inventory) {
+          updateLoadout(characterId, inventory);
+          client.send("inventory:state", inventory);
+        }
+        reply(error);
+      } catch (error) {
+        console.error("Market trade:", error.message);
+        reply("Биржа временно недоступна. Попробуйте ещё раз.");
+      } finally {
+        loadout.dockAction = undefined;
+      }
+    });
     this.onMessage("storage:withdraw", dockInventoryAction(null, (inventory, message) =>
       typeof message?.item === "string" && withdrawFromStation(inventory, message.item)));
     this.onMessage("quest:accept", dockInventoryAction("planet", acceptFirstDelivery));
@@ -355,7 +395,7 @@ class WorldRoom extends Room {
     };
     const launch = async (client, target) => {
       const dockAction = activeLoadouts.get(client.auth.characterId)?.dockAction;
-      if (dockAction) await dockAction;
+      if (dockAction) await dockAction.catch(() => {});
       const player = this.state.players.get(client.sessionId);
       if (!player?.online || player.landing !== "landed" || player.dockTarget !== target) return;
       this.launchShip(player, performance.now());

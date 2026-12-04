@@ -1,22 +1,13 @@
 import { COURIER_HULL, SCOUT_HP } from "../shared/inventory.js";
+import { ORE_VALUES, ORE_PRODUCTION as PORTS, ORE_STOCK_LIMIT as STOCK_LIMIT, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 
-const GOODS = { ironOre: 22, copperOre: 34, cobaltOre: 48, iridiumOre: 66 };
-const PORTS = {
-  planet: { ironOre: -2, copperOre: 4, cobaltOre: -2, iridiumOre: -1 },
-  arid: { ironOre: 5, copperOre: -2, cobaltOre: -2, iridiumOre: -2 },
-  "freight-station": { ironOre: -2, copperOre: -2, cobaltOre: 5, iridiumOre: 3 },
-};
 const CAPACITY = 8;
 const ECONOMY_INTERVAL = 15_000;
 const SERVICE_MS = 3_000;
 
-function quote(base, stock) {
-  const price = Math.round(base * (1.55 - stock / 100));
-  return { ask: price + 2, bid: price - 2 };
-}
-
 export class TraderFleet {
   pilots = new Map();
+  trading = new Set();
   nextEconomyAt = 0;
 
   constructor(state, createShip, createQuote, dockPosition, now) {
@@ -25,7 +16,7 @@ export class TraderFleet {
       for (const [item, rate] of Object.entries(production)) {
         const stock = rate > 0 ? 64 : 16;
         this.market.set(`${port}:${item}`, createQuote({
-          stock, ...quote(GOODS[item], stock), bought: 0, sold: 0,
+          stock, ...oreQuote(port, item, stock), bought: 0, sold: 0,
         }));
       }
     }
@@ -45,8 +36,29 @@ export class TraderFleet {
     this.nextEconomyAt = now + ECONOMY_INTERVAL;
   }
 
-  setStock(row, item, stock) {
-    Object.assign(row, { stock, ...quote(GOODS[item], stock) });
+  setStock(row, port, item, stock) {
+    Object.assign(row, { stock, ...oreQuote(port, item, stock) });
+  }
+
+  async trade(port, order, fill) {
+    const { item, side, quantity } = order;
+    const row = Object.hasOwn(ORE_VALUES, item) && this.market.get(`${port}:${item}`);
+    if (!row) return "На этой базе нет биржи для выбранного ресурса.";
+    if (this.trading.has(row)) return "По этому ресурсу уже проходит сделка. Попробуйте ещё раз.";
+    const buying = side === "buy";
+    if (quantity > (buying ? row.stock : STOCK_LIMIT - row.stock)) {
+      return buying ? "На бирже недостаточно руды." : "Склад биржи не вместит столько руды.";
+    }
+    const total = oreOrderTotal(port, item, row.stock, side, quantity);
+    if (order.total !== total) return "Цена изменилась. Проверьте новую котировку.";
+    this.trading.add(row);
+    try {
+      const error = await fill(total);
+      if (error) return error;
+      this.setStock(row, port, item, row.stock + (buying ? -quantity : quantity));
+    } finally {
+      this.trading.delete(row);
+    }
   }
 
   chooseDeal(pilot, position) {
@@ -56,12 +68,18 @@ export class TraderFleet {
       if (port === pilot.port) continue;
       const to = position(port);
       const duration = 12 + Math.hypot(to.x - from.x, to.y - from.y) / 80;
-      for (const item of Object.keys(GOODS)) {
+      for (const item of Object.keys(ORE_VALUES)) {
         const source = this.market.get(`${pilot.port}:${item}`);
         const destination = this.market.get(`${port}:${item}`);
-        const quantity = Math.min(CAPACITY, source.stock, 80 - destination.stock, Math.floor(pilot.credits / source.ask));
-        const score = quantity * (destination.bid - source.ask) / duration;
-        if (score > (best?.score ?? 0)) best = { port, item, quantity, score };
+        if (this.trading.has(source) || this.trading.has(destination)) continue;
+        const limit = Math.min(CAPACITY, source.stock, STOCK_LIMIT - destination.stock);
+        for (let quantity = 1; quantity <= limit; quantity++) {
+          const cost = oreOrderTotal(pilot.port, item, source.stock, "buy", quantity);
+          if (cost > pilot.credits) break;
+          const revenue = oreOrderTotal(port, item, destination.stock, "sell", quantity);
+          const score = (revenue - cost) / duration;
+          if (score > (best?.score ?? 0)) best = { port, item, quantity, score, cost };
+        }
       }
     }
     return best;
@@ -73,7 +91,7 @@ export class TraderFleet {
       for (const [port, production] of Object.entries(PORTS)) {
         for (const [item, rate] of Object.entries(production)) {
           const row = this.market.get(`${port}:${item}`);
-          this.setStock(row, item, Math.max(0, Math.min(80, row.stock + rate)));
+          if (!this.trading.has(row)) this.setStock(row, port, item, Math.max(0, Math.min(STOCK_LIMIT, row.stock + rate)));
         }
       }
     }
@@ -102,10 +120,11 @@ export class TraderFleet {
     ship.hp = ship.maxHp;
     if (cargo) {
       const row = this.market.get(`${port}:${cargo.item}`);
-      const quantity = Math.min(cargo.quantity, 80 - row.stock);
-      pilot.credits += quantity * row.bid;
+      if (this.trading.has(row)) return;
+      const quantity = Math.min(cargo.quantity, STOCK_LIMIT - row.stock);
+      pilot.credits += oreOrderTotal(port, cargo.item, row.stock, "sell", quantity);
       row.sold += quantity;
-      this.setStock(row, cargo.item, row.stock + quantity);
+      this.setStock(row, port, cargo.item, row.stock + quantity);
       cargo.quantity -= quantity;
       if (!cargo.quantity) pilot.cargo = undefined;
       pilot.readyAt = now + ECONOMY_INTERVAL;
@@ -115,9 +134,9 @@ export class TraderFleet {
     if (deal) {
       const { item, quantity } = deal;
       const source = this.market.get(`${port}:${item}`);
-      pilot.credits -= quantity * source.ask;
+      pilot.credits -= deal.cost;
       source.bought += quantity;
-      this.setStock(source, item, source.stock - quantity);
+      this.setStock(source, port, item, source.stock - quantity);
       pilot.cargo = { item, quantity };
     }
     const alternatives = Object.keys(PORTS).filter((target) => target !== port);

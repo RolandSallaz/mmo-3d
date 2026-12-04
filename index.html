@@ -53,10 +53,15 @@
         </div>
         <section id="planet-market" role="tabpanel" aria-labelledby="dock-tab-trade" hidden>
           <div class="planet-trade-actions" aria-label="Раздел торговли">
-            <button id="planet-buy" type="button" aria-pressed="true">Купить</button>
-            <button id="planet-sell" type="button" aria-pressed="false">Продать</button>
+            <button id="planet-buy" type="button" aria-pressed="true">Оборудование</button>
+            <button id="planet-sell" type="button" aria-pressed="false">Трюм</button>
           </div>
           <div class="market-content">
+            <details id="ore-market" open hidden>
+              <summary>Биржа руды</summary>
+              <p id="ore-trade-status" role="status"></p>
+              <ul id="ore-market-quotes"></ul>
+            </details>
             <div class="market-toolbar">
               <h4 id="planet-market-title"></h4>
             </div>
@@ -67,12 +72,7 @@
             </div>
             <p id="planet-market-status" role="status"></p>
             <ul id="planet-market-items"></ul>
-            <details id="ore-market" hidden>
-              <summary>Биржа руды</summary>
-              <ul id="ore-market-quotes"></ul>
-            </details>
           </div>
-          <footer class="market-footer">Сделки пока недоступны.</footer>
         </section>
         <section id="planet-quest-board" role="tabpanel" aria-labelledby="dock-tab-quests" hidden>
           <p id="quest-empty" role="status" hidden>Новых заданий пока нет.</p>
