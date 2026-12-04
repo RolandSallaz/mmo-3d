@@ -16,7 +16,8 @@ import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import {
   ASTEROID_FIELD_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
   desertPlanetPosition, freightStationPosition, jumpGateCapture, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS,
-  meteoritePosition, miningSystems, planetPosition, remotePlanets, solarSystems, sunPosition, systemRoute, travelSystems,
+  isStationDock, meteoritePosition, miningSystems, PIRATE_STATION_ID, pirateStationPosition, pirateSystem, planetPosition,
+  remotePlanets, solarSystems, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 
 import {
@@ -29,6 +30,8 @@ import {
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
+const PIRATE_HARBOR = pirateSystem(WORLD_SIZE);
+const PIRATE_STATION = pirateStationPosition(WORLD_SIZE);
 const METEORITE_CENTER = meteoritePosition(WORLD_SIZE);
 const GATES = jumpGates(WORLD_SIZE);
 const GATES_BY_ID = new Map(GATES.map((gate) => [gate.id, gate]));
@@ -80,6 +83,7 @@ let fieldNavigators = new Map();
 let advanceFieldFlight = createFieldFlight([]);
 const GATE_EXIT_CLEARANCE = JUMP_GATE_RADIUS * .75;
 const GATE_APPROACH_DISTANCE = 100;
+const GATE_RELEASE_DISTANCE = JUMP_GATE_RADIUS * 2.5;
 
 function prepareFlight(start, route, direct = false) {
   const fields = direct ? [] : ASTEROID_FIELDS.filter((field) => routeCrossesField(start, route, field, field.radius + 100));
@@ -200,6 +204,7 @@ class WorldRoom extends Room {
   approaches = new Map();
   pilots = new WeakMap();
   launchStartedAt = new WeakMap();
+  recentGateExits = new WeakMap();
   meteoriteRespawns = new Map();
   noctilBrains = new WeakMap();
   slimeTargets = new Map();
@@ -309,11 +314,10 @@ class WorldRoom extends Room {
       if (!SYSTEMS.some(({ id }) => id === systemId)) return;
       const distance = (system) => Math.hypot(system.x - player.x, system.y - player.y);
       const current = SYSTEMS.reduce((nearest, system) => distance(system) < distance(nearest) ? system : nearest).id;
-      const [from, via, to] = systemRoute(current, systemId);
-      if (!via) return;
-      const firstGate = GATES_BY_ID.get(`gate:${from}:${via}`);
-      const nextGate = to ? GATES_BY_ID.get(`gate:${via}:${to}`) : undefined;
-      this.approachJumpGate(client, player, firstGate, nextGate);
+      const route = systemRoute(current, systemId);
+      const [firstGate, ...remainingGates] = route.slice(1).map((to, index) =>
+        GATES_BY_ID.get(`gate:${route[index]}:${to}`));
+      if (firstGate) this.approachJumpGate(client, player, firstGate, remainingGates);
     });
     this.onMessage("attack", (client, targetId) => {
       const player = this.state.players.get(client.sessionId);
@@ -359,13 +363,17 @@ class WorldRoom extends Room {
       this.advanceLaunch(player, now);
     };
     this.onMessage("planet:land", (client) => beginApproach(client, "planet"));
-    this.onMessage("station:dock", (client) => beginApproach(client, "freight-station"));
+    this.onMessage("station:dock", (client, id = "freight-station") => {
+      if (isStationDock(id)) beginApproach(client, id);
+    });
     this.onMessage("arid:land", (client) => beginApproach(client, "arid"));
     this.onMessage("remote-planet:land", (client, id) => {
       if (this.remotePlanets.has(id)) beginApproach(client, id);
     });
     this.onMessage("planet:launch", (client) => launch(client, "planet"));
-    this.onMessage("station:launch", (client) => launch(client, "freight-station"));
+    this.onMessage("station:launch", (client, id = "freight-station") => {
+      if (isStationDock(id)) return launch(client, id);
+    });
     this.onMessage("arid:launch", (client) => launch(client, "arid"));
     this.onMessage("remote-planet:launch", (client, id) => {
       if (this.remotePlanets.has(id)) return launch(client, id);
@@ -443,17 +451,22 @@ class WorldRoom extends Room {
     }, FLIGHT_TICK_MS);
   }
 
-  approachJumpGate(client, player, gate, nextGate) {
+  approachJumpGate(client, player, gate, remainingGates = []) {
+    if (this.recentGateExits.get(player) === gate) this.recentGateExits.delete(player);
     const depth = (player.x - gate.x) * gate.exitX + (player.y - gate.y) * gate.exitY;
     const side = depth < 0 ? -1 : 1;
     const entry = gatePoint(gate, side * GATE_APPROACH_DISTANCE);
     const route = [...planFlight(player, entry, WORLD_SIZE), gatePoint(gate, -side * 48)];
-    this.setFlightDestination(client, player, entry, false, { route, gateTrip: { gateId: gate.id, nextGate } });
+    this.setFlightDestination(client, player, entry, false, { route, gateTrip: { gateId: gate.id, remainingGates } });
   }
 
   crossJumpGate(client, player, previousPositions) {
     const start = previousPositions.get(player);
+    const recentExit = this.recentGateExits.get(player);
+    const stillAtExit = recentExit && Math.hypot(start.x - recentExit.x, start.y - recentExit.y) < GATE_RELEASE_DISTANCE;
+    if (recentExit && !stillAtExit) this.recentGateExits.delete(player);
     for (const gate of GATES) {
+      if (stillAtExit && gate === recentExit) continue;
       const crossing = jumpGateCapture(gate, start, player);
       if (!crossing) continue;
       const { lateral, side } = crossing;
@@ -468,10 +481,13 @@ class WorldRoom extends Room {
       player.y = exit.y + exitY * clearance + exit.exitX * lateral;
       player.heading = Math.atan2(exitX, -exitY);
       player.attackTarget = "";
+      this.recentGateExits.set(player, exit);
       previousPositions.set(player, { x: player.x, y: player.y });
       client.send("gate:jump", { sourceId: gate.id, x: player.x, y: player.y });
-      if (flight?.gateTrip?.gateId === gate.id && flight.gateTrip.nextGate) {
-        this.approachJumpGate(client, player, flight.gateTrip.nextGate);
+      const remaining = flight?.gateTrip?.gateId === gate.id ? flight.gateTrip.remainingGates : [];
+      if (remaining.length) {
+        const [nextGate, ...remainingGates] = remaining;
+        this.approachJumpGate(client, player, nextGate, remainingGates);
         break;
       }
       if (jump?.sourceId === gate.id && jump.side === side) {
@@ -695,6 +711,7 @@ class WorldRoom extends Room {
         surface: true,
       },
       ...Array.from(this.remotePlanets, ([id, body]) => ({ ...body, previous: previousRemotePlanets.get(id), surface: true })),
+      { ...PIRATE_STATION, previous: PIRATE_STATION, surface: true },
     ];
     const addShip = (ship, id) => {
       if (!ship?.hp || ship.online === false || ship.landing === "landing" || ship.landing === "landed") return;
@@ -763,6 +780,7 @@ class WorldRoom extends Room {
   }
 
   dockPosition(target) {
+    if (target === PIRATE_STATION_ID) return { x: PIRATE_STATION.x, y: PIRATE_STATION.y };
     const remote = this.remotePlanets.get(target);
     if (remote) return { x: remote.x, y: remote.y };
     if (target === "arid") return this.desertPlanet;
@@ -770,17 +788,19 @@ class WorldRoom extends Room {
   }
 
   advanceLaunch(player, now) {
-    const atStation = player.dockTarget === "freight-station";
+    const atStation = isStationDock(player.dockTarget);
+    const atPirateStation = player.dockTarget === PIRATE_STATION_ID;
     const dock = this.dockPosition(player.dockTarget);
     const remote = this.remotePlanets.get(player.dockTarget);
-    const sun = remote?.system ?? SUN;
-    const dx = dock.x - sun.x;
-    const dy = dock.y - sun.y;
+    const center = atPirateStation ? PIRATE_HARBOR : remote?.system ?? SUN;
+    const dx = dock.x - center.x;
+    const dy = dock.y - center.y;
     const distance = Math.hypot(dx, dy);
     const progress = Math.min(1, (now - this.launchStartedAt.get(player)) / LAUNCH_MS);
     const planetRadius = remote?.radius ?? (player.dockTarget === "arid" ? DESERT_PLANET_RADIUS : PLANET_RADIUS);
-    const launchPoint = atStation ? FREIGHT_STATION_RADIUS : planetRadius * 0.42;
-    const clearance = atStation ? FREIGHT_STATION_RADIUS + 42 : Math.max(190, planetRadius + 42);
+    const stationRadius = atPirateStation ? PIRATE_STATION.radius : FREIGHT_STATION_RADIUS;
+    const launchPoint = atStation ? stationRadius : planetRadius * 0.42;
+    const clearance = atStation ? stationRadius + 42 : Math.max(190, planetRadius + 42);
     const offset = launchPoint + (clearance - launchPoint) * progress ** 1.25;
     player.x = dock.x + dx * offset / distance;
     player.y = dock.y + dy * offset / distance;
@@ -1056,7 +1076,7 @@ class WorldRoom extends Room {
 
   onJoin(client, _options, auth) {
     const { nickname, characterId, shipModel, lastBase, flightPosition } = auth;
-    const dockTarget = lastBase === "freight-station" || lastBase === "arid" || this.remotePlanets.has(lastBase) ? lastBase : "planet";
+    const dockTarget = isStationDock(lastBase) || lastBase === "arid" || this.remotePlanets.has(lastBase) ? lastBase : "planet";
     const hp = shipModel === STARTER_HULL ? STARTER_HP : SCOUT_HP;
     const inFlight = flightPosition && [flightPosition.x, flightPosition.y, flightPosition.heading].every(Number.isFinite);
     const spawn = inFlight ? flightPosition : { ...this.dockPosition(dockTarget), heading: 0 };

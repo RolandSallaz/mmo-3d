@@ -16,10 +16,12 @@ import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMoun
 
 import { WEAPON_MOUNTS } from "../shared/equipment.js";
 import { COURIER_HULL, STARTER_HULL } from "../shared/inventory.js";
+import { PIRATE_STATION_ID } from "../shared/world.js";
 import { createCapsuleModel } from "./capsule-model.js";
 import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
+import { createPirateStationModel } from "./pirate-station-model.js";
 
 function createAsteroidBatches(scene, asteroidScene, units) {
   asteroidScene.updateMatrixWorld(true);
@@ -182,12 +184,18 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   const alienModels = [];
   let animateTentacles;
   let requestedTrainingAlien = false;
-  const stationModel = station?.scene;
-  const stationTop = stationModel ? new Box3().setFromObject(stationModel).max.y : 0;
-  if (stationModel) {
-    stationModel.visible = false;
-    stationModel.rotation.y = -.35;
-    scene.add(stationModel);
+  const stationModels = new Map();
+  if (includeWorldModels) {
+    const { group, scanner } = createPirateStationModel();
+    for (const [id, model, rotation, antenna] of [
+      ["freight-station", station.scene, -.35, undefined],
+      [PIRATE_STATION_ID, group, -.14, scanner],
+    ]) {
+      model.rotation.y = rotation;
+      model.visible = false;
+      scene.add(model);
+      stationModels.set(id, { model, antenna, top: new Box3().setFromObject(model).max.y });
+    }
   }
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1500);
   camera.position.set(0, cameraHeight * 60, 8 * 60);
@@ -222,7 +230,7 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   let dirty = true;
   canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
 
-  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stationEntry, region, aliens = []) => {
+  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = []) => {
     if (context.isContextLost()) return null;
 
     const left = region?.left ?? 0;
@@ -341,20 +349,24 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
     }
 
     if (updateMissiles(missiles, width, height)) dirty = true;
-    if (stationModel) {
-      if (stationModel.visible !== Boolean(stationEntry)) dirty = true;
-      stationModel.visible = Boolean(stationEntry);
-      if (stationEntry) {
-        const scale = stationEntry.radius * units / 6.4;
-        const elevation = -1.8 - stationTop * scale;
-        // Shift along the camera axis to keep the lowered model aligned with its map position.
-        const x = (stationEntry.x - width / 2) * units;
-        const z = (stationEntry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y;
-        if (stationModel.position.x !== x || stationModel.position.z !== z || stationModel.scale.x !== scale) {
-          stationModel.position.set(x, elevation, z);
-          stationModel.scale.setScalar(scale);
-          dirty = true;
-        }
+    for (const [id, { model, antenna, top }] of stationModels) {
+      const entry = stations.find((body) => body.id === id);
+      if (model.visible !== Boolean(entry)) dirty = true;
+      model.visible = Boolean(entry);
+      if (!entry) continue;
+      const scale = entry.radius * units / 6.4;
+      const elevation = -1.8 - top * scale;
+      // Shift along the camera axis to keep the lowered model aligned with its map position.
+      const x = (entry.x - width / 2) * units;
+      const z = (entry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y;
+      if (model.position.x !== x || model.position.z !== z || model.scale.x !== scale) {
+        model.position.set(x, elevation, z);
+        model.scale.setScalar(scale);
+        dirty = true;
+      }
+      if (antenna) {
+        antenna.rotation.y = time / 3_900;
+        dirty = true;
       }
     }
     if (updateAsteroids?.(meteors, width, height, ratio, time)) dirty = true;

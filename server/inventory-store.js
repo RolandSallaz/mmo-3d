@@ -1,4 +1,5 @@
 import { isStackableCargo } from "../shared/inventory.js";
+import { WORLD_SIZE } from "../shared/world.js";
 import { Pool } from "pg";
 import {
   createInventory, loseShipCargo, moveInventoryItem, recordQuestAsteroid, recordQuestNoctil, switchInventoryShip, upgradeInventory,
@@ -9,6 +10,19 @@ if (!connectionString) throw new Error("Set DATABASE_URL before starting the gam
 
 const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });
 const pendingPositionSaves = new Map();
+const SECTOR_RELOCATIONS = [
+  ["redistribute-galaxy-sectors", [
+    [[-146_000, -109_000], [-91_000, -63_000]],
+    [[137_000, 104_000], [168_000, 85_000]],
+    [[112_000, -138_000], [181_000, -181_000]],
+    [[-125_000, 118_000], [-99_000, 85_000]],
+    [[0, 177_000], [13_000, 218_000]],
+    [[-173_000, -6_000], [-151_000, -32_000]],
+  ]],
+  ["move-quiet-harbor-between-belts", [
+    [[-151_000, -32_000], [-62_000, 169_000]],
+  ]],
+];
 pool.on("error", (error) => console.error("Inventory database connection:", error.message));
 
 export async function initializeInventoryStore() {
@@ -22,6 +36,46 @@ export async function initializeInventoryStore() {
   `);
   await pool.query("ALTER TABLE player_inventory ADD COLUMN IF NOT EXISTS flight_position jsonb");
   await pool.query("ALTER TABLE player_inventory ADD COLUMN IF NOT EXISTS last_base text NOT NULL DEFAULT 'planet'");
+  await relocateSavedPilots();
+}
+
+async function relocateSavedPilots() {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(57184325)");
+    await client.query("CREATE TABLE IF NOT EXISTS world_migrations (name text PRIMARY KEY)");
+    for (const [name, relocations] of SECTOR_RELOCATIONS) {
+      const result = await client.query(
+        "INSERT INTO world_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING name", [name],
+      );
+      if (!result.rowCount) continue;
+      const sectors = relocations.map(([[oldX, oldY], [newX, newY]]) => ({
+        old_x: WORLD_SIZE / 2 + oldX, old_y: WORLD_SIZE / 2 + oldY,
+        move_x: newX - oldX, move_y: newY - oldY,
+      }));
+      await client.query(`
+        UPDATE player_inventory AS player
+        SET flight_position = player.flight_position || jsonb_build_object(
+          'x', (player.flight_position->>'x')::double precision + sector.move_x,
+          'y', (player.flight_position->>'y')::double precision + sector.move_y
+        )
+        FROM jsonb_to_recordset($1::jsonb) AS sector(
+          old_x double precision, old_y double precision, move_x double precision, move_y double precision
+        )
+        WHERE jsonb_typeof(player.flight_position->'x') = 'number'
+          AND jsonb_typeof(player.flight_position->'y') = 'number'
+          AND power((player.flight_position->>'x')::double precision - sector.old_x, 2)
+            + power((player.flight_position->>'y')::double precision - sector.old_y, 2) <= power(19000::double precision, 2)
+      `, [JSON.stringify(sectors)]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function loadCharacter(characterId, nickname) {

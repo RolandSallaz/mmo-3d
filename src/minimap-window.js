@@ -1,5 +1,5 @@
 import { createToolbarFold } from "./toolbar-fold.js";
-import { systemRoute } from "../shared/world.js";
+import { SYSTEM_CONNECTIONS, systemRoute } from "../shared/world.js";
 
 import { enableHudDrag, HUD_MARGIN as EDGE, positionHudWindow } from "./hud-window.js";
 const MIN_WIDTH = 156;
@@ -330,48 +330,69 @@ export function drawLocationGrid(context, size, left, top, scale) {
   drawGrid(context, size, spacing * scale, -(left % spacing) * scale, -(top % spacing) * scale);
 }
 
-const galaxyStars = Array.from({ length: 165 }, (_, index) => {
-  const arm = index % 3;
-  const radius = .043 + ((index * 37) % 169) / 420;
-  const angle = arm * 2 * Math.PI / 3 + radius * 12 + Math.sin(index * 83.1) * .67;
-  return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, alpha: .12 + (index % 7) * .07 };
-});
+function createGalaxyStars() {
+  let seed = 0x1a57963b;
+  const sample = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  return Array.from({ length: 460 }, (_, index) => {
+    const along = (sample() - .5) * 1.56;
+    const across = (sample() + sample() + sample() - 1.5) * .27;
+    const inBand = index >= 160;
+    const light = sample() ** 3;
+    return {
+      x: inBand ? along * .86 - across * .5 : (sample() - .5) * 2.65,
+      y: inBand ? along * .5 + across * .86 : (sample() - .5) * 2.65,
+      alpha: .08 + light * .48,
+      size: .65 + light * .95,
+    };
+  });
+}
+
+const galaxyStars = createGalaxyStars();
 
 export function drawGalaxyMap(context, size, range, systems, currentId, destinationId) {
   const center = size / 2;
   const extent = size / range;
-  const haze = context.createRadialGradient(center, center, 0, center, center, Math.min(size, extent) * .55);
-  haze.addColorStop(0, "#232743");
-  haze.addColorStop(.4, "#141a31");
-  haze.addColorStop(1, "#070b15");
-  context.fillStyle = haze;
+  context.fillStyle = "#060912";
   context.fillRect(0, 0, size, size);
 
-  drawGrid(context, size, 56, center, center);
-
-  context.strokeStyle = "#aab2ed36";
-  context.beginPath();
-  for (let i = 1; i <= 3; i++) {
-    const radius = extent * i / 7.1;
-    context.moveTo(center + radius, center);
-    context.arc(center, center, radius, 0, 2 * Math.PI);
+  for (const [x, y, radius, color] of [
+    [-.27, -.16, .44, "#30375c86"],
+    [.16, .1, .37, "#223f5875"],
+    [.4, .24, .24, "#48364f59"],
+  ]) {
+    const px = center + x * extent;
+    const py = center + y * extent;
+    const glow = context.createRadialGradient(px, py, 0, px, py, radius * extent);
+    glow.addColorStop(0, color);
+    glow.addColorStop(1, "#00000000");
+    context.fillStyle = glow;
+    context.fillRect(px - radius * extent, py - radius * extent, radius * extent * 2, radius * extent * 2);
   }
-  context.stroke();
   for (const star of galaxyStars) {
     context.fillStyle = `rgba(178, 208, 255, ${star.alpha})`;
-    context.fillRect(center + star.x * extent, center + star.y * extent, 1.2, 1.2);
+    context.fillRect(center + star.x * extent, center + star.y * extent, star.size, star.size);
   }
 
-  context.strokeStyle = "#8dbde877";
-  context.lineWidth = 1;
   const positions = new Map(systems.map(({ id, mapX, mapY }) =>
     [id, { x: center + mapX * extent, y: center + mapY * extent }]));
-  for (const { mapX, mapY } of systems.slice(1)) {
+  const names = new Map(systems.map(({ id, label }) => [id, label]));
+  context.save();
+  context.strokeStyle = "#8dbde84f";
+  context.lineWidth = 1;
+  context.setLineDash([2, 4]);
+  for (const [from, to] of SYSTEM_CONNECTIONS) {
+    const start = positions.get(from);
+    const end = positions.get(to);
+    if (!start || !end) continue;
     context.beginPath();
-    context.moveTo(center, center);
-    context.lineTo(center + mapX * extent, center + mapY * extent);
+    context.moveTo(start.x, start.y);
+    context.lineTo(end.x, end.y);
     context.stroke();
   }
+  context.restore();
   const route = destinationId && positions.has(destinationId) ? systemRoute(currentId, destinationId) : [];
   if (route.length) {
     context.save();
@@ -428,8 +449,8 @@ export function drawGalaxyMap(context, size, range, systems, currentId, destinat
     context.arc(x, y, 3, 0, 2 * Math.PI);
     context.fill();
     context.fillText(label, x, y + 21);
-    const viaLumena = id !== "lumena" && currentId !== "lumena";
-    const hint = current ? "Вы здесь" : `Курс ${viaLumena ? "через Люмену" : "к вратам"}`;
+    const stops = systemRoute(currentId, id).slice(1, -1).map((stop) => names.get(stop));
+    const hint = current ? "Вы здесь" : stops.length ? `Промежуточные системы · ${stops.join(" → ")}` : "Прямой переход";
     return { x, y, radius: 14, id, name: label, current,
       captionWidth: context.measureText(label).width + 8,
       label: [label, description, hint].filter(Boolean).join(" · ") };

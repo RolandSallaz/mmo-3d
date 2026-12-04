@@ -1,6 +1,7 @@
 export const WORLD_SIZE = 655_360;
 export const PLANET_RADIUS = 144;
 export const FREIGHT_STATION_RADIUS = 104;
+export const PIRATE_STATION_ID = "pirate-station";
 export const SUN_RADIUS = 700;
 export const SUN_HEAT_RADIUS = 930;
 export const PLANET_ORBIT_RADIUS = 4_100;
@@ -14,16 +15,16 @@ export const JUMP_GATE_APERTURE_RADIUS = JUMP_GATE_RADIUS / 2;
 
 const REMOTE_SYSTEMS = [
   {
-    id: "nival", label: "Ниваль", offsetX: -146_000, offsetY: -109_000,
-    mapX: -.27, mapY: -.19, color: "#83cfff", star: "Астер", radius: 580,
+    id: "nival", label: "Ниваль", offsetX: -91_000, offsetY: -63_000,
+    color: "#83cfff", star: "Астер", radius: 580, lumenaGateDistance: 6_350,
     planets: [
       { name: "Иней", color: "#86c3db", radius: 180, orbit: 1_650, period: 35, phase: .35 },
       { name: "Крион", color: "#8493cf", radius: 245, orbit: 3_450, period: 71, phase: 2.5 },
     ],
   },
   {
-    id: "saffron", label: "Шафран", offsetX: 137_000, offsetY: 104_000,
-    mapX: .27, mapY: .19, color: "#ffae69", star: "Гелиос", radius: 760,
+    id: "saffron", label: "Шафран", offsetX: 168_000, offsetY: 85_000,
+    color: "#ffae69", star: "Гелиос", radius: 760, lumenaGateDistance: 5_750,
     planets: [
       { name: "Сурик", color: "#d88a54", radius: 155, orbit: 1_850, period: 31, phase: -.6 },
       { name: "Агат", color: "#bd8792", radius: 275, orbit: 3_780, period: 82, phase: 2.8 },
@@ -34,30 +35,38 @@ const REMOTE_SYSTEMS = [
 const MINING_SYSTEMS = [
   {
     id: "belt", fieldId: "frontier:field", label: "Дальний пояс",
-    offsetX: 112_000, offsetY: -138_000, mapX: .28, mapY: -.19, color: "#dfa66f",
+    offsetX: 181_000, offsetY: -181_000, color: "#dfa66f", lumenaGateDistance: 7_000,
     radius: ASTEROID_FIELD_RADIUS, noctils: 12,
     description: "Основная добыча · Титановый сплав",
     loot: [["alloy", 65], ["ironOre", 20], ["iridiumOre", 15]],
   },
   {
     id: "frost-belt", fieldId: "frontier:nival", label: "Инейный пояс",
-    offsetX: -125_000, offsetY: 118_000, mapX: -.28, mapY: .19, color: "#83cfff",
+    offsetX: -99_000, offsetY: 85_000, color: "#83cfff", lumenaGateDistance: 5_250,
     radius: 1_380, asteroids: 22, noctils: 3,
     description: "Основная добыча · Кобальт",
     loot: [["cobaltOre", 65], ["iridiumOre", 25], ["ironOre", 10]],
   },
   {
     id: "copper-belt", fieldId: "frontier:saffron", label: "Медный разлом",
-    offsetX: 0, offsetY: 177_000, mapX: 0, mapY: .32, color: "#e48359",
+    offsetX: 13_000, offsetY: 218_000, color: "#e48359", lumenaGateDistance: 6_700,
     radius: 1_380, asteroids: 18, noctils: 8,
     description: "Основная добыча · Медь",
     loot: [["copperOre", 65], ["ironOre", 25], ["alloy", 10]],
   },
 ];
+const PIRATE_SYSTEM_ID = "quiet-harbor";
+export const SYSTEM_CONNECTIONS = [
+  ["nival", PIRATE_SYSTEM_ID],
+  ["saffron", "copper-belt"],
+  ["frost-belt", "copper-belt"],
+  ...[...REMOTE_SYSTEMS, ...MINING_SYSTEMS].map(({ id }) => ["lumena", id]),
+  ["lumena", PIRATE_SYSTEM_ID],
+];
 
 export function solarSystems(worldSize) {
   return [
-    { id: "lumena", label: "Люмена", mapX: 0, mapY: 0, color: "#89ecf7",
+    { id: "lumena", label: "Люмена", color: "#89ecf7",
       radius: SUN_RADIUS, heatRadius: SUN_HEAT_RADIUS, ...sunPosition(worldSize) },
     ...REMOTE_SYSTEMS.map((system) => ({
       ...system, x: worldSize / 2 + system.offsetX, y: worldSize / 2 + system.offsetY,
@@ -74,18 +83,45 @@ export function miningSystems(worldSize) {
 
 export function pirateSystem(worldSize) {
   return {
-    id: "quiet-harbor", label: "Тихая гавань", kind: "pirate", description: "Пиратский сектор",
-    x: worldSize / 2 - 173_000, y: worldSize / 2 - 6_000, mapX: 0, mapY: -.31,
+    id: PIRATE_SYSTEM_ID, label: "Тихая гавань", kind: "pirate", description: "Пиратский сектор",
+    x: worldSize / 2 - 62_000, y: worldSize / 2 + 169_000, lumenaGateDistance: 6_050,
   };
 }
 
+export function pirateStationPosition(worldSize) {
+  const harbor = pirateSystem(worldSize);
+  return {
+    id: PIRATE_STATION_ID, label: "Чёрный док", color: "#ff916b", radius: 174,
+    x: harbor.x + 330, y: harbor.y + 210,
+  };
+}
+
+export function isStationDock(id) {
+  return id === "freight-station" || id === PIRATE_STATION_ID;
+}
+
 export function travelSystems(worldSize) {
-  return [...solarSystems(worldSize), ...miningSystems(worldSize), pirateSystem(worldSize)];
+  return [...solarSystems(worldSize), ...miningSystems(worldSize), pirateSystem(worldSize)].map((system) => ({
+    ...system, mapX: system.x / worldSize - .5, mapY: system.y / worldSize - .5,
+  }));
 }
 
 export function systemRoute(from, to) {
   if (from === to) return [];
-  return from === "lumena" || to === "lumena" ? [from, to] : [from, "lumena", to];
+  const visited = new Set([from]);
+  const pending = [[from]];
+  for (const path of pending) {
+    const current = path.at(-1);
+    for (const [a, b] of SYSTEM_CONNECTIONS) {
+      const next = a === current ? b : b === current ? a : undefined;
+      if (!next || visited.has(next)) continue;
+      const route = [...path, next];
+      if (next === to) return route;
+      visited.add(next);
+      pending.push(route);
+    }
+  }
+  return [];
 }
 
 export function remoteCelestials(worldSize, elapsedMs) {
@@ -138,38 +174,37 @@ export function jumpGateCapture(gate, start, end) {
 }
 
 export function jumpGates(worldSize) {
-  const sun = sunPosition(worldSize);
-  const harbor = pirateSystem(worldSize);
-  return [
-    ...solarSystems(worldSize).slice(1).flatMap((system, index) => {
-      const outward = index === 0 ? -1 : 1;
-      return [
-        { id: `gate:lumena:${system.id}`, exitId: `gate:${system.id}:lumena`,
-          x: sun.x + 3_350, y: sun.y + outward * 1_180, exitX: 1, exitY: 0,
-          label: `Врата · ${system.label}` },
-        { id: `gate:${system.id}:lumena`, exitId: `gate:lumena:${system.id}`,
-          x: system.x + 1_180, y: system.y, exitX: -1, exitY: 0,
-          label: "Врата · Система Люмены" },
-      ];
-    }),
-    ...miningSystems(worldSize).flatMap((system, index) => {
-      const approachY = [-1_950, 2_550, 240][index];
-      return [
-        { id: `gate:lumena:${system.id}`, exitId: `gate:${system.id}:lumena`,
-          x: sun.x + 4_300, y: sun.y + approachY, exitX: -1, exitY: 0,
-          label: `Врата · ${system.label}` },
-        { id: `gate:${system.id}:lumena`, exitId: `gate:lumena:${system.id}`,
-          x: system.x - system.radius - 200, y: system.y, exitX: 1, exitY: 0,
-          label: "Врата · Система Люмены" },
-      ];
-    }),
-    { id: `gate:lumena:${harbor.id}`, exitId: `gate:${harbor.id}:lumena`,
-      x: sun.x + 2_450, y: sun.y - 2_950, exitX: -1, exitY: 0,
-      label: `Врата · ${harbor.label}` },
-    { id: `gate:${harbor.id}:lumena`, exitId: `gate:lumena:${harbor.id}`,
-      x: harbor.x - 950, y: harbor.y, exitX: 1, exitY: 0,
-      label: "Врата · Система Люмены" },
-  ];
+  const systems = new Map(travelSystems(worldSize).map((system) => [system.id, system]));
+  return SYSTEM_CONNECTIONS.flatMap(([a, b]) => [
+    systemGate(systems.get(a), systems.get(b)),
+    systemGate(systems.get(b), systems.get(a)),
+  ]);
+}
+
+function systemGate(from, to) {
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  let outwardX = (to.x - from.x) / distance;
+  let outwardY = (to.y - from.y) / distance;
+  let clearance;
+  if (from.id === "lumena") {
+    clearance = to.lumenaGateDistance;
+  } else if (from.planets) {
+    const orbitEdge = Math.max(...from.planets.map(({ orbit, radius }) => orbit + radius));
+    clearance = Math.max(orbitEdge + 800, from.heatRadius + 1_800);
+    if (to.id !== "lumena") clearance += 480;
+  } else if (to.id === "lumena") {
+    // Keep the original arrival side for belt and pirate gates.
+    outwardX = -1;
+    outwardY = 0;
+    clearance = from.fieldId ? from.radius + 200 : 950;
+  } else {
+    clearance = from.fieldId ? from.radius + 700 + Math.abs(outwardY) * 600 : 1_700;
+  }
+  return {
+    id: `gate:${from.id}:${to.id}`, exitId: `gate:${to.id}:${from.id}`,
+    x: from.x + outwardX * clearance, y: from.y + outwardY * clearance,
+    exitX: -outwardX, exitY: -outwardY, label: `Врата · ${to.id === "lumena" ? "Система Люмены" : to.label}`,
+  };
 }
 
 export function meteoritePosition(worldSize) {

@@ -28,13 +28,15 @@ import pirateAtlasUrl from "./pirate-directions.webp";
 import {
   DESERT_ORBIT_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS,
   JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
-  desertPlanetPosition, freightStationPosition, jumpGates, miningSystems, pirateSystem, planetPosition,
-  remoteCelestials, remotePlanets, solarSystems, sunPosition, travelSystems,
+  desertPlanetPosition, freightStationPosition, isStationDock, jumpGates, miningSystems, PIRATE_STATION_ID,
+  pirateStationPosition, pirateSystem, planetPosition,
+  remoteCelestials, remotePlanets, sunPosition, travelSystems,
 } from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import shipFrames from "./ship-frames.json";
 import planetUrl from "./spawn-planet.webp";
 import stationFallbackUrl from "./lumena-freight-station.webp";
+import pirateStationUrl from "./pirate-station.webp";
 import trainingAlienFallbackUrl from "./noctil-fallback.webp";
 import { createPlanetRenderer } from "./planet.js";
 import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
@@ -132,12 +134,21 @@ stationFallback.addEventListener("load", () => {
   if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
 });
 stationFallback.src = stationFallbackUrl;
+const pirateStationImage = new Image();
+pirateStationImage.addEventListener("load", () => {
+  if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+});
+pirateStationImage.src = pirateStationUrl;
 let starLayers;
 const illustratedSystems = { nival: nivalBackdrop, saffron: saffronBackdrop };
+const initialGates = jumpGates(WORLD_SIZE);
 const drawSpaceBackdrop = createSpaceBackdrop({
   regions: [
     { ...planetPosition(WORLD_SIZE, 0), url: lumenaBackdrop },
-    ...solarSystems(WORLD_SIZE).slice(1).map(({ id, x, y }) => ({ x: x + 1_180, y, url: illustratedSystems[id] })),
+    ...Object.entries(illustratedSystems).map(([id, url]) => {
+      const { x, y } = initialGates.find((gate) => gate.id === `gate:${id}:lumena`);
+      return { x, y, url };
+    }),
     { ...pirateSystem(WORLD_SIZE), empty: true },
   ],
   onReady: () => {
@@ -290,6 +301,7 @@ function celestialTargets(time) {
     ...remoteCelestials(worldSize, orbitTime(time)).map((body) => body.system
       ? { ...body, description: "Космопорт · Нажмите для посадки" }
       : body),
+    { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" },
   ];
 }
 
@@ -394,7 +406,9 @@ function showDockPhase(phase, destination) {
   const landed = phase === "landed";
   const landing = phase === "landing";
   const launching = phase === "launching";
-  const atStation = destination === "freight-station";
+  const atStation = isStationDock(destination);
+  const atPirateStation = destination === PIRATE_STATION_ID;
+  const stationName = atPirateStation ? pirateStationPosition(worldSize).label : undefined;
   const atArid = destination === "arid";
   const remoteName = remotePlanetNames.get(destination);
   const planetName = remoteName ?? (atArid ? "Арид" : "Люмена");
@@ -402,12 +416,15 @@ function showDockPhase(phase, destination) {
   const opening = landed && panel.hidden;
   const leavingDock = !landed && (!planetSurface.hidden || !stationDock.hidden);
   landingTransition.classList.toggle("station-approach", atStation);
+  landingTransition.classList.toggle("pirate-dock", atPirateStation);
+  stationDock.classList.toggle("pirate-dock", atPirateStation);
   landingTransition.classList.toggle("arid-surface", atArid);
   landingTransition.dataset.remotePlanet = remoteName ? destination : "";
   planetSurface.dataset.remotePlanet = remoteName ? destination : "";
   if (landing && landingTransition.hidden) {
     landingTransition.querySelector("p").textContent =
-      atStation ? "Стыковка с грузовой станцией" : `Вход в атмосферу · ${planetName}`;
+      atPirateStation ? `Стыковка · ${stationName}`
+        : atStation ? "Стыковка с грузовой станцией" : `Вход в атмосферу · ${planetName}`;
   }
   landingTransition.hidden = !landing;
   planetSurface.hidden = !landed || atStation;
@@ -435,7 +452,7 @@ function showDockPhase(phase, destination) {
   quests.setTrackerAvailable(!landing);
   if (opening) {
     launchButton.disabled = false;
-    inventoryPanel.openServices(destination, remoteName);
+    inventoryPanel.openServices(destination, stationName ?? remoteName);
   }
   if (leavingDock) inventoryPanel.close();
 }
@@ -448,8 +465,11 @@ launchButton.addEventListener("click", () => {
     activeRoom?.send("remote-planet:launch", dockTarget);
     return;
   }
-  activeRoom?.send(dockTarget === "freight-station" ? "station:launch"
-    : dockTarget === "arid" ? "arid:launch" : "planet:launch");
+  if (isStationDock(dockTarget)) {
+    activeRoom?.send("station:launch", dockTarget);
+    return;
+  }
+  activeRoom?.send(dockTarget === "arid" ? "arid:launch" : "planet:launch");
 });
 
 function selectTarget(id) {
@@ -550,9 +570,11 @@ function selectNavigationTarget(id) {
     activeRoom.send("loot:collect", id.slice("loot:".length));
     return;
   }
-  if (id === "planet" || id === "freight-station" || id === "arid") {
+  if (id === "planet" || id === "arid" || isStationDock(id)) {
     galaxyDestination = undefined;
-    activeRoom.send(id === "freight-station" ? "station:dock" : `${id}:land`);
+    if (isStationDock(id)) activeRoom.send("station:dock", id);
+    else activeRoom.send(`${id}:land`);
+    return;
   }
   if (remotePlanetNames.has(id)) {
     galaxyDestination = undefined;
@@ -834,6 +856,14 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...e
   mapContext.fill();
   mark(desert, desert.radius * scale);
   for (const body of extras) {
+    if (body.id === PIRATE_STATION_ID) {
+      const x = (body.x - left) * scale;
+      const y = (body.y - top) * scale;
+      mapContext.fillStyle = body.color;
+      mapContext.fillRect(x - 4, y - 4, 8, 8);
+      mark(body, Math.max(8, body.radius * scale), `${body.label} · Пиратская станция`);
+      continue;
+    }
     if (!body.exitId) {
       const { system, orbit, heatRadius, color } = body;
       mapContext.strokeStyle = `${color}55`;
@@ -1089,7 +1119,7 @@ function drawWorld(time) {
   }
   if (drawDesertPlanet(desert, sun, centerX, centerY, width, height, time)) animating = true;
   const extras = bodies.slice(4);
-  const remoteBodies = extras.filter((body) => !body.exitId);
+  const remoteBodies = extras.filter((body) => !body.exitId && body.id !== PIRATE_STATION_ID);
   if (drawRemoteBodies(context, remoteBodies, localSprite, width, height, 1, time)) animating = true;
   if (drawJumpGates(extras.filter((body) => body.exitId), centerX, centerY, width, height, time)) animating = true;
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
@@ -1107,7 +1137,7 @@ function drawWorld(time) {
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
   context.font = "13px system-ui";
   context.textAlign = "center";
-  if (drawShips(time, width, height, ratio, station)) animating = true;
+  if (drawShips(time, width, height, ratio, [station, extras.find((body) => body.id === PIRATE_STATION_ID)])) animating = true;
   drawFlightPath(centerX, centerY);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
@@ -1151,6 +1181,18 @@ function drawJumpTransition(width, height, time) {
   context.drawImage(image, 0, 0, width, height);
   context.restore();
   return true;
+}
+
+function drawPirateStation(target, station, center, width, height, scale = 1) {
+  if (!pirateStationImage.naturalWidth) return;
+  const x = width / 2 + (station.x - center.x) * scale;
+  const y = height / 2 + (station.y - center.y) * scale;
+  const radius = station.radius * scale;
+  if (x + radius < 0 || x - radius > width || y + radius < 0 || y - radius > height) return;
+  const imageScale = radius * 2 / Math.max(pirateStationImage.naturalWidth, pirateStationImage.naturalHeight);
+  const drawWidth = pirateStationImage.naturalWidth * imageScale;
+  const drawHeight = pirateStationImage.naturalHeight * imageScale;
+  target.drawImage(pirateStationImage, x - drawWidth / 2, y - drawHeight / 2, drawWidth, drawHeight);
 }
 
 function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
@@ -1263,6 +1305,7 @@ function updatePortalView(context, exit, side, time) {
   drawSpaceBackdrop(context, size, size, remoteX, remoteY, drawStarLayers);
   drawRemoteBodies(context, remoteCelestials(worldSize, orbitTime(time)),
     { x: remoteX, y: remoteY }, size, size, scale, time);
+  drawPirateStation(context, pirateStationPosition(worldSize), { x: remoteX, y: remoteY }, size, size, scale);
   context.translate(aperture, aperture);
   for (const [id, rock] of meteoriteSprites) {
     if (!rock.hp) continue;
@@ -1427,6 +1470,7 @@ function updateFlightEta(time) {
   const seconds = landing === "approach" && !flightRoute.some((point) => point.jumpExit)
     ? estimateMovingArrival(localSprite, (offset) => {
       const arrival = elapsed + offset * 1000;
+      if (dockTarget === PIRATE_STATION_ID) return pirateStationPosition(worldSize);
       if (remotePlanetNames.has(dockTarget)) return remotePlanets(worldSize, arrival).find(({ id }) => id === dockTarget);
       if (dockTarget === "arid") return desertPlanetPosition(worldSize, arrival);
       const planet = planetPosition(worldSize, arrival);
@@ -1523,7 +1567,7 @@ function copyHull(sprite, ship) {
   for (const { field } of WEAPON_MOUNTS) sprite[field] = ship[field];
 }
 
-function modelRegion(width, height, ratio, ships, missiles, meteors, station, aliens) {
+function modelRegion(width, height, ratio, ships, missiles, meteors, stations, aliens) {
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
@@ -1538,7 +1582,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, station, al
   for (const ship of ships) include(ship, 64);
   for (const missile of missiles) include(missile, 36);
   for (const meteor of meteors) include(meteor, meteor.radius * 3);
-  if (station) include(station, station.radius * 1.5);
+  for (const station of stations) include(station, station.radius * 1.5);
   for (const alien of aliens) include(alien, alien.radius * 1.5);
 
   // Round to physical pixel tiles so moving objects don't reallocate the canvas each frame.
@@ -1551,7 +1595,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, station, al
   return { left, right, top, bottom };
 }
 
-function drawShips(time, width, height, ratio, station) {
+function drawShips(time, width, height, ratio, stations) {
   const entries = [];
   const firingAt = new Map();
   for (const shot of laserEffects) {
@@ -1597,11 +1641,13 @@ function drawShips(time, width, height, ratio, station) {
   }
   const rockBreaking = drawMeteoriteBreakups(context, meteoriteImpacts, meteors, width, height,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time);
-  const stationX = width / 2 + station.x - localSprite.x;
-  const stationY = height / 2 + station.y - localSprite.y;
-  const r = station.radius;
-  const visibleStation = stationX >= -r && stationY >= -r && stationX <= width + r && stationY <= height + r;
-  const stationEntry = visibleStation ? { x: stationX, y: stationY, radius: r } : undefined;
+  const visibleStations = stations.flatMap((station) => {
+    const x = width / 2 + station.x - localSprite.x;
+    const y = height / 2 + station.y - localSprite.y;
+    const padding = station.radius * 1.5;
+    return x >= -padding && y >= -padding && x <= width + padding && y <= height + padding
+      ? [{ ...station, x, y, position: station }] : [];
+  });
   const aliens = [];
   for (const alien of wildNoctils.values()) {
     if (!alien?.hp) continue;
@@ -1613,8 +1659,8 @@ function drawShips(time, width, height, ratio, station) {
         nickname: alien.nickname, charging: alien.charging });
     }
   }
-  const region = renderShipModels && modelRegion(width, height, ratio, entries, projectiles, meteors, stationEntry, aliens);
-  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, stationEntry, region, aliens);
+  const region = renderShipModels && modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
+  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations, region, aliens);
   const fallbackAliens = (!models || !renderShipModels.hasTrainingAlien()) && trainingAlienFallback.naturalWidth;
   for (const { x, y, radius, angle } of fallbackAliens ? aliens : []) {
     const size = radius * 2.35;
@@ -1670,13 +1716,18 @@ function drawShips(time, width, height, ratio, station) {
       }
     }
   }
-  if (visibleStation) {
-    if (!models && stationFallback.naturalWidth) {
-      const size = r * 15.2 / 6.4;
-      context.drawImage(stationFallback, stationX - size / 2, stationY - size / 2, size, size);
+  for (const station of visibleStations) {
+    const { x, y, radius, id, label, position } = station;
+    if (!models) {
+      if (id === PIRATE_STATION_ID) {
+        drawPirateStation(context, position, localSprite, width, height);
+      } else if (stationFallback.naturalWidth) {
+        const size = radius * 15.2 / 6.4;
+        context.drawImage(stationFallback, x - size / 2, y - size / 2, size, size);
+      }
     }
-    context.fillStyle = "#a8ebff";
-    context.fillText(station.label, stationX, stationY + r + 15);
+    context.fillStyle = station.color ?? "#a8ebff";
+    context.fillText(label, x, y + radius + 15);
   }
 
   for (const alien of aliens) {
@@ -1730,7 +1781,7 @@ function drawShips(time, width, height, ratio, station) {
   }
   const missilesVisible = drawMissiles(context, missileSprites, missileImpacts, width, height,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time, !models);
-  return visibleStation || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
+  return visibleStations.length > 0 || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
     noctilBurstVisible || lootVisible || lasersVisible || missilesVisible ||
     entries.some(({ sprite }) => sprite.model !== "pirate");
 }

@@ -1,5 +1,6 @@
 import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
+import { isStationDock } from "../shared/world.js";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import courierProfileUrl from "./courier-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
@@ -646,8 +647,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     showSelection();
     const services = Boolean(destination);
     const quests = panel === questPanel;
-    const atStation = destination === "freight-station";
-    dialogTitle.textContent = atStation ? "Грузовая станция Люмены"
+    const atStation = isStationDock(destination);
+    dialogTitle.textContent = atStation ? dockName ?? "Грузовая станция Люмены"
       : dockName ? `Космопорт · ${dockName}`
       : destination === "arid" ? "Космопорт Арида"
       : services ? "Космопорт Люмены" : quests ? "Журнал квестов" : "Корабль";
