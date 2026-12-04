@@ -1685,7 +1685,8 @@ function drawShips(time, width, height, ratio, stations) {
       context.save();
       context.translate(x, y);
       if (pirate) {
-        drawEngineFlames(time, pirateExhaustOffsets(heading), heading, ["#ff9c32", "#fff0a3"]);
+        drawEngineFlames(time, pirateExhaustOffsets(heading), heading,
+          sprite.security ? ["#5dbcff", "#d9f4ff"] : ["#ff9c32", "#fff0a3"]);
       } else if (thrusting) {
         const nozzles = capsule ? [[-Math.sin(heading) * .21, Math.cos(heading) * .21]] : shipFrames[index];
         drawEngineFlames(time, nozzles, heading, engineModel(sprite.engineModel).exhaust);
@@ -2250,7 +2251,9 @@ async function connect(nickname, reconnectionToken) {
         sprite.engineModel = player.engineModel;
         sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.model = player.model;
-        sprite.hostile = player.model === "pirate";
+        sprite.security = id.startsWith("npc:patrol:");
+        sprite.hostile = player.model === "pirate" && !sprite.security;
+        if (sprite.security) sprite.labelColor = "#7ee8ff";
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
           Math.hypot(player.x - sprite.x, player.y - sprite.y) > 1000;

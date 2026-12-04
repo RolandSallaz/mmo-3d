@@ -1,4 +1,5 @@
-import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
+import { LASER_MODELS } from "../shared/equipment.js";
+import { flyNpc, interceptNpc } from "./npc-flight.js";
 import { jumpGates, pirateStationPosition, sunPosition, WORLD_SIZE } from "../shared/world.js";
 
 export const PIRATE_PREFIX = "npc:raider:";
@@ -10,6 +11,7 @@ const DETECTION_RANGE = 950;
 const CHASE_LIMIT = 2400;
 const CHASE_MS = 15_000;
 const REPAIR_MS = 6_000;
+const GUN = "starterLaser";
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -35,8 +37,8 @@ export class PirateFleet {
       const id = PIRATE_PREFIX + index;
       const ship = createShip({
         ...offset(base(room), angle, 320), nickname: name, online: true, model: "pirate",
-        heading: angle, hp: 105, maxHp: 105, shield: 20, maxShield: 20,
-        shieldModel: "shield", weaponLeft: "starterLaser",
+        heading: angle + Math.PI / 2, hp: 105, maxHp: 105, shield: 20, maxShield: 20,
+        shieldModel: "shield", engineModel: "engine80", weaponLeft: GUN,
       });
       room.state.players.set(id, ship);
       this.pilots.set(id, { ship, base, angle, mode: "patrol", nextScanAt: 0 });
@@ -54,7 +56,7 @@ export class PirateFleet {
     let bestScore = DETECTION_RANGE;
     let bestId = "";
     for (const [id, target] of room.state.players) {
-      if (!this.canAttack(id, target, base, safeZones)) continue;
+      if (room.security.pilots.has(id) || !this.canAttack(id, target, base, safeZones)) continue;
       const range = distance(target, pilot.ship);
       if (range > DETECTION_RANGE) continue;
       const trader = room.traders.pilots.get(id);
@@ -72,6 +74,16 @@ export class PirateFleet {
       const { ship } = pilot;
       if (!ship.hp) continue;
       const base = pilot.base(room);
+      if (pilot.mode !== "return" && pilot.attackerId) {
+        const attacker = room.state.players.get(pilot.attackerId);
+        if (this.canAttack(pilot.attackerId, attacker, base, safeZones) &&
+            distance(ship, attacker) <= DETECTION_RANGE) {
+          if (ship.attackTarget !== pilot.attackerId || pilot.mode !== "attack") pilot.chaseUntil = now + CHASE_MS;
+          ship.attackTarget = pilot.attackerId;
+          pilot.mode = "attack";
+        }
+        pilot.attackerId = undefined;
+      }
       const target = room.state.players.get(ship.attackTarget);
 
       if (pilot.mode !== "return" && (ship.hp <= ship.maxHp * 0.35 ||
@@ -91,20 +103,13 @@ export class PirateFleet {
 
       if (pilot.mode === "attack") {
         const prey = room.state.players.get(ship.attackTarget);
-        const previous = previousPositions.get(prey) ?? prey;
-        const range = distance(ship, prey);
-        const angle = Math.atan2(ship.y - prey.y, ship.x - prey.x);
-        const intercept = range > 155 ? {
-          x: prey.x + (prey.x - previous.x) * 18,
-          y: prey.y + (prey.y - previous.y) * 18,
-        } : offset(prey, angle + 0.7, 115);
-        this.fly(ship, intercept, seconds);
+        interceptNpc(ship, prey, previousPositions.get(prey) ?? prey, seconds, LASER_MODELS[GUN].range);
         room.updateAttack(id, ship, now);
         if (!ship.attackTarget) this.retreat(pilot);
       } else if (pilot.mode === "return") {
         if (distance(ship, base) > 30) {
           pilot.repairAt = undefined;
-          this.fly(ship, base, seconds);
+          flyNpc(ship, base, seconds);
         } else {
           pilot.repairAt ??= now + REPAIR_MS;
           if (now >= pilot.repairAt) {
@@ -115,17 +120,16 @@ export class PirateFleet {
           }
         }
       } else {
-        const waypoint = offset(base, pilot.angle, 560);
-        if (distance(ship, waypoint) < 35) pilot.angle += Math.PI / 2;
-        this.fly(ship, waypoint, seconds);
+        if (distance(ship, offset(base, pilot.angle, 560)) < 35) pilot.angle += Math.PI / 2;
+        flyNpc(ship, offset(base, pilot.angle, 560), seconds);
       }
       room.applySolarDamage(ship, id, now);
     }
   }
 
-  fly(ship, destination, seconds) {
-    const [waypoint] = planFlight(ship, destination, WORLD_SIZE);
-    if (waypoint) advanceSafeFlight(ship, waypoint, seconds, WORLD_SIZE);
+  retaliate(id, attackerId) {
+    const pilot = this.pilots.get(id);
+    if (pilot) pilot.attackerId = attackerId;
   }
 
   retreat(pilot) {
@@ -139,5 +143,6 @@ export class PirateFleet {
     const { ship } = pilot;
     Object.assign(ship, pilot.base(room), { hp: ship.maxHp, shield: ship.maxShield });
     pilot.mode = "patrol";
+    pilot.attackerId = undefined;
   }
 }

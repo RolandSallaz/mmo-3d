@@ -13,6 +13,7 @@ import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, SC
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { TraderFleet } from "./trader-fleet.js";
 import { PirateFleet } from "./pirate-fleet.js";
+import { SecurityFleet } from "./security-fleet.js";
 import { advanceFlight, estimateRouteSeconds, getShipSpeed, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import {
@@ -235,6 +236,7 @@ class WorldRoom extends Room {
     this.traders = new TraderFleet(this.state, (data) => new Player(data), (data) => new TradeQuote(data),
       (target) => this.dockPosition(target), performance.now());
     this.raiders = new PirateFleet(this, (data) => new Player(data));
+    this.security = new SecurityFleet(this, (data) => new Player(data));
     for (let index = 0; index < FIELD_NOCTIL_SPAWNS.length; index++) this.spawnWildNoctil(String(index));
     this.onMessage("chat:send", (client, message) => {
       const player = this.state.players.get(client.sessionId);
@@ -434,6 +436,7 @@ class WorldRoom extends Room {
       }
       this.traders.update(now, this, seconds);
       this.raiders.update(this, seconds, now, previousPositions);
+      this.security.update(this, seconds, now, previousPositions);
       this.updateMeteorites(seconds, now, previousPositions, previousPlanet, previousDesert, previousRemotePlanets);
       for (const [id, readyAt] of this.wildRespawns) {
         if (now < readyAt) continue;
@@ -987,6 +990,10 @@ class WorldRoom extends Room {
 
   damageShip({ ship, id, missileId, meteoriteId, alien, wildId, effectId }, damage, now, attackerId) {
     if (!ship.hp) return false;
+    if (id && attackerId) {
+      this.security.report(this, attackerId, id, now);
+      this.raiders.retaliate(id, attackerId);
+    }
 
     const hasShield = !alien && missileId === undefined && meteoriteId === undefined;
     const absorbed = hasShield ? Math.min(ship.shield, damage) : 0;
@@ -1047,7 +1054,11 @@ class WorldRoom extends Room {
       } else if (this.raiders.pilots.has(id)) {
         this.laserReadyAt.delete(id);
         this.clock.setTimeout(() => this.raiders.respawn(id, this), RESPAWN_MS);
+      } else if (this.security.pilots.has(id)) {
+        this.laserReadyAt.delete(id);
+        this.clock.setTimeout(() => this.security.respawn(id, this), RESPAWN_MS);
       } else {
+        this.security.warrants.delete(id);
         this.respawnPilot(id, ship);
       }
       return true;
