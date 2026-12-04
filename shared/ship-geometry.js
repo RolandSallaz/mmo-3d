@@ -3,7 +3,9 @@ import { COURIER_HULL } from "./inventory.js";
 export const SHIP_SPRITE_SIZE = 64;
 export const SHIP_VIEW_SPAN = 5.25;
 export const SHIP_HULL_Y = -0.13;
+export const PATROL_HULL = "patrol";
 export const PIRATE_NOZZLE = { x: .74, y: SHIP_HULL_Y + .03, z: 1.99 };
+export const PATROL_NOZZLE = { x: .91, y: SHIP_HULL_Y + .03, z: 1.91 };
 export const CAMERA_ELEVATION_SINE = 9.87 / Math.hypot(8, 9.87);
 const CAMERA_ELEVATION_COSINE = 8 / Math.hypot(8, 9.87);
 
@@ -19,6 +21,7 @@ export function weaponMount(shipModel, slotIndex) {
   if (shipModel === "capsule" && slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.89, z: -1.01 };
   if (slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.57, z: -1.65 };
   const side = slotIndex === 0 ? -1 : 1;
+  if (shipModel === PATROL_HULL) return { x: side * .83, y: SHIP_HULL_Y + .26, z: -.06 };
   if (shipModel === COURIER_HULL) return { x: side * .78, y: SHIP_HULL_Y + .34, z: 1.28 };
   return shipModel === "pirate"
     ? { x: side * 0.96, y: SHIP_HULL_Y + 0.34, z: 0.19 }
@@ -35,10 +38,10 @@ function projectWeaponPoint(x, y, z, yaw) {
   };
 }
 
-export function pirateExhaustOffsets(heading) {
+export function twinExhaustOffsets(heading, nozzle = PIRATE_NOZZLE) {
   const yaw = shipYaw(heading);
-  return [-PIRATE_NOZZLE.x, PIRATE_NOZZLE.x].map((x) => {
-    const point = projectWeaponPoint(x, PIRATE_NOZZLE.y, PIRATE_NOZZLE.z, yaw);
+  return [-nozzle.x, nozzle.x].map((x) => {
+    const point = projectWeaponPoint(x, nozzle.y, nozzle.z, yaw);
     return [point.x / SHIP_SPRITE_SIZE, point.y / SHIP_SPRITE_SIZE];
   });
 }

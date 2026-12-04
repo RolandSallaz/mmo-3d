@@ -2,13 +2,14 @@ import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, ITEMS,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, hasMountedLaser,
 } from "../shared/inventory.js";
+import { CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import { itemIcon, courierReward } from "./inventory.js";
 import { createToolbarFold } from "./toolbar-fold.js";
 import { enableHudDrag, enableHudResize, keepHudWindowOnscreen } from "./hud-window.js";
 
 const STATION = "freight-station";
 const ARID = "arid";
-const LOCATIONS = { planet: "Космопорт Люмены", [STATION]: "Грузовая станция Люмены", [ARID]: "Космопорт Арида" };
+const locationName = (id) => DELIVERY_PORTS[id].name;
 const QUESTS = {
   firstDelivery: {
     title: "Первая доставка",
@@ -59,6 +60,8 @@ const QUESTS = {
 export function setupQuests(send, inspectItem, showPlanetOnMap) {
   const accept = document.querySelector("#delivery-accept");
   const submit = document.querySelector("#delivery-submit");
+  const cancel = document.querySelector("#delivery-cancel");
+  const showMap = document.querySelector("#delivery-map");
   const tracker = document.querySelector("#quest-tracker");
   const trackerClose = document.querySelector("#quest-tracker-close");
   enableHudDrag(tracker, tracker.querySelector(".quest-window-header"));
@@ -71,7 +74,11 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   const objective = document.querySelector("#quest-objective");
   const status = document.querySelector("#delivery-status");
   const questTab = document.querySelector("#dock-tab-quests");
-  const list = [...document.querySelectorAll(".quest-list-button")];
+  const list = document.querySelector(".quest-list");
+  const buttons = new Map([...list.querySelectorAll(".quest-list-button")].map((button) => [button.dataset.quest, button]));
+  const sideQuests = new Map();
+  const questFor = (id) => sideQuests.get(id) ?? QUESTS[id];
+  const questIds = () => [...Object.keys(QUESTS), ...sideQuests.keys()];
   const layout = document.querySelector(".quest-layout");
   const empty = document.querySelector("#quest-empty");
   const title = document.querySelector("#delivery-quest-title");
@@ -82,18 +89,19 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   const reward = document.querySelector("#delivery-reward-item");
 
   const cargoItem = document.querySelector("#delivery-cargo-item");
-  cargoItem.replaceChildren(itemIcon(DELIVERY_CARGO), ITEMS[DELIVERY_CARGO].name);
-  cargoItem.addEventListener("click", () => inspectItem(DELIVERY_CARGO, cargoItem));
-  reward.addEventListener("click", () => inspectItem(QUESTS[selected].item, reward));
+  cargoItem.addEventListener("click", () => inspectItem(cargoItem.dataset.item, cargoItem));
+  reward.addEventListener("click", () => inspectItem(questFor(selected).item, reward));
 
   let snapshot;
   let pending = false;
+  let pendingAction;
   let location;
   let selected = "firstDelivery";
   let tracking;
   let trackerAvailable = false;
   let trackerOpen = true;
-  const trackerEntries = new Map(Object.entries(QUESTS).map(([id, quest]) => {
+  const trackerEntries = new Map();
+  function addTrackerEntry(id, quest) {
     const entry = document.createElement("div");
     entry.hidden = true;
     const button = document.createElement("button");
@@ -111,8 +119,52 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     steps.setAttribute("aria-label", `Задачи квеста «${quest.title}»`);
     entry.append(button, steps);
     trackerList.append(entry);
-    return [id, { entry, button, steps }];
-  }));
+    trackerEntries.set(id, { entry, button, steps });
+  }
+  for (const [id, quest] of Object.entries(QUESTS)) addTrackerEntry(id, quest);
+
+  function syncDeliveryEntries() {
+    const contracts = snapshot?.deliveryContract ? [snapshot.deliveryContract] : snapshot?.deliveryOffers ?? [];
+    const ids = contracts.map(({ id }) => `delivery:${id}`);
+    if (ids.length === sideQuests.size && ids.every((id) => sideQuests.has(id))) return;
+    for (const id of sideQuests.keys()) {
+      buttons.get(id).parentElement.remove();
+      buttons.delete(id);
+      trackerEntries.get(id).entry.remove();
+      trackerEntries.delete(id);
+    }
+    sideQuests.clear();
+    for (const [index, contract] of contracts.entries()) {
+      const id = ids[index];
+      const load = DELIVERY_LOADS[contract.load];
+      const quest = {
+        title: `Доставка · ${load}`,
+        description: `Заберите опломбированный контейнер и передайте груз получателю. Содержимое контейнера — ${load.toLowerCase()}.`,
+        start: contract.start,
+        finish: contract.finish,
+        credits: contract.credits,
+        contract,
+        acceptMessage: "delivery:accept",
+        submitMessage: "delivery:complete",
+        submitLabel: "Сдать груз",
+      };
+      sideQuests.set(id, quest);
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "quest-list-button";
+      button.dataset.quest = id;
+      const title = document.createElement("strong");
+      title.textContent = quest.title;
+      const label = document.createElement("span");
+      label.className = "quest-state";
+      button.append(title, label);
+      row.append(button);
+      list.append(row);
+      buttons.set(id, button);
+      addTrackerEntry(id, quest);
+    }
+  }
 
   trackerClose.addEventListener("click", () => {
     trackerOpen = false;
@@ -127,6 +179,11 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   });
 
   function stateFor(id) {
+    if (sideQuests.has(id)) {
+      const { contract } = sideQuests.get(id);
+      if (snapshot.deliveryContract?.id === contract.id) return "accepted";
+      return location === contract.start ? "available" : "locked";
+    }
     const quest = Object.hasOwn(QUESTS, id) ? QUESTS[id] : undefined;
     if (!quest) return;
     if (!snapshot) return quest.requires ? "locked" : "loading";
@@ -139,7 +196,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     if (stateFor(id) !== "accepted") return undefined;
     if (id === "materialsQuest") return strizhObjectivesComplete(snapshot) ? ARID : "frontier:field";
     if (id === "weaponFitment") return snapshot.weaponFitmentAsteroidDestroyed ? ARID : "frontier:field";
-    return QUESTS[id].finish;
+    return questFor(id).finish;
   }
 
   function showQuestPlanet(id) {
@@ -148,6 +205,10 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   }
 
   function currentObjective(id) {
+    if (sideQuests.has(id)) {
+      if (!snapshot.cargo.includes(CONTRACT_CARGO)) return "Выберите в ангаре корабль с контейнером.";
+      return `Доставьте контейнер в порт «${locationName(questFor(id).finish)}».`;
+    }
     if (id === "firstDelivery") {
       return snapshot.cargo.includes(DELIVERY_CARGO) ? "Сдайте контейнер на грузовой станции Люмены."
         : "Выберите в ангаре корабль с контейнером.";
@@ -166,6 +227,15 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   }
 
   function trackerSteps(id) {
+    if (sideQuests.has(id)) {
+      const { finish } = questFor(id);
+      const loaded = snapshot.cargo.includes(CONTRACT_CARGO);
+      return [
+        ["Взять контейнер на активный корабль", loaded],
+        [`Прибыть в порт «${locationName(finish)}»`, location === finish && loaded],
+        ["Передать груз получателю", false],
+      ];
+    }
     if (id === "firstDelivery") {
       return [
         ["Взять груз на активный корабль", snapshot.cargo.includes(DELIVERY_CARGO)],
@@ -212,7 +282,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   }
 
   function updateTracker() {
-    if (stateFor(tracking) !== "accepted") tracking = Object.keys(QUESTS).find(id => stateFor(id) === "accepted");
+    if (stateFor(tracking) !== "accepted") tracking = questIds().find(id => stateFor(id) === "accepted");
     let hasActive = false;
     for (const [id, { entry, button, steps }] of trackerEntries) {
       const active = stateFor(id) === "accepted";
@@ -229,7 +299,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   function render() {
     const wasSubmitting = document.activeElement === submit;
     const hasSpace = snapshot?.cargo.includes(null);
-    const visible = Object.keys(QUESTS).filter((id) => {
+    const visible = questIds().filter((id) => {
       const state = stateFor(id);
       return state !== "completed" && state !== "locked";
     });
@@ -238,8 +308,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     layout.hidden = visible.length === 0;
     empty.hidden = visible.length > 0;
 
-    for (const button of list) {
-      const id = button.dataset.quest;
+    for (const [id, button] of buttons) {
       const entryState = stateFor(id);
       button.parentElement.hidden = !visible.includes(id);
       if (button.parentElement.hidden) continue;
@@ -253,21 +322,23 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     }
 
     questTab.toggleAttribute("data-quest-alert", visible.some((id) =>
-      (stateFor(id) === "available" && location === QUESTS[id].start) ||
-      (stateFor(id) === "accepted" && location === QUESTS[id].finish)));
+      (stateFor(id) === "available" && location === questFor(id).start) ||
+      (stateFor(id) === "accepted" && location === questFor(id).finish)));
     if (!selected) {
       updateTracker();
       return;
     }
-    if (selectedChanged && wasSubmitting) list.find((button) => button.dataset.quest === selected)?.focus();
+    if (selectedChanged && wasSubmitting) buttons.get(selected)?.focus();
 
-    const quest = QUESTS[selected];
+    const quest = questFor(selected);
     const state = stateFor(selected);
-    const delivery = selected === "firstDelivery";
+    const side = Boolean(quest.contract);
+    const delivery = selected === "firstDelivery" || side;
+    const cargoId = side ? CONTRACT_CARGO : DELIVERY_CARGO;
     const flight = selected === "aridFlight";
     const needsCargoSlot = delivery || (flight && snapshot?.aridEngineReplacement);
     const atFinish = location === quest.finish;
-    const ready = delivery ? snapshot?.cargo.includes(DELIVERY_CARGO)
+    const ready = delivery ? snapshot?.cargo.includes(cargoId)
       : flight ? snapshot?.equipment.engine || snapshot?.aridWeaponReplacement
       : selected === "materialsQuest" ? strizhObjectivesComplete(snapshot)
       : snapshot?.weaponFitmentAsteroidDestroyed && hasMountedLaser(snapshot);
@@ -276,9 +347,13 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     title.textContent = quest.title;
     description.textContent = quest.description;
     route.hidden = quest.start === quest.finish;
-    route.children[0].textContent = LOCATIONS[quest.start];
-    route.children[1].textContent = LOCATIONS[quest.finish];
+    route.children[0].textContent = locationName(quest.start);
+    route.children[1].textContent = locationName(quest.finish);
     cargo.hidden = !delivery;
+    if (delivery && cargoItem.dataset.item !== cargoId) {
+      cargoItem.dataset.item = cargoId;
+      cargoItem.replaceChildren(itemIcon(cargoId), ITEMS[cargoId].name);
+    }
     credits.hidden = !quest.credits;
     credits.textContent = quest.credits?.toLocaleString("ru-RU") ?? "";
 
@@ -296,10 +371,13 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     submit.hidden = state !== "accepted" || !atFinish;
     submit.disabled = pending || !canSubmit;
     submit.textContent = quest.submitLabel;
+    cancel.hidden = !side || state !== "accepted" || !location;
+    cancel.disabled = pending;
+    showMap.hidden = !side;
 
     if (state === "loading") status.textContent = "Загружаем контракты…";
     else if (state === "available") {
-      status.textContent = location !== quest.start ? `Место выдачи: ${LOCATIONS[quest.start]}.`
+      status.textContent = location !== quest.start ? `Место выдачи: ${locationName(quest.start)}.`
         : needsCargoSlot && !hasSpace ? "Освободите один слот в грузовом отсеке."
         : flight && snapshot?.aridEngineReplacement ? "При принятии задания станция выдаст двигатель взамен утерянного." : "";
     } else if (flight && atFinish && ready && !hasSpace) {
@@ -314,39 +392,51 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   }
 
   function update(next) {
-    const newActive = Object.keys(QUESTS).find(id => next?.[id] === "accepted" && snapshot?.[id] !== "accepted");
+    const contract = next?.deliveryContract;
+    const newContract = contract && contract.id !== snapshot?.deliveryContract?.id;
+    const completed = next && !contract && pendingAction === "delivery:complete" && snapshot?.deliveryContract;
+    const newActive = newContract ? `delivery:${contract.id}` :
+      Object.keys(QUESTS).find(id => next?.[id] === "accepted" && snapshot?.[id] !== "accepted");
     snapshot = next;
+    syncDeliveryEntries();
     if (newActive && stateFor(newActive) === "accepted") {
       tracking = newActive;
+      if (newContract) selected = newActive;
       trackerOpen = true;
       setTrackerVisibility(trackerAvailable, trackerOpen);
     }
     pending = false;
+    pendingAction = undefined;
     if (!snapshot) selected = "firstDelivery";
     render();
+    if (completed) status.textContent = `Доставка завершена. Получено ${completed.credits} кр.`;
   }
 
   function request(type, button) {
     if (!snapshot || pending || button.disabled || button.hidden) return;
     pending = true;
+    pendingAction = type;
     button.disabled = true;
-    send(type, { revision: snapshot.revision });
+    send(type, { revision: snapshot.revision, id: questFor(selected).contract?.id });
   }
 
-  for (const button of list) button.addEventListener("click", () => {
-    if (pending) return;
+  list.addEventListener("click", (event) => {
+    const button = event.target.closest(".quest-list-button");
+    if (!button || pending) return;
     selected = button.dataset.quest;
     render();
-    showQuestPlanet(selected);
+    if (!sideQuests.has(selected)) showQuestPlanet(selected);
   });
-  accept.addEventListener("click", () => request(QUESTS[selected].acceptMessage, accept));
-  submit.addEventListener("click", () => request(QUESTS[selected].submitMessage, submit));
+  accept.addEventListener("click", () => request(questFor(selected).acceptMessage, accept));
+  submit.addEventListener("click", () => request(questFor(selected).submitMessage, submit));
+  cancel.addEventListener("click", () => request("delivery:cancel", cancel));
+  showMap.addEventListener("click", () => showPlanetOnMap(questFor(selected).finish));
   update(undefined);
 
   return {
     get mapTarget() {
       if (tracking) return questMapTarget(tracking);
-      return Object.keys(QUESTS).map(questMapTarget).find(Boolean);
+      return questIds().map(questMapTarget).find(Boolean);
     },
     update,
     setTrackerAvailable(available) {
@@ -363,6 +453,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     showError(message) {
       if (!pending) return;
       pending = false;
+      pendingAction = undefined;
       render();
       status.textContent = message;
     },

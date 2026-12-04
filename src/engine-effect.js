@@ -2,7 +2,7 @@ import {
   AdditiveBlending, Color, Group, LatheGeometry, Mesh, ShaderMaterial, Vector2,
 } from "three";
 import { engineModel } from "../shared/equipment.js";
-import { PIRATE_NOZZLE, SHIP_HULL_Y } from "../shared/ship-geometry.js";
+import { PATROL_HULL, PATROL_NOZZLE, PIRATE_NOZZLE, SHIP_HULL_Y } from "../shared/ship-geometry.js";
 
 export function createEngineEffects() {
   const geometry = new LatheGeometry([
@@ -13,7 +13,8 @@ export function createEngineEffects() {
 
   function materialFor(model) {
     if (materials.has(model)) return materials.get(model);
-    const [outer, inner] = model === "pirate" ? ["#ff902c", "#ffedac"] : engineModel(model).exhaust;
+    const [outer, inner] = model === "pirate" ? ["#ff902c", "#ffedac"] :
+      model === PATROL_HULL ? ["#5dbcff", "#d9f4ff"] : engineModel(model).exhaust;
     const material = new ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -60,25 +61,27 @@ export function createEngineEffects() {
 
   function update(jets, sprite, time) {
     const pirate = sprite.model === "pirate";
+    const patrol = sprite.model === PATROL_HULL;
     const capsule = sprite.model === "capsule";
-    const visible = time !== undefined && (pirate || time < (sprite.thrustUntil ?? 0));
+    const visible = time !== undefined && (pirate || patrol || time < (sprite.thrustUntil ?? 0));
     const changed = jets.visible !== visible;
     jets.visible = visible;
     if (!visible) return changed;
 
     clock.value = time / 1000;
-    const nozzles = capsule ? [0] : pirate ? [-PIRATE_NOZZLE.x, PIRATE_NOZZLE.x] : [-0.69, 0.69];
+    const nozzle = patrol ? PATROL_NOZZLE : pirate ? PIRATE_NOZZLE : undefined;
+    const nozzles = capsule ? [0] : nozzle ? [-nozzle.x, nozzle.x] : [-0.69, 0.69];
     jets.children.forEach((jet, index) => {
       jet.visible = index < nozzles.length;
       if (!jet.visible) return;
       jet.position.set(nozzles[index],
-        pirate ? PIRATE_NOZZLE.y : SHIP_HULL_Y + (capsule ? 0 : .06),
-        pirate ? PIRATE_NOZZLE.z : capsule ? 1.3 : 1.75);
+        nozzle?.y ?? (SHIP_HULL_Y + (capsule ? 0 : .06)),
+        nozzle?.z ?? (capsule ? 1.3 : 1.75));
       jet.scale.x = jet.scale.z = capsule ? 1.36 : 1;
       jet.scale.y = 1.3 + 0.27 * Math.sin(time / 34 + index * 2.3) +
         0.12 * Math.sin(time / 13 + index);
       const engine = index === 1 && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
-      jet.material = materialFor(pirate ? "pirate" : engine ?? "");
+      jet.material = materialFor(nozzle ? sprite.model : engine ?? "");
     });
     return true;
   }

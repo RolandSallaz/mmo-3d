@@ -7,21 +7,20 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import courierUrl from "./courier-02.glb?url";
 import modelUrl from "./spaceship.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
+import securityUrl from "./security-ship.glb?url";
 import meteoriteUrl from "./small-meteorite.glb?url";
 import fieldAsteroidsUrl from "./field-asteroids.glb?url";
 import trainingAlienUrl from "../assets/abyssal-alien.glb?url";
 import stationUrl from "./lumena-freight-station.glb?url";
 
-import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount } from "../shared/ship-geometry.js";
+import { CAMERA_ELEVATION_SINE, PATROL_HULL, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount } from "../shared/ship-geometry.js";
 
 import { WEAPON_MOUNTS } from "../shared/equipment.js";
 import { COURIER_HULL, STARTER_HULL } from "../shared/inventory.js";
-import { PIRATE_STATION_ID } from "../shared/world.js";
 import { createCapsuleModel } from "./capsule-model.js";
 import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
-import { createPirateStationModel } from "./pirate-station-model.js";
 
 function createAsteroidBatches(scene, asteroidScene, units) {
   asteroidScene.updateMatrixWorld(true);
@@ -161,7 +160,7 @@ function prepareTentacles(creature) {
   };
 }
 
-export async function createShipRenderer(spriteSize, { includeWorldModels = false, cameraHeight = 9.87 } = {}) {
+export async function createShipRenderer(spriteSize, { includeWorldModels = false, cameraHeight = 9.87, onReady } = {}) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("webgl2", {
     alpha: true,
@@ -171,32 +170,12 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   if (!context) return null;
 
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const [civilian, pirate, meteorite, station, courier] = await Promise.all([
-    loader.loadAsync(modelUrl),
-    loader.loadAsync(pirateUrl),
-    includeWorldModels ? loader.loadAsync(fieldAsteroidsUrl).catch(() => loader.loadAsync(meteoriteUrl)) : null,
-    includeWorldModels ? loader.loadAsync(stationUrl) : null,
-    loader.loadAsync(courierUrl),
-  ]);
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
   const scene = new Scene();
   const alienModels = [];
   let animateTentacles;
   let requestedTrainingAlien = false;
-  const stationModels = new Map();
-  if (includeWorldModels) {
-    const { group, scanner } = createPirateStationModel();
-    for (const [id, model, rotation, antenna] of [
-      ["freight-station", station.scene, -.35, undefined],
-      [PIRATE_STATION_ID, group, -.14, scanner],
-    ]) {
-      model.rotation.y = rotation;
-      model.visible = false;
-      scene.add(model);
-      stationModels.set(id, { model, antenna, top: new Box3().setFromObject(model).max.y });
-    }
-  }
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1500);
   camera.position.set(0, cameraHeight * 60, 8 * 60);
   camera.lookAt(0, 0, 0);
@@ -213,7 +192,6 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   }
 
   const units = SHIP_VIEW_SPAN / spriteSize;
-  const updateAsteroids = meteorite && createAsteroidBatches(scene, meteorite.scene, units);
   const weaponModels = createShipWeaponModels();
   const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
@@ -230,8 +208,56 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
   let dirty = true;
   canvas.addEventListener("webglcontextrestored", () => { dirty = true; });
 
+  function loadOnDemand(url, prepare = (model) => model, fallbackUrl) {
+    let request;
+    let asset;
+    function load() {
+      request ??= loader.loadAsync(url)
+        .catch((error) => {
+          if (!fallbackUrl) throw error;
+          return loader.loadAsync(fallbackUrl);
+        })
+        .then(({ scene: model }) => {
+          asset = prepare(model);
+          dirty = true;
+          onReady?.();
+          return asset;
+        });
+      return request;
+    }
+    function read() {
+      if (!request) void load().catch(console.warn);
+      return asset;
+    }
+    return { load, read };
+  }
+
+  const civilian = loadOnDemand(modelUrl);
+  const pirate = loadOnDemand(pirateUrl);
+  const security = loadOnDemand(securityUrl);
+  const courier = loadOnDemand(courierUrl);
+  const asteroids = loadOnDemand(fieldAsteroidsUrl, (model) => createAsteroidBatches(scene, model, units), meteoriteUrl);
+  const station = loadOnDemand(stationUrl, (model) => {
+    model.rotation.y = -.35;
+    model.visible = false;
+    scene.add(model);
+    return { model, top: new Box3().setFromObject(model).max.y };
+  });
+  let stationData;
+  let updateAsteroids;
+  if (!includeWorldModels) await Promise.all([civilian.load(), courier.load()]);
+
+  function shipSource({ model }) {
+    if (model === STARTER_HULL) return capsule;
+    if (model === PATROL_HULL) return security.read();
+    if (model === "pirate") return pirate.read();
+    return (model === COURIER_HULL ? courier : civilian).read();
+  }
+
   const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = []) => {
     if (context.isContextLost()) return null;
+    if (includeWorldModels && meteors.length) updateAsteroids ??= asteroids.read();
+    if (includeWorldModels && stations.some(({ id }) => id === "freight-station")) stationData ??= station.read();
 
     const left = region?.left ?? 0;
     const top = region?.top ?? 0;
@@ -278,11 +304,12 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
     for (const [index, instance] of instances.entries()) {
       const { group, attitude, hull, jets, mounts, mounted } = instance;
       const entry = entries[index];
-      if (group.visible !== Boolean(entry)) {
-        group.visible = Boolean(entry);
+      const source = entry && shipSource(entry.sprite);
+      if (group.visible !== Boolean(source)) {
+        group.visible = Boolean(source);
         dirty = true;
       }
-      if (!entry) continue;
+      if (!source) continue;
       if (engineEffects.update(jets, entry.sprite, time)) dirty = true;
       if (time !== undefined) {
         const idle = jets.visible ? 0 : 1;
@@ -298,7 +325,6 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         if (previous || instance.idleBlend) dirty = true;
       }
       const isCapsule = entry.sprite.model === STARTER_HULL;
-      const source = isCapsule ? capsule : entry.sprite.model === "pirate" ? pirate.scene : entry.sprite.model === COURIER_HULL ? courier.scene : civilian.scene;
       if (instance.source !== source) {
         hull.clear();
         const model = source.clone();
@@ -307,7 +333,8 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         for (const [slotIndex, mount] of mounts.entries()) {
           const { x, y, z } = weaponMount(entry.sprite.model, slotIndex);
           mount.position.set(x, y, z);
-          mount.visible = isCapsule ? slotIndex === 2 : entry.sprite.model !== COURIER_HULL || slotIndex !== 2;
+          mount.visible = isCapsule ? slotIndex === 2 :
+            slotIndex !== 2 || (entry.sprite.model !== COURIER_HULL && entry.sprite.model !== PATROL_HULL);
           const socket = mount.getObjectByName("socket");
           if (socket) mount.remove(socket);
           const replacement = (isCapsule ? weaponModels.bellySocket : weaponModels.socket).clone();
@@ -349,24 +376,22 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
     }
 
     if (updateMissiles(missiles, width, height)) dirty = true;
-    for (const [id, { model, antenna, top }] of stationModels) {
-      const entry = stations.find((body) => body.id === id);
-      if (model.visible !== Boolean(entry)) dirty = true;
-      model.visible = Boolean(entry);
-      if (!entry) continue;
-      const scale = entry.radius * units / 6.4;
-      const elevation = -1.8 - top * scale;
-      // Shift along the camera axis to keep the lowered model aligned with its map position.
-      const x = (entry.x - width / 2) * units;
-      const z = (entry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y;
-      if (model.position.x !== x || model.position.z !== z || model.scale.x !== scale) {
-        model.position.set(x, elevation, z);
-        model.scale.setScalar(scale);
-        dirty = true;
-      }
-      if (antenna) {
-        antenna.rotation.y = time / 3_900;
-        dirty = true;
+    if (stationData) {
+      const { model: stationModel, top: stationTop } = stationData;
+      const entry = stations.find(({ id }) => id === "freight-station");
+      if (stationModel.visible !== Boolean(entry)) dirty = true;
+      stationModel.visible = Boolean(entry);
+      if (entry) {
+        const scale = entry.radius * units / 6.4;
+        const elevation = -1.8 - stationTop * scale;
+        // Shift along the camera axis to keep the lowered model aligned with its map position.
+        const x = (entry.x - width / 2) * units;
+        const z = (entry.y - height / 2) * units / CAMERA_ELEVATION_SINE + elevation * camera.position.z / camera.position.y;
+        if (stationModel.position.x !== x || stationModel.position.z !== z || stationModel.scale.x !== scale) {
+          stationModel.position.set(x, elevation, z);
+          stationModel.scale.setScalar(scale);
+          dirty = true;
+        }
       }
     }
     if (updateAsteroids?.(meteors, width, height, ratio, time)) dirty = true;
@@ -379,6 +404,7 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
         alienModels.push(creature);
         scene.add(creature);
         dirty = true;
+        onReady?.();
       }).catch(console.warn);
     }
     if (alienModels.length) {
@@ -407,6 +433,9 @@ export async function createShipRenderer(spriteSize, { includeWorldModels = fals
     }
     return canvas;
   };
+  draw.shipReady = (sprite) => Boolean(shipSource(sprite));
+  draw.asteroidsReady = () => includeWorldModels && Boolean(updateAsteroids ??= asteroids.read());
+  draw.stationReady = () => includeWorldModels && Boolean(stationData ??= station.read());
   draw.hasTrainingAlien = () => alienModels.length > 0;
   return draw;
 }

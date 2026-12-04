@@ -1,122 +1,21 @@
+import { hash, smooth, paintPlanet, paintNebulaTile, PALETTES } from "./space-textures.js";
+
+export { paintPlanet } from "./space-textures.js";
+
 const TILE_SIZE = 760;
-const DETAIL = 160;
 const PARALLAX = .12;
 const PLANET_PARALLAX = .24;
 const PLANET_SPACING = 1650;
 const MAX_PLANET_SIZE = 290;
 const CACHE_LIMIT = 64;
+const MAX_PENDING_TILES = 12;
 const ILLUSTRATION_RADIUS = 19_000;
 const ILLUSTRATION_FADE = 6_000;
-const PALETTES = [
-  [34, 91, 182], [108, 67, 192], [181, 68, 124], [212, 111, 63],
-  [146, 151, 79], [33, 159, 147], [45, 113, 191], [100, 64, 172],
-];
-
-function hash(x, y, seed) {
-  let value = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ seed;
-  value = Math.imul(value ^ (value >>> 13), 1274126177);
-  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
-}
-
-function mix(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function smooth(t) {
-  return t * t * (3 - 2 * t);
-}
-
-function noise(x, y, seed) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const sx = smooth(x - ix);
-  const sy = smooth(y - iy);
-  return mix(mix(hash(ix, iy, seed), hash(ix + 1, iy, seed), sx),
-    mix(hash(ix, iy + 1, seed), hash(ix + 1, iy + 1, seed), sx), sy);
-}
-
-function cloud(x, y, seed) {
-  return .55 * noise(x, y, seed) + .28 * noise(x * 2.1, y * 2.1, seed + 17) +
-    .12 * noise(x * 4.3, y * 4.3, seed + 31) + .05 * noise(x * 9, y * 9, seed + 53);
-}
-
-function paintNebula(tile, tileX, tileY, seed) {
-  const image = tile.createImageData(DETAIL, DETAIL);
-  for (let row = 0; row < DETAIL; row++) {
-    const y = tileY + row / (DETAIL - 1);
-    for (let col = 0; col < DETAIL; col++) {
-      const x = tileX + col / (DETAIL - 1);
-      const bendX = noise(x * .6, y * .6, seed + 3) - .5;
-      const bendY = cloud(x * .65, y * .65, seed + 5) - .5;
-      const gasX = x * .66 + bendX * 1.65;
-      const gasY = (y + x * .34) * 1.25 + bendY * 2.8;
-      const gas = cloud(gasX, gasY, seed);
-      const dust = cloud(gasX * 2, gasY * 3.5, seed + 7);
-      const density = Math.max(0, (gas - .34) * 1.7) ** 1.7;
-      const dustLane = Math.min(1, Math.max(0, (dust - .26) * 3.2));
-      const edge = Math.max(0, 1 - 19 * Math.abs(dust - .53));
-      const intensity = density * (.22 + .92 * dustLane);
-      const filament = density * edge ** 2 * .43;
-      const scatteredLight = Math.max(0, (gas - .25) * 8) * 2;
-      const hue = noise(x * .43, y * .43, seed + 11) * PALETTES.length;
-      const first = PALETTES[Math.floor(hue)];
-      const next = PALETTES[(Math.floor(hue) + 1) % PALETTES.length];
-      const blend = smooth(hue % 1);
-      const offset = (row * DETAIL + col) * 4;
-      image.data[offset] = 2 + intensity * mix(first[0], next[0], blend) + 100 * filament;
-      image.data[offset + 1] = 3 + intensity * mix(first[1], next[1], blend) + 168 * filament;
-      image.data[offset + 2] = 10 + intensity * mix(first[2], next[2], blend) + 204 * filament + scatteredLight;
-      image.data[offset + 3] = 255;
-    }
-  }
-  tile.putImageData(image, 0, 0);
-}
-
-export function paintPlanet(seed, color) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
-  const context = canvas.getContext("2d");
-  const image = context.createImageData(canvas.width, canvas.height);
-  for (let row = 0; row < canvas.height; row++) {
-    const y = (row + .5 - 128) / 97;
-    for (let col = 0; col < canvas.width; col++) {
-      const x = (col + .5 - 128) / 97;
-      const distance = Math.hypot(x, y);
-      const offset = (row * canvas.width + col) * 4;
-      const z = Math.sqrt(Math.max(0, 1 - distance * distance));
-      const light = Math.max(0, -.79 * x - .49 * y + .23 * z);
-      const surface = distance < 1;
-      const longitude = Math.atan2(x, z);
-      const latitude = Math.asin(Math.max(-1, Math.min(1, y)));
-      const clouds = surface ? cloud(longitude * 3, latitude * 7 + longitude, seed) : 0;
-      const bands = .5 + .5 * Math.sin(latitude * 24 + longitude * 4 + clouds * 8);
-      const atmosphere = (.18 + .82 * light) * Math.exp(-Math.abs(1 - distance) * 32);
-      for (let channel = 0; channel < 3; channel++) {
-        image.data[offset + channel] = 3 + color[channel] * (light * (.12 + clouds * (.52 + .37 * bands)) + atmosphere * .7);
-      }
-      image.data[offset + 3] = surface ? 255 : 215 * atmosphere;
-    }
-  }
-  context.putImageData(image, 0, 0);
-  return canvas;
-}
-
-function paintClusters(tile, x, y, seed) {
-  const count = Math.floor(12 + 50 * noise(x * .37, y * .37, seed + 29));
-  const centerX = 29 + 70 * hash(x, y, seed + 71);
-  const centerY = 29 + 70 * hash(x, y, seed + 73);
-  for (let i = 0; i < count; i++) {
-    const radius = 22 * hash(x, y, seed + 83 + i * 3) ** 1.6;
-    const angle = Math.PI * 2 * hash(x, y, seed + 84 + i * 3);
-    const brightness = hash(x, y, seed + 85 + i * 3);
-    tile.fillStyle = `rgba(200, 220, 255, ${.13 + brightness * .38})`;
-    tile.fillRect(centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius * .66,
-      .13 + brightness * .18, .13 + brightness * .18);
-  }
-}
-
 export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady } = {}) {
   const cache = new Map();
+  const pending = new Set();
+  let worker;
+  let useWorker = typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined";
   const planets = new Map();
   const illustrations = regions.map(({ x, y, url, empty }) => {
     if (empty) return { x, y, empty };
@@ -125,20 +24,58 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
     image.src = url;
     return { x, y, image };
   });
+  function remember(key, tile) {
+    cache.delete(key);
+    cache.set(key, tile);
+    if (cache.size > CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      cache.get(oldest).close?.();
+      cache.delete(oldest);
+    }
+    return tile;
+  }
+
+  function stopWorker() {
+    worker?.terminate();
+    worker = undefined;
+    useWorker = false;
+    pending.clear();
+    onReady?.();
+  }
+
+  function requestPicture(key, inputs) {
+    if (!useWorker) return false;
+    try {
+      if (!worker) {
+        worker = new Worker(new URL("./nebula-worker.js", import.meta.url), { type: "module" });
+        worker.onmessage = ({ data: { key, kind, tile } }) => {
+          pending.delete(key);
+          if (kind === "planet") planets.set(key, tile);
+          else remember(key, tile);
+          onReady?.();
+        };
+        worker.onerror = stopWorker;
+        worker.onmessageerror = stopWorker;
+      }
+      if (!pending.has(key) && pending.size < MAX_PENDING_TILES) {
+        pending.add(key);
+        worker.postMessage({ key, ...inputs });
+      }
+      return true;
+    } catch {
+      stopWorker();
+      return false;
+    }
+  }
+
   function tileAt(x, y) {
     const key = `${x},${y}`;
-    let canvas = cache.get(key);
-    if (canvas) {
-      cache.delete(key);
-    } else {
-      canvas = document.createElement("canvas");
-      canvas.width = canvas.height = DETAIL;
-      const tile = canvas.getContext("2d");
-      paintNebula(tile, x, y, seed);
-      paintClusters(tile, x, y, seed);
-    }
-    cache.set(key, canvas);
-    if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
+    const cached = cache.get(key);
+    if (cached) return remember(key, cached);
+    if (requestPicture(key, { kind: "nebula", x, y, seed })) return;
+    const canvas = document.createElement("canvas");
+    paintNebulaTile(canvas, x, y, seed);
+    remember(key, canvas);
     return canvas;
   }
 
@@ -150,9 +87,12 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
     if (opacity < 1) {
       const left = x * PARALLAX - width / 2;
       const top = y * PARALLAX - height / 2;
+      context.fillStyle = "#03050d";
+      context.fillRect(0, 0, width, height);
       for (let row = Math.floor(top / TILE_SIZE); row <= Math.floor((top + height) / TILE_SIZE); row++) {
         for (let col = Math.floor(left / TILE_SIZE); col <= Math.floor((left + width) / TILE_SIZE); col++) {
-          context.drawImage(tileAt(col, row), col * TILE_SIZE - left, row * TILE_SIZE - top, TILE_SIZE + 1, TILE_SIZE + 1);
+          const tile = tileAt(col, row);
+          if (tile) context.drawImage(tile, col * TILE_SIZE - left, row * TILE_SIZE - top, TILE_SIZE + 1, TILE_SIZE + 1);
         }
       }
     }
@@ -195,8 +135,14 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
         if (leftEdge > width || topEdge > height || leftEdge + size < 0 || topEdge + size < 0) continue;
 
         const palette = Math.floor(hash(col, row, seed + 109) * PALETTES.length);
-        if (!planets.has(palette)) planets.set(palette, paintPlanet(seed + palette, PALETTES[palette]));
-        context.drawImage(planets.get(palette), leftEdge, topEdge, size, size);
+        let planet = planets.get(palette);
+        if (!planet) {
+          const inputs = { kind: "planet", seed: seed + palette, color: PALETTES[palette] };
+          if (requestPicture(palette, inputs)) continue;
+          planet = paintPlanet(inputs.seed, inputs.color);
+          planets.set(palette, planet);
+        }
+        context.drawImage(planet, leftEdge, topEdge, size, size);
       }
     }
     context.restore();

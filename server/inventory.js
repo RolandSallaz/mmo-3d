@@ -3,6 +3,7 @@ import {
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
   ITEMS, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
+import { CONTRACT_CARGO } from "../shared/delivery-contracts.js";
 
 const STARTING_CREDITS = 0;
 
@@ -93,6 +94,7 @@ export function loseShipCargo(inventory, shipId) {
   if (!ship?.cargo || (!ship.cargo.some(Boolean) && !ship.storedCargo?.length)) return false;
   const lostDeliveryCargo = ship.cargo.includes(DELIVERY_CARGO) || ship.storedCargo?.includes(DELIVERY_CARGO);
   const lost = (item) => ship.cargo.includes(item) || ship.storedCargo?.includes(item);
+  if (inventory.deliveryContract && lost(CONTRACT_CARGO)) delete inventory.deliveryContract;
   if (inventory.firstDelivery === "completed" && inventory.aridFlight !== "completed" && lost(DELIVERY_REWARD_ENGINE)) {
     inventory.aridEngineReplacement = true;
     delete inventory.aridFlight;
@@ -245,15 +247,18 @@ export function tradeOre(inventory, { item, side, quantity }, total) {
 }
 
 export function unloadToStation(inventory) {
-  const items = [...inventory.cargo, ...(inventory.storedCargo ?? []), ...Object.values(inventory.equipment)].filter(Boolean);
+  const items = [...inventory.cargo, ...(inventory.storedCargo ?? []), ...Object.values(inventory.equipment)]
+    .filter((item) => item && item !== CONTRACT_CARGO);
   if (!items.length) return false;
   const storage = inventory.stationStorage ??= {};
   for (const item of items) storage[item] = (storage[item] ?? 0) + 1;
   for (const [item, count] of Object.entries(inventory.cargoExtras ?? {})) {
     if (items.includes(item)) storage[item] += count;
   }
-  inventory.cargo.fill(null);
-  delete inventory.storedCargo;
+  inventory.cargo = inventory.cargo.map((item) => item === CONTRACT_CARGO ? item : null);
+  if (inventory.storedCargo?.includes(CONTRACT_CARGO)) {
+    inventory.storedCargo = inventory.storedCargo.filter((item) => item === CONTRACT_CARGO);
+  } else delete inventory.storedCargo;
   delete inventory.cargoExtras;
   for (const slot of Object.keys(inventory.equipment)) inventory.equipment[slot] = null;
   return true;

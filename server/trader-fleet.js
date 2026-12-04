@@ -85,7 +85,7 @@ export class TraderFleet {
     return best;
   }
 
-  update(now, room, seconds) {
+  update(now, room, seconds, previousPositions) {
     if (now >= this.nextEconomyAt) {
       this.nextEconomyAt = now + ECONOMY_INTERVAL;
       for (const [port, production] of Object.entries(PORTS)) {
@@ -99,7 +99,7 @@ export class TraderFleet {
       const { ship } = pilot;
       if (!ship.hp) continue;
       if (ship.landing === "approach") {
-        room.approachDock(id, ship, seconds, now);
+        room.approachDock(id, ship, seconds, now, previousPositions);
         if (now >= pilot.retryAt && ship.landing === "approach") {
           room.beginDockApproach(id, ship, pilot.destination);
           pilot.retryAt = now + 120_000;
@@ -122,6 +122,26 @@ export class TraderFleet {
       const row = this.market.get(`${port}:${cargo.item}`);
       if (this.trading.has(row)) return;
       const quantity = Math.min(cargo.quantity, STOCK_LIMIT - row.stock);
+      if (!quantity) {
+        const from = room.dockPosition(port);
+        let destination;
+        let nearest = Infinity;
+        for (const other of Object.keys(PORTS)) {
+          if (other === port || this.market.get(`${other}:${cargo.item}`).stock >= STOCK_LIMIT) continue;
+          const to = room.dockPosition(other);
+          const distance = Math.hypot(to.x - from.x, to.y - from.y);
+          if (distance >= nearest) continue;
+          destination = other;
+          nearest = distance;
+        }
+        if (destination) {
+          pilot.destination = destination;
+          room.launchShip(ship, now);
+        } else {
+          pilot.readyAt = now + ECONOMY_INTERVAL;
+        }
+        return;
+      }
       pilot.credits += oreOrderTotal(port, cargo.item, row.stock, "sell", quantity);
       row.sold += quantity;
       this.setStock(row, port, cargo.item, row.stock + quantity);

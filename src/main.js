@@ -10,7 +10,7 @@ import { setupChat } from "./chat.js";
 import { Client } from "@colyseus/sdk";
 import { engineModel, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { drawShieldShell } from "./shield-effect.js";
-import { SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, pirateExhaustOffsets } from "../shared/ship-geometry.js";
+import { PATROL_HULL, PATROL_NOZZLE, SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, twinExhaustOffsets } from "../shared/ship-geometry.js";
 import { drawLaserShots, receiveLaserShots } from "./laser-effect.js";
 import { drawMissiles, syncMissiles } from "./missile-effect.js";
 import { interpolateMotion, MOTION_BUFFER_MS, sampleMotion } from "./motion.js";
@@ -21,10 +21,11 @@ import { setupQuests } from "./quests.js";
 import { addDamageNumber, drawDamageNumbers } from "./damage-numbers.js";
 import { createGameAudio } from "./game-audio.js";
 import { advanceFlight, estimateRouteSeconds, FLIGHT_TICK_MS } from "../shared/flight.js";
-import { estimateMovingArrival } from "../shared/solar-navigation.js";
+import { estimateMovingArrival, planFlight } from "../shared/solar-navigation.js";
 import spaceshipUrl from "./spaceship.webp";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import pirateAtlasUrl from "./pirate-directions.webp";
+import securityAtlasUrl from "./security-directions.webp";
 import {
   DESERT_ORBIT_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS,
   JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
@@ -161,6 +162,8 @@ const capsuleProfile = new Image();
 capsuleProfile.src = capsuleProfileUrl;
 const pirateAtlas = new Image();
 pirateAtlas.src = pirateAtlasUrl;
+const securityAtlas = new Image();
+securityAtlas.src = securityAtlasUrl;
 let activeRoom;
 let frame = 0;
 let renderPlanet;
@@ -172,7 +175,12 @@ function prepareWorldRenderers() {
   starLayers = createStarLayers(context);
 
   import("./ship-model.js")
-    .then(({ createShipRenderer }) => createShipRenderer(SHIP_SIZE, { includeWorldModels: true }))
+    .then(({ createShipRenderer }) => createShipRenderer(SHIP_SIZE, {
+      includeWorldModels: true,
+      onReady: () => {
+        if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+      },
+    }))
     .then((renderer) => {
       renderShipModels = renderer;
       if (renderer && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
@@ -186,6 +194,8 @@ function prepareWorldRenderers() {
 const visiblePlayers = new Map();
 let localSprite;
 let worldSize;
+let topology;
+let topologySize;
 let orbitSeconds = 0;
 let orbitSampleAt = 0;
 let serverClockOffset;
@@ -284,6 +294,22 @@ function shipAt(x, y) {
   return target;
 }
 
+function worldTopology() {
+  if (topology && topologySize === worldSize) return topology;
+  const gates = jumpGates(worldSize).map((gate) => ({
+    ...gate, radius: JUMP_GATE_RADIUS, description: "Пролетите сквозь проём или нажмите ЛКМ",
+  }));
+  topology = {
+    gates,
+    gateById: new Map(gates.map((gate) => [gate.id, gate])),
+    systems: travelSystems(worldSize),
+    zones: miningSystems(worldSize).map((system) => ({ ...system, id: system.fieldId })),
+    pirateStation: { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" },
+  };
+  topologySize = worldSize;
+  return topology;
+}
+
 function celestialTargets(time) {
   const planet = currentPlanet(time);
   const sun = sunPosition(worldSize);
@@ -298,13 +324,11 @@ function celestialTargets(time) {
       ...desertPlanetPosition(worldSize, orbitTime(time)), id: "arid",
       radius: DESERT_PLANET_RADIUS, label: "Арид",
     },
-    ...jumpGates(worldSize).map((gate) => ({
-      ...gate, radius: JUMP_GATE_RADIUS, description: "Пролетите сквозь проём или нажмите ЛКМ",
-    })),
+    ...worldTopology().gates,
     ...remoteCelestials(worldSize, orbitTime(time)).map((body) => body.system
       ? { ...body, description: "Космопорт · Нажмите для посадки" }
       : body),
-    { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" },
+    worldTopology().pirateStation,
   ];
 }
 
@@ -321,7 +345,11 @@ function syncMeteorites(state, time) {
       };
       meteoriteSprites.set(id, sprite);
     }
-    sampleMotion(sprite, rock, time);
+    if (rock.vx || rock.vy) sampleMotion(sprite, rock, time);
+    else {
+      sprite.x = sprite.targetX = rock.x;
+      sprite.y = sprite.targetY = rock.y;
+    }
     sprite.radius = rock.radius;
     sprite.hp = rock.hp;
     sprite.maxHp = rock.maxHp;
@@ -483,12 +511,17 @@ function selectTarget(id) {
   if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
 }
 
-function viewToWorld(pointer) {
+function viewOffset(pointer) {
   const bounds = world.getBoundingClientRect();
   return {
-    x: localSprite.x + (pointer.x - bounds.left - bounds.width / 2) / cameraZoom,
-    y: localSprite.y + (pointer.y - bounds.top - bounds.height / 2) / cameraZoom,
+    x: (pointer.x - bounds.left - bounds.width / 2) / cameraZoom,
+    y: (pointer.y - bounds.top - bounds.height / 2) / cameraZoom,
   };
+}
+
+function viewToWorld(pointer) {
+  const { x, y } = viewOffset(pointer);
+  return { x: localSprite.x + x, y: localSprite.y + y };
 }
 
 world.addEventListener("contextmenu", (event) => event.preventDefault());
@@ -589,16 +622,17 @@ function selectNavigationTarget(id) {
 }
 
 function frontierTargets() {
-  return miningSystems(worldSize).map((system) => ({ ...system, id: system.fieldId }));
+  return worldTopology().zones;
 }
 
-function setDestination(x, y, direct = false, useGates = true) {
+function setDestination(x, y, direct = false, steering) {
   galaxyDestination = undefined;
   activeRoom.send("move", {
     x: Math.max(0, Math.min(worldSize, x)),
     y: Math.max(0, Math.min(worldSize, y)),
     direct,
-    useGates,
+    useGates: !steering,
+    steering,
   });
 }
 
@@ -614,19 +648,40 @@ function pinchDistance() {
 const STEERING_HOLD_MS = 300;
 const STEERING_DRAG_PX = 6;
 
+function steeringOffset() {
+  const offset = viewOffset(flightPointer);
+  return Math.hypot(offset.x, offset.y) * cameraZoom < STEERING_DRAG_PX ? { x: 0, y: 0 } : offset;
+}
+
 function startSteering() {
-  if (flightPointer.steering) return;
+  if (!flightPointer || flightPointer.steering || !canNavigate()) return;
   clearTimeout(steeringTimer);
   flightPointer.steering = true;
   steerTowardPointer();
   steeringTimer = setInterval(steerTowardPointer, 65);
+  if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
 }
 
 function steerTowardPointer() {
-  if (!activeRoom || !localSprite?.hp || !flightPointer) return;
+  if (!canNavigate() || !flightPointer?.steering) return;
 
-  const point = viewToWorld(flightPointer);
-  setDestination(point.x, point.y, flightPointer.direct, false);
+  const offset = steeringOffset();
+  const centered = offset.x === 0 && offset.y === 0;
+  if (centered && flightPointer.centered) return;
+  flightPointer.centered = centered;
+  setDestination(localSprite.x + offset.x, localSprite.y + offset.y, flightPointer.direct, offset);
+}
+
+function displayedFlightRoute() {
+  if (!flightPointer?.steering) return flightRoute;
+  const offset = steeringOffset();
+  if (offset.x === 0 && offset.y === 0) return [];
+  if (flightPointer.constrained) return flightRoute;
+  const target = {
+    x: Math.max(0, Math.min(worldSize, localSprite.x + offset.x)),
+    y: Math.max(0, Math.min(worldSize, localSprite.y + offset.y)),
+  };
+  return planFlight(localSprite, target, worldSize, flightPointer.direct);
 }
 
 function stopSteering() {
@@ -772,17 +827,22 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
   return map;
 }
 
-function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...extras], missileRange, time) {
+function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route = flightRoute) {
   const { window: mapWindow, canvas, context: mapContext, cache } = map;
   if (mapWindow.hidden) return;
   const galaxy = mapWindow.mode === "galaxy";
-  const systems = galaxy ? travelSystems(worldSize) : [];
-  const currentSystem = systems.reduce((nearest, system) => {
-    const distance = (body) => Math.hypot(body.x - localSprite.x, body.y - localSprite.y);
-    return distance(system) < distance(nearest) ? system : nearest;
-  }, systems[0]);
-  if (galaxy ? cache.lastDraw !== -Infinity && cache.systemId === currentSystem.id && cache.galaxyDestination === galaxyDestination :
-      cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange && time - cache.lastDraw < 33) return;
+  const { systems, zones } = worldTopology();
+  let currentSystem;
+  if (galaxy) {
+    let nearest = Infinity;
+    for (const system of systems) {
+      const distance = (system.x - localSprite.x) ** 2 + (system.y - localSprite.y) ** 2;
+      if (distance >= nearest) continue;
+      nearest = distance;
+      currentSystem = system;
+    }
+    if (cache.lastDraw !== -Infinity && cache.systemId === currentSystem.id && cache.galaxyDestination === galaxyDestination) return;
+  } else if (cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange && time - cache.lastDraw < 33) return;
   const size = canvas.clientWidth;
   if (!size) return;
   cache.lastDraw = time;
@@ -799,10 +859,11 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...e
   cache.zoom = cameraZoom;
   cache.missileRange = missileRange;
   const range = Math.min(mapWindow.zoom, worldSize);
-  const zones = frontierTargets();
-  const focusedPlanet = [planet, desert, station, ...zones].find(({ id }) => id === mapWindow.focusedPlanet);
+  const [planet, sun, station, desert, ...extras] = bodies;
+  const focusedPlanet = bodies.find(({ id }) => id === mapWindow.focusedPlanet) ??
+    zones.find(({ id }) => id === mapWindow.focusedPlanet);
   const inspected = mapWindow.inspectedSystemId
-    ? travelSystems(worldSize).find(({ id }) => id === mapWindow.inspectedSystemId) : undefined;
+    ? systems.find(({ id }) => id === mapWindow.inspectedSystemId) : undefined;
   const questTarget = quests.mapTarget;
   const center = inspected ?? focusedPlanet ?? localSprite;
   const left = Math.max(0, Math.min(worldSize - range, center.x - range / 2));
@@ -924,7 +985,7 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...e
     mark(target, 7);
   }
 
-  const questDestination = [planet, desert, station].find(({ id }) => id === questTarget);
+  const questDestination = bodies.find(({ id }) => id === questTarget);
   if (questDestination) {
     const x = (questDestination.x - left) * scale;
     const y = (questDestination.y - top) * scale;
@@ -947,14 +1008,14 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...e
     mapContext.restore();
   }
 
-  if (flightRoute.length) {
+  if (route.length) {
     mapContext.save();
     mapContext.strokeStyle = "#8ee9ffd9";
     mapContext.lineWidth = 1.2;
     mapContext.setLineDash([3, 4]);
     mapContext.beginPath();
     mapContext.moveTo((localSprite.x - left) * scale, (localSprite.y - top) * scale);
-    for (const point of flightRoute) {
+    for (const point of route) {
       const x = (point.x - left) * scale;
       const y = (point.y - top) * scale;
       if (point.jumpExit) mapContext.moveTo(x, y);
@@ -962,7 +1023,7 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...e
     }
     mapContext.stroke();
     mapContext.setLineDash([]);
-    const destination = flightRoute.at(-1);
+    const destination = route.at(-1);
     mapContext.beginPath();
     mapContext.arc((destination.x - left) * scale, (destination.y - top) * scale, 3, 0, 2 * Math.PI);
     mapContext.stroke();
@@ -973,7 +1034,7 @@ function drawMap(map, viewWidth, viewHeight, [planet, sun, station, desert, ...e
     if (!player.hp || (!showContacts && !player.local)) continue;
     const x = (player.x - left) * scale;
     const y = (player.y - top) * scale;
-    mapContext.fillStyle = player.local ? "#7ee8ff" : "#fff";
+    mapContext.fillStyle = player.local ? "#7ee8ff" : player.labelColor ?? "#fff";
     mapContext.fillRect(x - 2, y - 2, 4, 4);
     mark(player, 7);
   }
@@ -1069,14 +1130,14 @@ function drawWorld(time) {
   context.clearRect(0, 0, width, height);
 
   const motionTime = time - (serverClockOffset ?? 0) - MOTION_BUFFER_MS;
-  let animating = cameraZoom !== targetCameraZoom;
+  let animating = cameraZoom !== targetCameraZoom || Boolean(flightPointer?.steering);
   if (pirateShip && interpolateShip(pirateShip, time, motionTime)) animating = true;
   for (const player of visiblePlayers.values()) {
     if (interpolateShip(player, time, motionTime)) animating = true;
   }
   for (const [id, rock] of meteoriteSprites) {
     if (motionTime >= (rock.removeAt ?? Infinity)) meteoriteSprites.delete(id);
-    else interpolateMotion(rock, motionTime);
+    else if (rock.vx || rock.vy || rock.removeAt !== undefined) interpolateMotion(rock, motionTime);
   }
   for (const missile of missileSprites.values()) interpolateMotion(missile, motionTime);
   for (const [id, charge] of slimeCharges) {
@@ -1121,10 +1182,10 @@ function drawWorld(time) {
     }
   }
   if (drawDesertPlanet(desert, sun, centerX, centerY, width, height, time)) animating = true;
-  const extras = bodies.slice(4);
-  const remoteBodies = extras.filter((body) => !body.exitId && body.id !== PIRATE_STATION_ID);
+  const { gates, pirateStation } = worldTopology();
+  const remoteBodies = bodies.slice(4 + gates.length, -1);
   if (drawRemoteBodies(context, remoteBodies, localSprite, width, height, 1, time)) animating = true;
-  if (drawJumpGates(extras.filter((body) => body.exitId), centerX, centerY, width, height, time)) animating = true;
+  if (drawJumpGates(gates, centerX, centerY, width, height, time)) animating = true;
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
   const showRanges = isCombatTarget(target);
   const attacking = Boolean(localSprite.attackTarget);
@@ -1136,12 +1197,13 @@ function drawWorld(time) {
   }
   const missileRange = showRanges && !target.ship.missile &&
     WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;
-  for (const map of maps) drawMap(map, width, height, bodies, missileRange, time);
+  const route = displayedFlightRoute();
+  for (const map of maps) drawMap(map, width, height, bodies, missileRange, time, route);
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
   context.font = "13px system-ui";
   context.textAlign = "center";
-  if (drawShips(time, width, height, ratio, [station, extras.find((body) => body.id === PIRATE_STATION_ID)])) animating = true;
-  drawFlightPath(centerX, centerY);
+  if (drawShips(time, width, height, ratio, [station, pirateStation])) animating = true;
+  drawFlightPath(centerX, centerY, route);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
   targetStatus.hidden = !target;
@@ -1459,7 +1521,7 @@ function drawSolarHeat(time, width, height, stars) {
 
 function updateFlightEta(time) {
   const { landing, dockTarget } = localSprite;
-  if (!localSprite.hp || !flightRoute.length || (landing && landing !== "approach")) {
+  if (!localSprite.hp || flightPointer?.steering || !flightRoute.length || (landing && landing !== "approach")) {
     flightEta.hidden = true;
     return;
   }
@@ -1488,18 +1550,23 @@ function updateFlightEta(time) {
 }
 
 function estimatePointArrival() {
-  const jump = flightRoute.findIndex((point) => point.jumpExit);
-  if (jump === -1) return estimateRouteSeconds(localSprite, flightRoute);
-  const exit = { ...localSprite, ...flightRoute[jump] };
-  return estimateRouteSeconds(localSprite, flightRoute.slice(0, jump))
-    + estimateRouteSeconds(exit, flightRoute.slice(jump + 1));
+  let ship = localSprite;
+  let start = 0;
+  let seconds = 0;
+  for (const [index, point] of flightRoute.entries()) {
+    if (!point.jumpExit) continue;
+    seconds += estimateRouteSeconds(ship, flightRoute.slice(start, index));
+    ship = { ...localSprite, ...point };
+    start = index + 1;
+  }
+  return seconds + estimateRouteSeconds(ship, flightRoute.slice(start));
 }
 
-function drawFlightPath(centerX, centerY) {
-  const waypoint = flightRoute[0];
+function drawFlightPath(centerX, centerY, route) {
+  const waypoint = route[0];
   if (!waypoint) return;
-  const jump = flightRoute.findIndex((point) => point.jumpExit);
-  const visibleRoute = jump === -1 ? flightRoute : flightRoute.slice(0, jump);
+  const jump = route.findIndex((point) => point.jumpExit);
+  const visibleRoute = jump === -1 ? route : route.slice(0, jump);
   const destination = visibleRoute.at(-1);
 
   const path = {
@@ -1651,6 +1718,9 @@ function drawShips(time, width, height, ratio, stations) {
     return x >= -padding && y >= -padding && x <= width + padding && y <= height + padding
       ? [{ ...station, x, y, position: station }] : [];
   });
+  const pirateStation = visibleStations.find(({ id }) => id === PIRATE_STATION_ID);
+  if (pirateStation) drawPirateStation(context, pirateStation.position, localSprite, width, height);
+  const webglStations = visibleStations.filter(({ id }) => id !== PIRATE_STATION_ID);
   const aliens = [];
   for (const alien of wildNoctils.values()) {
     if (!alien?.hp) continue;
@@ -1662,8 +1732,17 @@ function drawShips(time, width, height, ratio, stations) {
         nickname: alien.nickname, charging: alien.charging });
     }
   }
-  const region = renderShipModels && modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
-  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations, region, aliens);
+  const modelShips = [];
+  const fallbackShips = [];
+  for (const entry of entries) {
+    (renderShipModels?.shipReady(entry.sprite) ? modelShips : fallbackShips).push(entry);
+  }
+  const rocksReady = meteors.length > 0 && renderShipModels?.asteroidsReady();
+  const stationReady = webglStations.length > 0 && renderShipModels?.stationReady();
+  const modelMeteors = rocksReady ? meteors : [];
+  const modelStations = stationReady ? webglStations : [];
+  const region = renderShipModels && modelRegion(width, height, ratio, modelShips, projectiles, modelMeteors, modelStations, aliens);
+  const models = region && renderShipModels(modelShips, width, height, ratio, time, projectiles, modelMeteors, modelStations, region, aliens);
   const fallbackAliens = (!models || !renderShipModels.hasTrainingAlien()) && trainingAlienFallback.naturalWidth;
   for (const { x, y, radius, angle } of fallbackAliens ? aliens : []) {
     const size = radius * 2.35;
@@ -1675,60 +1754,58 @@ function drawShips(time, width, height, ratio, stations) {
   }
   if (models) {
     context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
-  } else {
+  }
+  if (!models || !rocksReady) {
     for (const meteor of meteors) drawMeteoriteFallback(meteor, time);
-    for (const { sprite, x, y, aim } of entries) {
-      const angle = Math.round(sprite.heading / SHIP_FRAME_STEP) % shipFrames.length;
-      const index = (angle + shipFrames.length) % shipFrames.length;
-      const capsule = sprite.model === "capsule";
-      const pirate = sprite.model === "pirate";
-      const heading = capsule ? sprite.heading : index * SHIP_FRAME_STEP;
-      const thrusting = time < (sprite.thrustUntil ?? 0);
+  }
+  for (const { sprite, x, y, aim } of models ? fallbackShips : entries) {
+    const angle = Math.round(sprite.heading / SHIP_FRAME_STEP) % shipFrames.length;
+    const index = (angle + shipFrames.length) % shipFrames.length;
+    const capsule = sprite.model === "capsule";
+    const pirate = sprite.model === "pirate";
+    const patrol = sprite.model === PATROL_HULL;
+    const heading = capsule ? sprite.heading : index * SHIP_FRAME_STEP;
+    const thrusting = time < (sprite.thrustUntil ?? 0);
 
-      context.save();
-      context.translate(x, y);
-      if (pirate) {
-        drawEngineFlames(time, pirateExhaustOffsets(heading), heading,
-          sprite.security ? ["#5dbcff", "#d9f4ff"] : ["#ff9c32", "#fff0a3"]);
-      } else if (thrusting) {
-        const nozzles = capsule ? [[-Math.sin(heading) * .21, Math.cos(heading) * .21]] : shipFrames[index];
-        drawEngineFlames(time, nozzles, heading, engineModel(sprite.engineModel).exhaust);
-      }
-      if (capsule) {
-        context.rotate(sprite.heading);
-        if (capsuleProfile.naturalWidth) context.drawImage(capsuleProfile, -SHIP_SIZE / 2, -SHIP_SIZE / 2, SHIP_SIZE, SHIP_SIZE);
-      } else {
-        if (!pirate && !thrusting) context.rotate(Math.sin(time / 700 + sprite.x * 0.012) * 0.025);
-        const frameX = (index % SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
-        const frameY = Math.floor(index / SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
-        const atlas = pirate ? pirateAtlas : ship;
-        if (atlas.naturalWidth) context.drawImage(atlas, frameX, frameY, SHIP_FRAME_SIZE, SHIP_FRAME_SIZE,
-          -SHIP_SIZE / 2, -SHIP_SIZE / 2, SHIP_SIZE, SHIP_SIZE);
-      }
-      context.restore();
+    context.save();
+    context.translate(x, y);
+    if (pirate || patrol) {
+      drawEngineFlames(time, twinExhaustOffsets(heading, patrol ? PATROL_NOZZLE : undefined), heading,
+        patrol ? ["#5dbcff", "#d9f4ff"] : ["#ff9c32", "#fff0a3"]);
+    } else if (thrusting) {
+      const nozzles = capsule ? [[-Math.sin(heading) * .21, Math.cos(heading) * .21]] : shipFrames[index];
+      drawEngineFlames(time, nozzles, heading, engineModel(sprite.engineModel).exhaust);
+    }
+    if (capsule) {
+      context.rotate(sprite.heading);
+      if (capsuleProfile.naturalWidth) context.drawImage(capsuleProfile, -SHIP_SIZE / 2, -SHIP_SIZE / 2, SHIP_SIZE, SHIP_SIZE);
+    } else {
+      if (!pirate && !patrol && !thrusting) context.rotate(Math.sin(time / 700 + sprite.x * 0.012) * 0.025);
+      const frameX = (index % SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
+      const frameY = Math.floor(index / SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
+      const atlas = patrol ? securityAtlas : pirate ? pirateAtlas : ship;
+      if (atlas.naturalWidth) context.drawImage(atlas, frameX, frameY, SHIP_FRAME_SIZE, SHIP_FRAME_SIZE,
+        -SHIP_SIZE / 2, -SHIP_SIZE / 2, SHIP_SIZE, SHIP_SIZE);
+    }
+    context.restore();
 
-      for (const [slot, weapon] of aim.entries()) {
-        if (!weapon) continue;
-        context.strokeStyle = "#253b53";
-        context.lineWidth = 4;
-        context.beginPath();
-        context.moveTo(x + weapon.base.x, y + weapon.base.y);
-        context.lineTo(x + weapon.muzzle.x, y + weapon.muzzle.y);
-        context.stroke();
-        context.fillStyle = LASER_MODELS[sprite[WEAPON_MOUNTS[slot].field]].color;
-        context.fillRect(x + weapon.muzzle.x - 1, y + weapon.muzzle.y - 1, 2, 2);
-      }
+    for (const [slot, weapon] of aim.entries()) {
+      if (!weapon) continue;
+      context.strokeStyle = "#253b53";
+      context.lineWidth = 4;
+      context.beginPath();
+      context.moveTo(x + weapon.base.x, y + weapon.base.y);
+      context.lineTo(x + weapon.muzzle.x, y + weapon.muzzle.y);
+      context.stroke();
+      context.fillStyle = LASER_MODELS[sprite[WEAPON_MOUNTS[slot].field]].color;
+      context.fillRect(x + weapon.muzzle.x - 1, y + weapon.muzzle.y - 1, 2, 2);
     }
   }
   for (const station of visibleStations) {
-    const { x, y, radius, id, label, position } = station;
-    if (!models) {
-      if (id === PIRATE_STATION_ID) {
-        drawPirateStation(context, position, localSprite, width, height);
-      } else if (stationFallback.naturalWidth) {
-        const size = radius * 15.2 / 6.4;
-        context.drawImage(stationFallback, x - size / 2, y - size / 2, size, size);
-      }
+    const { x, y, radius, id, label } = station;
+    if ((!models || !stationReady) && id === "freight-station" && stationFallback.naturalWidth) {
+      const size = radius * 15.2 / 6.4;
+      context.drawImage(stationFallback, x - size / 2, y - size / 2, size, size);
     }
     context.fillStyle = station.color ?? "#a8ebff";
     context.fillText(label, x, y + radius + 15);
@@ -2150,15 +2227,27 @@ async function connect(nickname, reconnectionToken) {
       if (hit.hull && hit.incoming) gameAudio.play("hull", hit, localSprite);
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
-    room.onMessage("flight:route", (route) => {
+    room.onMessage("flight:route", (update) => {
       if (activeRoom !== room) return;
+      const route = Array.isArray(update) ? update : update.route;
+      if (flightPointer?.steering && !Array.isArray(update)) flightPointer.constrained = update.constrained;
       flightRoute = route;
+      if (!route.length) galaxyDestination = undefined;
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
+    });
+    room.onMessage("flight:notice", (message) => {
+      if (activeRoom !== room) return;
+      galaxyDestination = undefined;
+      showFlightNotice(message);
+      if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
+    });
+    room.onMessage("security:notice", (message) => {
+      if (activeRoom === room) showFlightNotice(message);
     });
     room.onMessage("gate:jump", (jump) => {
       if (activeRoom !== room) return;
       showFlightNotice("Прыжок выполнен");
-      const gate = jumpGates(worldSize).find(({ id }) => id === jump.sourceId);
+      const gate = worldTopology().gateById.get(jump.sourceId);
       if (gate && localSprite && !world.hidden && world.width && world.height) {
         const image = document.createElement("canvas");
         image.width = world.width;
@@ -2260,9 +2349,9 @@ async function connect(nickname, reconnectionToken) {
         sprite.engineModel = player.engineModel;
         sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.model = player.model;
-        sprite.security = id.startsWith("npc:patrol:");
-        sprite.hostile = player.model === "pirate" && !sprite.security;
-        if (sprite.security) sprite.labelColor = "#7ee8ff";
+        const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
+        sprite.hostile = player.model === "pirate" && !patrol;
+        if (patrol) sprite.labelColor = "#7ee8ff";
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
           Math.hypot(player.x - sprite.x, player.y - sprite.y) > 1000;

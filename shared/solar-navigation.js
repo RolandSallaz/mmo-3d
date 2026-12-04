@@ -3,6 +3,16 @@ import { advanceFlight, estimateRouteSeconds } from "./flight.js";
 
 const FULL_TURN = 2 * Math.PI;
 const ARC_STEP = Math.PI / 15;
+let cachedWorldSize;
+let cachedStars;
+
+function navigationStars(worldSize) {
+  if (!cachedStars || worldSize !== cachedWorldSize) {
+    cachedStars = solarSystems(worldSize);
+    cachedWorldSize = worldSize;
+  }
+  return cachedStars;
+}
 
 export function estimateMovingArrival(ship, positionAfter, worldSize) {
   let seconds = 0;
@@ -26,7 +36,7 @@ function closestDistance(start, end, center) {
 export function advanceSafeFlight(ship, waypoint, seconds, worldSize) {
   const start = { x: ship.x, y: ship.y };
   const arrived = advanceFlight(ship, waypoint, seconds, worldSize);
-  const blocked = solarSystems(worldSize).some((star) => {
+  const blocked = navigationStars(worldSize).some((star) => {
     const distance = Math.hypot(start.x - star.x, start.y - star.y);
     return closestDistance(start, ship, star) < Math.min(distance, star.heatRadius) - 1e-6;
   });
@@ -38,7 +48,7 @@ export function advanceSafeFlight(ship, waypoint, seconds, worldSize) {
 export function planFlight(start, destination, worldSize, direct = false) {
   if (direct) return [destination];
   let route = [destination];
-  for (const star of solarSystems(worldSize)) {
+  for (const star of navigationStars(worldSize)) {
     let previous = start;
     route = route.flatMap((point) => {
       const segment = planAroundStar(previous, point, star);

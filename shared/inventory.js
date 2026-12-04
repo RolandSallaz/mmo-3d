@@ -1,4 +1,5 @@
 import { ENGINE_MODELS, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "./equipment.js";
+import { CONTRACT_CARGO } from "./delivery-contracts.js";
 
 export const CARGO_SIZE = 24;
 export const STARTER_CARGO_SIZE = 4;
@@ -47,6 +48,10 @@ export const ITEMS = {
   [DELIVERY_CARGO]: {
     name: "Груз Люмены", icon: "lumena-freight", questItem: true,
     description: "Квестовый контейнер. Сдаётся на грузовой станции Люмены.",
+  },
+  [CONTRACT_CARGO]: {
+    name: "Опломбированный контейнер", icon: "lumena-freight", questItem: true,
+    description: "Груз по межсистемному контракту. Передаётся получателю через доску заданий.",
   },
   pulse: { ...LASER_MODELS.pulse, slot: "weapon", description: "Импульсная лазерная пушка." },
   starterLaser: { ...LASER_MODELS.starterLaser, slot: "weapon", description: "Лёгкий лазер для стартовой капсулы." },

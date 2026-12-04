@@ -5,6 +5,10 @@ const FLIGHT_CLEARANCE = 110;
 const DESTINATION_CLEARANCE = 32;
 const TURN_CLEARANCE = 22;
 
+function bufferedRock(rock, clearance) {
+  return { ...rock, clearance, clearanceSquared: clearance * clearance };
+}
+
 export function routeCrossesField(start, route, center, radius) {
   let from = start;
   for (const waypoint of route) {
@@ -20,7 +24,7 @@ export function routeCrossesField(start, route, center, radius) {
 }
 
 export function createFieldFlight(asteroids) {
-  const rocks = asteroids.map((rock) => ({ ...rock, clearance: rock.radius + TURN_CLEARANCE }));
+  const rocks = asteroids.map((rock) => bufferedRock(rock, rock.radius + TURN_CLEARANCE));
   return (ship, waypoint, seconds, worldSize) => {
     const start = { x: ship.x, y: ship.y };
     const arrived = advanceSafeFlight(ship, waypoint, seconds, worldSize);
@@ -45,14 +49,20 @@ function segmentClear(from, to, rocks) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const lengthSquared = dx * dx + dy * dy;
+  const minX = Math.min(from.x, to.x);
+  const maxX = Math.max(from.x, to.x);
+  const minY = Math.min(from.y, to.y);
+  const maxY = Math.max(from.y, to.y);
   for (const rock of rocks) {
+    if (rock.x + rock.clearance < minX || rock.x - rock.clearance > maxX ||
+        rock.y + rock.clearance < minY || rock.y - rock.clearance > maxY) continue;
     const ox = from.x - rock.x;
     const oy = from.y - rock.y;
     const projection = ox * dx + oy * dy;
     // If a pilot starts in the buffer, allow them to fly directly out of it.
-    if (projection >= 0 && ox * ox + oy * oy < rock.clearance ** 2) continue;
+    if (projection >= 0 && ox * ox + oy * oy < rock.clearanceSquared) continue;
     const t = lengthSquared ? Math.max(0, Math.min(1, -projection / lengthSquared)) : 0;
-    if ((ox + dx * t) ** 2 + (oy + dy * t) ** 2 < rock.clearance ** 2 - .01) return false;
+    if ((ox + dx * t) ** 2 + (oy + dy * t) ** 2 < rock.clearanceSquared - .01) return false;
   }
   return true;
 }
@@ -71,7 +81,7 @@ function outsideRocks(point, rocks) {
 }
 
 export function createAsteroidNavigator(asteroids) {
-  const rocks = asteroids.map((rock) => ({ ...rock, clearance: rock.radius + FLIGHT_CLEARANCE }));
+  const rocks = asteroids.map((rock) => bufferedRock(rock, rock.radius + FLIGHT_CLEARANCE));
   const destinationRocks = asteroids.map((rock) => ({ ...rock, clearance: rock.radius + DESTINATION_CLEARANCE }));
   let nodes;
   let edges;
@@ -82,7 +92,7 @@ export function createAsteroidNavigator(asteroids) {
       const angle = index * 2 * Math.PI / WAYPOINTS_PER_ROCK;
       const radius = rock.clearance * vertexScale;
       return { x: rock.x + radius * Math.cos(angle), y: rock.y + radius * Math.sin(angle) };
-    })).filter((point) => rocks.every((rock) => Math.hypot(point.x - rock.x, point.y - rock.y) >= rock.clearance));
+    })).filter((point) => rocks.every((rock) => (point.x - rock.x) ** 2 + (point.y - rock.y) ** 2 >= rock.clearanceSquared));
     edges = nodes.map(() => []);
     for (const [index, point] of nodes.entries()) {
       for (let neighbor = index + 1; neighbor < nodes.length; neighbor++) {
@@ -96,11 +106,12 @@ export function createAsteroidNavigator(asteroids) {
   }
 
   function findPath(start, goal) {
-    const arrivalRocks = rocks.map((rock) => ({
-      ...rock,
-      clearance: Math.min(rock.clearance, Math.max(rock.radius + DESTINATION_CLEARANCE,
-        Math.hypot(goal.x - rock.x, goal.y - rock.y))),
-    }));
+    const arrivalRocks = rocks.map((rock) => {
+      const dx = goal.x - rock.x;
+      const dy = goal.y - rock.y;
+      if (dx * dx + dy * dy >= rock.clearanceSquared) return rock;
+      return bufferedRock(rock, Math.max(rock.radius + DESTINATION_CLEARANCE, Math.hypot(dx, dy)));
+    });
     if (segmentClear(start, goal, arrivalRocks)) return [goal];
     ensureGraph();
     const distances = new Float64Array(nodes.length).fill(Infinity);
