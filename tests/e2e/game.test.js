@@ -5,8 +5,8 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { acceptFirstDelivery, createInventory } from "../../server/inventory.js";
 import { FIRST_DELIVERY } from "../../shared/delivery-contracts.js";
-import { DELIVERY_CARGO, DELIVERY_REWARD_ENGINE } from "../../shared/inventory.js";
-import { WORLD_SIZE, jumpGates, sunPosition } from "../../shared/world.js";
+import { COURIER_HULL, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE } from "../../shared/inventory.js";
+import { PIRATE_STATION_ID, WORLD_SIZE, jumpGates, pirateStationPosition, sunPosition } from "../../shared/world.js";
 import { connectPilot, createPilot, startGame, waitFor } from "./game.js";
 
 let game;
@@ -195,4 +195,42 @@ test("the game server takes a ship through a gate and places it at the reciproca
   await waitFor(() => jump, "jump through the Lumena–Nival gate");
   assert.equal(jump.sourceId, gate.id);
   assert.ok(Math.hypot(jump.x - exit.x, jump.y - exit.y) < 120);
+});
+
+test("the Lumena raider respawns at the Black Dock and jumps back to its patrol", { timeout: 40_000 }, async (t) => {
+  const observer = await connectPilot(game, await createPilot(game, { nickname: "Наблюдатель" }));
+  t.after(() => observer.room.leave());
+  const raiderId = "npc:raider:2";
+  const raider = () => observer.room.state?.players?.get(raiderId);
+  const sun = sunPosition(WORLD_SIZE);
+  const nearLumena = (ship) => Math.hypot(ship.x - sun.x, ship.y - sun.y) < 10_000;
+  const target = await waitFor(() => {
+    const ship = raider();
+    if (ship?.hp && !ship.landing && nearLumena(ship)) return { x: ship.x, y: ship.y };
+  }, "the raider on its Lumena patrol");
+
+  const inventory = createInventory();
+  inventory.shipModel = inventory.ownedShips[0].model = COURIER_HULL;
+  inventory.equipment["weapon-left"] = inventory.equipment["weapon-right"] = "ion";
+  const attacker = await connectPilot(game, await createPilot(game, {
+    nickname: "Охотник за пиратами", inventory, position: { x: target.x + 55, y: target.y, heading: 0 },
+  }));
+  t.after(() => attacker.room.leave());
+  await waitFor(() => attacker.player?.hp, "the armed pilot ready to attack");
+  attacker.room.send("attack", raiderId);
+  await waitFor(() => raider()?.hp === 0, "the Lumena raider destroyed");
+
+  const base = pirateStationPosition(WORLD_SIZE);
+  const docked = await waitFor(() => {
+    const ship = raider();
+    if (ship?.landing === "landed") return { ...ship };
+  }, "the raider respawned in the dock");
+  assert.equal(docked.dockTarget, PIRATE_STATION_ID);
+  assert.equal(docked.x, base.x);
+  assert.equal(docked.y, base.y);
+  assert.equal(docked.hp, docked.maxHp);
+  assert.equal(docked.shield, docked.maxShield);
+  assert.equal(docked.attackTarget, "");
+  await waitFor(() => raider()?.landing === "launching", "the raider launching from the dock");
+  await waitFor(() => raider()?.hp && !raider().landing && nearLumena(raider()), "the raider returning through the gate", 15_000);
 });

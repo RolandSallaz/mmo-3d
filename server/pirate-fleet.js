@@ -1,6 +1,6 @@
 import { LASER_MODELS } from "../shared/equipment.js";
 import { flyNpc, interceptNpc } from "./npc-flight.js";
-import { jumpGates, pirateStationPosition, sunPosition, WORLD_SIZE } from "../shared/world.js";
+import { jumpGates, PIRATE_STATION_ID, pirateStationPosition, sunPosition, WORLD_SIZE } from "../shared/world.js";
 
 export const PIRATE_PREFIX = "npc:raider:";
 const HARBOR = pirateStationPosition(WORLD_SIZE);
@@ -8,9 +8,11 @@ const SUN = sunPosition(WORLD_SIZE);
 const GATES = jumpGates(WORLD_SIZE);
 const SCAN_INTERVAL = 450;
 const DETECTION_RANGE = 950;
+const PATROL_RADIUS = 560;
 const CHASE_LIMIT = 2400;
 const CHASE_MS = 15_000;
 const REPAIR_MS = 6_000;
+const RELAUNCH_DELAY_MS = 1_000;
 const GUN = "starterLaser";
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -29,19 +31,19 @@ export class PirateFleet {
 
   constructor(room, createShip) {
     const patrols = [
-      { name: "Кремень", base: () => offset(HARBOR, 3.4, 820), angle: 2.8 },
-      { name: "Грач", base: () => offset(HARBOR, 5.5, 1050), angle: 5.5 },
-      { name: "Шрам", base: tradeHideout, angle: 1.5 },
+      { name: "Кремень", patrolCenter: () => offset(HARBOR, 3.4, 820), angle: 2.8 },
+      { name: "Грач", patrolCenter: () => offset(HARBOR, 5.5, 1050), angle: 5.5 },
+      { name: "Шрам", patrolCenter: tradeHideout, angle: 1.5 },
     ];
-    patrols.forEach(({ name, base, angle }, index) => {
+    patrols.forEach(({ name, patrolCenter, angle }, index) => {
       const id = PIRATE_PREFIX + index;
       const ship = createShip({
-        ...offset(base(room), angle, 320), nickname: name, online: true, model: "pirate",
+        ...offset(patrolCenter(room), angle, 320), nickname: name, online: true, model: "pirate",
         heading: angle + Math.PI / 2, hp: 105, maxHp: 105, shield: 20, maxShield: 20,
         shieldModel: "shield", engineModel: "engine80", weaponLeft: GUN,
       });
       room.state.players.set(id, ship);
-      this.pilots.set(id, { ship, base, angle, mode: "patrol", nextScanAt: 0 });
+      this.pilots.set(id, { ship, patrolCenter, angle, mode: "patrol", nextScanAt: 0 });
     });
   }
 
@@ -72,8 +74,28 @@ export class PirateFleet {
     const safeZones = [room.planet, room.desertPlanet, room.dockPosition("freight-station"), HARBOR, ...GATES];
     for (const [id, pilot] of this.pilots) {
       const { ship } = pilot;
-      if (!ship.hp) continue;
-      const base = pilot.base(room);
+      if (!ship.hp || ship.landing === "launching") continue;
+      if (ship.landing === "landed") {
+        if (now >= pilot.launchAt) room.launchShip(ship, now);
+        continue;
+      }
+      const base = pilot.patrolCenter(room);
+      if (pilot.mode === "redeploy") {
+        if (room.destinations.has(id)) {
+          room.applySolarDamage(ship, id, now);
+          continue;
+        }
+        if (distance(ship, base) > PATROL_RADIUS) {
+          const flight = room.planDestinationFlight(ship, base);
+          if (flight.route.length) {
+            room.destinations.set(id, flight);
+            continue;
+          }
+        }
+        pilot.mode = "patrol";
+        pilot.attackerId = undefined;
+        pilot.nextScanAt = now + SCAN_INTERVAL;
+      }
       if (pilot.mode !== "return" && pilot.attackerId) {
         const attacker = room.state.players.get(pilot.attackerId);
         if (this.canAttack(pilot.attackerId, attacker, base, safeZones) &&
@@ -120,8 +142,8 @@ export class PirateFleet {
           }
         }
       } else {
-        if (distance(ship, offset(base, pilot.angle, 560)) < 35) pilot.angle += Math.PI / 2;
-        flyNpc(ship, offset(base, pilot.angle, 560), seconds);
+        if (distance(ship, offset(base, pilot.angle, PATROL_RADIUS)) < 35) pilot.angle += Math.PI / 2;
+        flyNpc(ship, offset(base, pilot.angle, PATROL_RADIUS), seconds);
       }
       room.applySolarDamage(ship, id, now);
     }
@@ -138,11 +160,14 @@ export class PirateFleet {
     pilot.repairAt = undefined;
   }
 
-  respawn(id, room) {
+  respawn(id, room, now) {
     const pilot = this.pilots.get(id);
     const { ship } = pilot;
-    Object.assign(ship, pilot.base(room), { hp: ship.maxHp, shield: ship.maxShield });
-    pilot.mode = "patrol";
-    pilot.attackerId = undefined;
+    Object.assign(ship, room.dockPosition(PIRATE_STATION_ID), {
+      landing: "landed", dockTarget: PIRATE_STATION_ID, attackTarget: "", hp: ship.maxHp, shield: ship.maxShield,
+    });
+    Object.assign(pilot, {
+      mode: "redeploy", launchAt: now + RELAUNCH_DELAY_MS, attackerId: undefined, repairAt: undefined, chaseUntil: undefined,
+    });
   }
 }

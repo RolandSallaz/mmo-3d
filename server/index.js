@@ -953,14 +953,17 @@ class WorldRoom extends Room {
     }
   }
 
+  planDestinationFlight(ship, destination) {
+    const flight = this.prepareFlight(ship, planFlight(ship, destination, WORLD_SIZE));
+    return shortestPointFlight(this.prepareFlight, ship, destination, flight);
+  }
+
   beginDockApproach(id, player, target, client) {
     this.destinations.delete(id);
     player.attackTarget = "";
     player.landing = "approach";
     player.dockTarget = target;
-    const dock = this.dockPosition(target);
-    const flight = this.prepareFlight(player, planFlight(player, dock, WORLD_SIZE));
-    const planned = shortestPointFlight(this.prepareFlight, player, dock, flight);
+    const planned = this.planDestinationFlight(player, this.dockPosition(target));
     this.approaches.set(id, { ...planned, refreshAt: 0 });
     sendFlightRoute(client, planned);
   }
@@ -1185,7 +1188,8 @@ class WorldRoom extends Room {
         this.clock.setTimeout(() => this.traders.respawn(id, this, performance.now()), RESPAWN_MS);
       } else if (this.raiders.pilots.has(id)) {
         this.laserReadyAt.delete(id);
-        this.clock.setTimeout(() => this.raiders.respawn(id, this), RESPAWN_MS);
+        this.recentGateExits.delete(ship);
+        this.clock.setTimeout(() => this.raiders.respawn(id, this, performance.now()), RESPAWN_MS);
       } else if (this.security.pilots.has(id)) {
         this.laserReadyAt.delete(id);
         this.clock.setTimeout(() => this.security.respawn(id, this), RESPAWN_MS);
