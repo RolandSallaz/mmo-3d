@@ -1,8 +1,8 @@
 export const METEORITE_SPAWN_DISTANCE = 6500;
 const MIN_METEORITE_RADIUS = 9;
 const MAX_METEORITE_RADIUS = 34;
-const MIN_FIELD_ASTEROID_RADIUS = 64;
-const MAX_FIELD_ASTEROID_RADIUS = 120;
+const SMALL_ASTEROID = { radius: [18, 38], hp: [10, 30] };
+const RICH_ASTEROID = { radius: [80, 148], hp: [100, 208] };
 const FIELD_RINGS = [
   { count: 6, distance: 460 },
   { count: 10, distance: 990 },
@@ -32,7 +32,7 @@ export function createMeteorite(center, random = Math.random) {
   };
 }
 
-export function createFieldAsteroid(center, index, random = Math.random, spread = 1) {
+export function createFieldAsteroid(field, index, random = Math.random, spread = 1) {
   let slot = index;
   const ring = FIELD_RINGS.find(({ count }) => {
     if (slot < count) return true;
@@ -42,11 +42,11 @@ export function createFieldAsteroid(center, index, random = Math.random, spread 
   const angle = random() * 2 * Math.PI;
   const distance = spread * (ring.distance + 230 * (random() - .5));
   const size = (index * 17 % FIELD_ASTEROID_COUNT) / (FIELD_ASTEROID_COUNT - 1);
-  const radius = MIN_FIELD_ASTEROID_RADIUS + size * (MAX_FIELD_ASTEROID_RADIUS - MIN_FIELD_ASTEROID_RADIUS);
+  const { radius: [minRadius, maxRadius], hp: [minHp, maxHp] } = field.rich ? RICH_ASTEROID : SMALL_ASTEROID;
   return {
-    x: center.x + Math.cos(angle) * distance,
-    y: center.y + Math.sin(angle) * distance,
-    vx: 0, vy: 0, radius,
+    x: field.x + Math.cos(angle) * distance,
+    y: field.y + Math.sin(angle) * distance,
+    vx: 0, vy: 0, radius: minRadius + size * (maxRadius - minRadius), maxHp: Math.round(minHp + size * (maxHp - minHp)),
   };
 }
 
@@ -59,11 +59,22 @@ export function rollAsteroidLoot(table, random = Math.random) {
   return table.at(-1)[0];
 }
 
-export function meteoriteStrength(radius, field = false) {
-  const minArea = (field ? MIN_FIELD_ASTEROID_RADIUS : MIN_METEORITE_RADIUS) ** 2;
-  const maxArea = (field ? MAX_FIELD_ASTEROID_RADIUS : MAX_METEORITE_RADIUS) ** 2;
+export function fieldLoot(rock, field, random = Math.random) {
+  if (!field.rich) return [{ x: rock.x, y: rock.y, item: rollAsteroidLoot(field.loot, random) }];
+  const count = 3 + Math.floor(random() * 3);
+  const heading = random() * 2 * Math.PI;
+  const spread = 44;
+  return Array.from({ length: count }, (_, index) => {
+    const angle = heading + index * 2 * Math.PI / count;
+    return { x: rock.x + Math.cos(angle) * spread, y: rock.y + Math.sin(angle) * spread,
+      item: rollAsteroidLoot(field.loot, random) };
+  });
+}
+
+export function meteoriteStrength(radius) {
+  const minArea = MIN_METEORITE_RADIUS ** 2;
+  const maxArea = MAX_METEORITE_RADIUS ** 2;
   const sizeFactor = (radius ** 2 - minArea) / (maxArea - minArea);
-  if (field) return 100 + Math.round(108 * sizeFactor);
   return 3 + Math.round(14 * sizeFactor);
 }
 

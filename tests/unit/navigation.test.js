@@ -2,29 +2,72 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planFlight } from "../../shared/solar-navigation.js";
 import {
-  JUMP_GATE_APERTURE_RADIUS, SYSTEM_CONNECTIONS, WORLD_SIZE, jumpGateCapture, jumpGateCrossing,
-  jumpGates, solarSystems, systemRoute, travelSystems,
+  HOME_BELTS, JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, SYSTEM_CONNECTIONS, WORLD_SIZE, jumpGateCapture, jumpGateCrossing,
+  jumpGates, miningSystems, pirateStationPosition, remoteCelestials, solarSystems, systemRoute, travelSystems,
 } from "../../shared/world.js";
 
-test("every sector is reachable and every route has a reciprocal exit for each gate", () => {
+test("the closest belt to each star is its own, and stellar coordinates are sector centers", () => {
+  const stars = solarSystems(WORLD_SIZE);
+  const belts = miningSystems(WORLD_SIZE);
+  const stellarBodies = remoteCelestials(WORLD_SIZE, 0).filter(({ id }) => id.startsWith("star:"));
+  assert.deepEqual({ x: stars[0].x, y: stars[0].y }, { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2 });
+  for (const star of stars) {
+    const distance = ({ x, y }) => Math.hypot(x - star.x, y - star.y);
+    const ownBelt = belts.find(({ id }) => id === HOME_BELTS[star.id]);
+    assert.ok(belts.every((belt) => belt === ownBelt || distance(ownBelt) < distance(belt)));
+    const body = stellarBodies.find(({ id }) => id === `star:${star.id}`);
+    if (star.id !== "lumena") assert.deepEqual({ x: body.x, y: body.y }, { x: star.x, y: star.y });
+  }
+});
+
+test("each star links to its own belt, and each belt links to its neighbors and the Deep Rift", () => {
+  const homes = { lumena: "belt", nival: "frost-belt", saffron: "copper-belt" };
   const systems = travelSystems(WORLD_SIZE);
   const gates = new Map(jumpGates(WORLD_SIZE).map((gate) => [gate.id, gate]));
-  assert.equal(gates.size, SYSTEM_CONNECTIONS.length * 2);
+  assert.equal(SYSTEM_CONNECTIONS.length, 9);
+  assert.equal(gates.size, 18);
+  for (const [star, belt] of Object.entries(homes)) {
+    const exits = (from) => [...gates.values()].filter((gate) => gate.from === from).map(({ to }) => to);
+    assert.deepEqual(exits(star), [belt]);
+    const neighboringBelts = Object.values(homes).filter((id) => id !== belt);
+    assert.deepEqual(new Set(exits(belt)), new Set([star, ...neighboringBelts, "deep-field"]));
+    assert.deepEqual(systemRoute(belt, "deep-field"), [belt, "deep-field"]);
+    assert.deepEqual(systemRoute("deep-field", belt), ["deep-field", belt]);
+    assert.deepEqual(systemRoute(star, "deep-field"), [star, belt, "deep-field"]);
+    for (const [neighbor, neighborBelt] of Object.entries(homes)) {
+      if (neighbor !== star) assert.deepEqual(systemRoute(star, neighbor), [star, belt, neighborBelt, neighbor]);
+    }
+  }
   for (const origin of systems) {
+    const localGates = [...gates.values()].filter(({ from }) => from === origin.id);
+    for (const [index, gate] of localGates.entries()) {
+      for (const other of localGates.slice(index + 1)) {
+        assert.ok(Math.hypot(gate.x - other.x, gate.y - other.y) > JUMP_GATE_RADIUS * 2, origin.id);
+      }
+    }
     for (const destination of systems) {
       if (origin === destination) continue;
       const route = systemRoute(origin.id, destination.id);
+      if (origin.kind === "pirate" || destination.kind === "pirate") {
+        assert.deepEqual(route, []);
+        continue;
+      }
       assert.equal(route[0], origin.id);
       assert.equal(route.at(-1), destination.id);
       assert.equal(new Set(route).size, route.length);
       for (let i = 1; i < route.length; i++) {
         const gate = gates.get(`gate:${route[i - 1]}:${route[i]}`);
         assert.ok(gate);
+        assert.equal(gates.get(gate.exitId)?.from, gate.to);
         assert.equal(gates.get(gate.exitId)?.exitId, gate.id);
       }
     }
   }
-  assert.deepEqual(systemRoute("nival", "saffron"), ["nival", "lumena", "saffron"]);
+  assert.deepEqual(systemRoute("frost-belt", "belt"), ["frost-belt", "belt"]);
+  const dock = pirateStationPosition(WORLD_SIZE);
+  const nearest = [...systems].sort((a, b) => Math.hypot(a.x - dock.x, a.y - dock.y) - Math.hypot(b.x - dock.x, b.y - dock.y))[0];
+  assert.equal(nearest.id, "quiet-harbor");
+  assert.ok([...gates.values()].every(({ from, to }) => from !== nearest.id && to !== nearest.id));
 });
 
 test("fast movement crosses every gate from either side and a flight outside the aperture misses", () => {

@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { acceptFirstDelivery, createInventory } from "../../server/inventory.js";
-import { FIRST_DELIVERY } from "../../shared/delivery-contracts.js";
+import { CONTRACT_CARGO, DELIVERY_PORTS, FIRST_DELIVERY, deliveryTerms } from "../../shared/delivery-contracts.js";
 import { COURIER_HULL, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE } from "../../shared/inventory.js";
-import { PIRATE_STATION_ID, WORLD_SIZE, jumpGates, pirateStationPosition, sunPosition } from "../../shared/world.js";
+import { PIRATE_FACTION, PIRATE_STATION_ID, WORLD_SIZE, jumpGates, miningSystems, pirateStationPosition, sunPosition } from "../../shared/world.js";
 import { connectPilot, createPilot, startGame, waitFor } from "./game.js";
 
 let game;
@@ -56,6 +56,15 @@ async function inBrowser(label, pilot, check, options) {
   }
 }
 
+test("the NPC trader leaves Arid on a route to another system", { timeout: 25_000 }, async (t) => {
+  const client = await connectPilot(game, await createPilot(game, { nickname: "Наблюдатель торговли" }));
+  t.after(() => client.room.leave());
+  const trader = () => client.room.state?.players?.get("npc:trader:1");
+  await waitFor(() => trader()?.landing === "landed" && trader().dockTarget === "arid", "the trader at Arid");
+  const destination = await waitFor(() => trader()?.landing === "approach" && trader().dockTarget, "the trader's new destination");
+  assert.notEqual(DELIVERY_PORTS[destination].system, "lumena");
+});
+
 test("a new browser player accepts the first quest, sees the container and launches", { timeout: 45_000 }, async () => {
   await inBrowser("first-quest", { nickname: "Первый рейс" }, async (page) => {
     await page.getByRole("tab", { name: "Задания" }).click();
@@ -70,6 +79,136 @@ test("a new browser player accepts the first quest, sees the container and launc
     await page.getByRole("button", { name: "Взлететь", exact: true }).click();
     await page.locator("#inventory").waitFor({ state: "hidden" });
     await page.locator("#world").waitFor();
+    await page.getByRole("button", { name: "Открыть карту", exact: true }).click();
+    const map = page.locator("#world-map-hud");
+    await map.locator("#world-map").hover();
+    assert.equal(await map.getByRole("tooltip").innerText(), "Веспар · Звезда");
+  });
+});
+
+test("sound settings are available at the port and in flight, and persist on reload", { timeout: 55_000 }, async () => {
+  await inBrowser("sound-settings", { nickname: "Пилот со своим звуком" }, async (page) => {
+    const inventory = page.locator("#inventory");
+    const openSettings = page.getByRole("button", { name: "Настройки", exact: true });
+    const settings = page.getByRole("dialog", { name: "Настройки", exact: true });
+    await inventory.getByRole("button", { name: "Настройки", exact: true }).click();
+    const sliders = ["Общая громкость", "Музыка", "Эффекты"].map((name) => settings.getByRole("slider", { name, exact: true }));
+    const enabled = settings.getByRole("checkbox", { name: "Включить звук" });
+    assert.equal(await enabled.isChecked(), true);
+    assert.deepEqual(await Promise.all(sliders.map((slider) => slider.inputValue())), ["62", "28", "100"]);
+    await sliders[0].fill("74");
+    await sliders[1].fill("16");
+    await sliders[2].fill("43");
+    assert.equal(await sliders[1].getAttribute("aria-valuetext"), "16%");
+    await enabled.uncheck();
+    await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+    await inventory.getByRole("button", { name: "Взлететь", exact: true }).click();
+    await inventory.waitFor({ state: "hidden" });
+    await openSettings.click();
+    assert.equal(await enabled.isChecked(), false);
+    await settings.getByRole("button", { name: "Готово", exact: true }).click();
+
+    await page.reload();
+    await openSettings.click();
+    assert.deepEqual(await Promise.all(sliders.map((slider) => slider.inputValue())), ["74", "16", "43"]);
+    assert.equal(await enabled.isChecked(), false);
+    await enabled.check();
+    assert.deepEqual(await Promise.all(sliders.map((slider) => slider.inputValue())), ["74", "16", "43"]);
+  });
+});
+
+test("a delivery objective opens the destination map before starting a flight from the port", { timeout: 55_000 }, async (t) => {
+  const start = "planet";
+  const finish = "planet:nival:0";
+  const inventory = createInventory();
+  inventory.cargo[0] = CONTRACT_CARGO;
+  inventory.deliveryContract = { id: "quest-route-test", load: "filters", start, finish, ...deliveryTerms(start, finish) };
+  const pilot = await createPilot(game, { nickname: "Курьер на Иней", inventory });
+  const observer = await connectPilot(game, await createPilot(game, { nickname: "Диспетчер доставки" }));
+  t.after(() => observer.room.leave());
+  const ship = () => [...observer.room.state.players.values()].find(({ nickname }) => nickname === pilot.nickname);
+  await inBrowser("quest-route", pilot, async (page) => {
+    await page.getByRole("tab", { name: "Задания" }).click();
+    const progress = page.locator("#quest-progress");
+    await progress.getByText("1/3", { exact: true }).waitFor();
+    await progress.getByRole("button", { name: /Доставить груз.*Иней.*На карте/ }).click();
+
+    const map = page.locator("#world-map-hud");
+    const travel = map.getByRole("button", { name: "Отправиться в путь", exact: true });
+    await travel.waitFor();
+    assert.equal(await map.locator("#map-quest-destination").innerText(), "Иней · Ниваль");
+    assert.equal(ship()?.landing, "landed");
+    assert.equal(ship()?.dockTarget, start);
+    assert.equal(await page.locator("#flight-eta").isVisible(), false);
+
+    await travel.click();
+    await waitFor(() => ship()?.landing === "approach" && ship()?.dockTarget === finish, "flight to the destination planet");
+    await page.locator("#flight-eta").waitFor();
+    await map.getByRole("button", { name: "Галактика" }).click();
+    assert.equal(await map.locator("#galaxy-route").innerText(), "3 прыжка · Люмена → Дальний пояс → Инейный пояс → Ниваль");
+  });
+});
+
+test("the galaxy map inspects a sector before a local point starts the flight", { timeout: 120_000 }, async () => {
+  const sun = sunPosition(WORLD_SIZE);
+  const pilot = await createPilot(game, {
+    nickname: "Картограф", position: { x: sun.x + 3100, y: sun.y - 300, heading: 0 },
+  });
+  await inBrowser("galaxy-map", pilot, async (page) => {
+    await page.getByRole("button", { name: "Открыть карту", exact: true }).click();
+    const map = page.locator("#world-map-hud");
+    const chart = map.locator("#world-map");
+    const eta = page.locator("#flight-eta");
+    const galaxyTab = map.getByRole("button", { name: "Галактика" });
+    await galaxyTab.click();
+    assert.equal(await galaxyTab.getAttribute("aria-pressed"), "true");
+    assert.equal(await map.locator("#galaxy-current").innerText(), "Люмена");
+    assert.equal(await map.getByRole("combobox").count(), 0);
+
+    await chart.hover();
+    await page.mouse.wheel(0, -480);
+    await waitFor(() => map.evaluate((panel) => panel.hasAttribute("data-galaxy-zoomed")), "zoomed galaxy map");
+    const view = await chart.boundingBox();
+    const center = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+    const pixels = () => chart.evaluate((canvas) => {
+      const middle = Math.floor(canvas.width / 2);
+      return canvas.getContext("2d").getImageData(middle, middle, 12, 12).data.join(",");
+    });
+    const before = await pixels();
+    await page.mouse.move(center.x, center.y);
+    await page.mouse.down();
+    await page.mouse.move(center.x + 43, center.y + 30, { steps: 4 });
+    await page.mouse.up();
+    await waitFor(async () => (await pixels()) !== before, "galaxy map panned");
+    assert.equal(await galaxyTab.getAttribute("aria-pressed"), "true");
+    await chart.press("Home");
+    assert.equal(await map.evaluate((panel) => panel.hasAttribute("data-galaxy-zoomed")), false);
+    const sectors = await chart.evaluate(async (canvas) => {
+      const { drawGalaxyMap } = await import("/src/minimap-window.js");
+      const { travelSystems, WORLD_SIZE } = await import("/shared/world.js");
+      const size = canvas.clientWidth;
+      const scratch = new OffscreenCanvas(size, size);
+      const view = drawGalaxyMap(scratch.getContext("2d"), size, travelSystems(WORLD_SIZE), {
+        range: 1, offset: { x: 0, y: 0 }, currentId: "lumena",
+      });
+      return Object.fromEntries(view.markers.map(({ id, x, y }) => [id, { x, y }]));
+    });
+    await chart.click({ position: sectors.nival });
+    await map.getByText("Карта · Ниваль", { exact: true }).waitFor();
+    assert.equal(await eta.isVisible(), false);
+    await chart.hover();
+    assert.equal(await map.getByRole("tooltip").innerText(), "Астер");
+    const localMap = await chart.boundingBox();
+    await chart.click({ position: { x: localMap.width * .74, y: localMap.height * .24 } });
+    await eta.waitFor();
+    await galaxyTab.click();
+    assert.equal(await map.getByRole("status").innerText(), "3 прыжка · Люмена → Дальний пояс → Инейный пояс → Ниваль");
+
+    await chart.click({ position: sectors.lumena });
+    await map.getByText("Карта · Люмена", { exact: true }).waitFor();
+    await chart.hover({ position: { x: localMap.width / 2, y: localMap.height * .9375 } });
+    assert.equal(await map.getByRole("tooltip").innerText(), "Врата · Дальний пояс");
   });
 });
 
@@ -175,12 +314,14 @@ test("the game server launches, docks and pays the first delivery after a real f
   assert.equal(repeated.credits, completed.credits);
 });
 
-test("the game server takes a ship through a gate and places it at the reciprocal exit", { timeout: 30_000 }, async (t) => {
+test("selecting the remote Nival gate plots a flight through both home belts", { timeout: 90_000 }, async (t) => {
   const gates = jumpGates(WORLD_SIZE);
-  const gate = gates.find(({ id }) => id === "gate:lumena:nival");
-  const exit = gates.find(({ id }) => id === gate.exitId);
+  const gate = gates.find(({ id }) => id === "gate:lumena:belt");
+  const inventory = createInventory();
+  inventory.shipModel = inventory.ownedShips[0].model = COURIER_HULL;
+  inventory.equipment.engine = inventory.equipment["engine-secondary"] = "engine100";
   const pilot = await createPilot(game, {
-    nickname: "Пилот у врат",
+    nickname: "Пилот у врат", inventory,
     position: {
       x: gate.x + gate.exitX * 220, y: gate.y + gate.exitY * 220,
       heading: Math.atan2(-gate.exitX, gate.exitY),
@@ -189,36 +330,34 @@ test("the game server takes a ship through a gate and places it at the reciproca
   const client = await connectPilot(game, pilot);
   t.after(() => client.room.leave());
   await waitFor(() => client.player?.landing === "", "pilot near the gate");
-  let jump;
-  client.room.onMessage("gate:jump", (message) => { jump = message; });
-  client.room.send("gate:approach", gate.id);
-  await waitFor(() => jump, "jump through the Lumena–Nival gate");
-  assert.equal(jump.sourceId, gate.id);
-  assert.ok(Math.hypot(jump.x - exit.x, jump.y - exit.y) < 120);
+  const jumps = [];
+  client.room.onMessage("gate:jump", (message) => jumps.push(message));
+  client.room.send("gate:approach", "gate:frost-belt:nival");
+  await waitFor(() => jumps.length === 3, "three jumps through the belts to Nival", 80_000);
+  assert.deepEqual(jumps.map(({ sourceId }) => sourceId), [gate.id, "gate:belt:frost-belt", "gate:frost-belt:nival"]);
+  for (const jump of jumps) {
+    const source = gates.find(({ id }) => id === jump.sourceId);
+    const exit = gates.find(({ id }) => id === source.exitId);
+    assert.equal(exit.from, source.to);
+    assert.ok(Math.hypot(jump.x - exit.x, jump.y - exit.y) < 120);
+  }
 });
 
-test("the Lumena raider respawns at the Black Dock and jumps back to its patrol", { timeout: 40_000 }, async (t) => {
-  const observer = await connectPilot(game, await createPilot(game, { nickname: "Наблюдатель" }));
-  t.after(() => observer.room.leave());
+test("Lumena patrols destroy a raider, and the Black Dock guards defend their own sector", { timeout: 80_000 }, async (t) => {
+  const pirateGame = await startGame();
+  let observer;
+  let intruder;
+  t.after(async () => {
+    await Promise.allSettled([observer?.room.leave(), intruder?.room.leave()]);
+    await pirateGame.close();
+  });
+  observer = await connectPilot(pirateGame, await createPilot(pirateGame, { nickname: "Наблюдатель" }));
   const raiderId = "npc:raider:2";
   const raider = () => observer.room.state?.players?.get(raiderId);
-  const sun = sunPosition(WORLD_SIZE);
-  const nearLumena = (ship) => Math.hypot(ship.x - sun.x, ship.y - sun.y) < 10_000;
-  const target = await waitFor(() => {
-    const ship = raider();
-    if (ship?.hp && !ship.landing && nearLumena(ship)) return { x: ship.x, y: ship.y };
-  }, "the raider on its Lumena patrol");
-
-  const inventory = createInventory();
-  inventory.shipModel = inventory.ownedShips[0].model = COURIER_HULL;
-  inventory.equipment["weapon-left"] = inventory.equipment["weapon-right"] = "ion";
-  const attacker = await connectPilot(game, await createPilot(game, {
-    nickname: "Охотник за пиратами", inventory, position: { x: target.x + 55, y: target.y, heading: 0 },
-  }));
-  t.after(() => attacker.room.leave());
-  await waitFor(() => attacker.player?.hp, "the armed pilot ready to attack");
-  attacker.room.send("attack", raiderId);
-  await waitFor(() => raider()?.hp === 0, "the Lumena raider destroyed");
+  await waitFor(() => observer.room.state?.players?.get("npc:patrol:0")?.attackTarget === raiderId,
+    "the Lumena patrol intercepting the raider");
+  assert.equal(raider().faction, PIRATE_FACTION);
+  await waitFor(() => raider()?.hp === 0, "the Lumena raider destroyed by the patrol", 25_000);
 
   const base = pirateStationPosition(WORLD_SIZE);
   const docked = await waitFor(() => {
@@ -232,5 +371,39 @@ test("the Lumena raider respawns at the Black Dock and jumps back to its patrol"
   assert.equal(docked.shield, docked.maxShield);
   assert.equal(docked.attackTarget, "");
   await waitFor(() => raider()?.landing === "launching", "the raider launching from the dock");
-  await waitFor(() => raider()?.hp && !raider().landing && nearLumena(raider()), "the raider returning through the gate", 15_000);
+  await waitFor(() => {
+    const ship = raider();
+    return ship?.hp && !ship.landing && Math.hypot(ship.x - base.x, ship.y - base.y) > 550;
+  }, "the raider starting a patrol near the dock");
+  assert.ok(Math.hypot(raider().x - base.x, raider().y - base.y) < 2000);
+
+  intruder = await connectPilot(pirateGame, await createPilot(pirateGame, {
+    nickname: "Чужак у Чёрного дока", position: { x: base.x, y: base.y + 3000, heading: 0 },
+  }));
+  await waitFor(() => observer.room.state.players.get("npc:raider:0")?.attackTarget === intruder.room.sessionId,
+    "the Black Dock guard intercepting an unarmed foreign pilot");
+  await waitFor(() => intruder.player?.hp === 0, "the foreign pilot destroyed by the pirates", 25_000);
+});
+
+test("destroying a large asteroid in the Deep Rift scatters multiple loot piles", { timeout: 30_000 }, async (t) => {
+  const observer = await connectPilot(game, await createPilot(game, { nickname: "Геолог" }));
+  t.after(() => observer.room.leave());
+  const field = miningSystems(WORLD_SIZE).find(({ rich }) => rich);
+  const rocks = await waitFor(() => observer.room.state?.meteorites?.size && [...observer.room.state.meteorites], "asteroids loaded");
+  const [id, rock] = rocks.filter(([, asteroid]) => Math.hypot(asteroid.x - field.x, asteroid.y - field.y) <= field.radius)
+    .sort(([, a], [, b]) => b.x - a.x)[0];
+  assert.ok(rock.maxHp >= 100 && rock.radius >= 80);
+  const { x, y } = rock;
+  const inventory = createInventory();
+  inventory.shipModel = inventory.ownedShips[0].model = COURIER_HULL;
+  inventory.equipment["weapon-left"] = inventory.equipment["weapon-right"] = "ion";
+  const miner = await connectPilot(game, await createPilot(game, {
+    nickname: "Рудокоп", inventory, position: { x: x + rock.radius + 95, y, heading: 0 },
+  }));
+  t.after(() => miner.room.leave());
+  await waitFor(() => miner.player?.hp, "miner connected");
+  miner.room.send("attack", `meteorite:${id}`);
+  await waitFor(() => !observer.room.state.meteorites.has(id), "the large asteroid destroyed");
+  const drops = [...observer.room.state.spaceLoot.values()].filter((loot) => Math.hypot(loot.x - x, loot.y - y) < 55);
+  assert.ok(drops.length >= 3 && drops.length <= 5);
 });

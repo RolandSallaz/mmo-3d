@@ -2,7 +2,7 @@ import { CHAT_COOLDOWN_MS, CHAT_MESSAGE_LIMIT } from "../shared/chat.js";
 import { createHash } from "node:crypto";
 import { fireLasers } from "./laser.js";
 import { advanceMissile, missileSalvos } from "./missiles.js";
-import { createFieldAsteroid, createMeteorite, FIELD_ASTEROID_COUNT, firstMeteoriteImpact, meteoriteStrength, rollAsteroidLoot, METEORITE_SPAWN_DISTANCE,
+import { createFieldAsteroid, createMeteorite, FIELD_ASTEROID_COUNT, fieldLoot, firstMeteoriteImpact, meteoriteStrength, METEORITE_SPAWN_DISTANCE,
   randomMeteoriteDestination, steerMeteorite } from "./meteorites.js";
 import { createAsteroidNavigator, createFieldFlight, routeCrossesField } from "./asteroid-navigation.js";
 import { ErrorCode, Room, ServerError, defineRoom, defineServer } from "@colyseus/core";
@@ -19,12 +19,12 @@ import { acceptDeliveryContract, cancelDeliveryContract, completeDeliveryContrac
 import { ORE_STOCK_LIMIT } from "../shared/ore-market.js";
 import { PirateFleet } from "./pirate-fleet.js";
 import { SecurityFleet } from "./security-fleet.js";
-import { advanceFlight, estimateRouteSeconds, getShipSpeed, FLIGHT_TICK_MS } from "../shared/flight.js";
+import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import {
-  ASTEROID_FIELD_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
+  ASTEROID_FIELD_RADIUS, closestSystem, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
   desertPlanetPosition, freightStationPosition, jumpGateCapture, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS,
-  isStationDock, meteoritePosition, miningSystems, PIRATE_STATION_ID, pirateStationPosition, pirateSystem, planetPosition,
+  isStationDock, meteoritePosition, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID, pirateStationPosition, pirateSystem, planetPosition,
   remotePlanets, solarSystems, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 
@@ -68,8 +68,8 @@ function placePirate(pirate, angle, planet) {
   pirate.heading = Math.atan2(-sin, -cos);
 }
 const WEAPON_SLOTS = Object.fromEntries(WEAPON_MOUNTS.map(({ field }) => [field, "string"]));
-const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", secondaryEngineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string" });
-const PirateShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS });
+const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", secondaryEngineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string", faction: "string" });
+const PirateShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, faction: "string" });
 const Missile = schema({ x: "float32", y: "float32", heading: "float32", hp: "uint8", owner: "string" });
 const Meteorite = schema({ x: "float32", y: "float32", radius: "float32", vx: "float32", vy: "float32", hp: "uint8", maxHp: "uint8" });
 const Noctil = schema({ x: "float32", y: "float32", heading: "float32", radius: "float32", hp: "uint8", maxHp: "uint8", charging: "boolean" });
@@ -85,7 +85,7 @@ const FIELD_ASTEROID_SPAWNS = ASTEROID_FIELDS.flatMap((field) => {
     field, slot: Math.floor(index * FIELD_ASTEROID_COUNT / count),
   }));
 });
-const MINING_FIELDS = ASTEROID_FIELDS.map((field) => ({
+const MINING_FIELDS = ASTEROID_FIELDS.filter(({ rich }) => !rich).map((field) => ({
   field,
   asteroidIds: FIELD_ASTEROID_SPAWNS.flatMap((spawn, index) => spawn.field === field ? [String(index + METEORITE_COUNT)] : []),
 }));
@@ -110,8 +110,7 @@ function alignForGateTransit(ship, through, seconds) {
 }
 
 function nearestSystem(point) {
-  const distance = (system) => Math.hypot(system.x - point.x, system.y - point.y);
-  return SYSTEMS.reduce((nearest, system) => distance(system) < distance(nearest) ? system : nearest).id;
+  return closestSystem(SYSTEMS, point).id;
 }
 
 function systemGates(from, to) {
@@ -138,14 +137,13 @@ function passGate(prepareFlight, start, gate, side) {
   return { ...flight, jump: { sourceId: gate.id, side, exitStart } };
 }
 
-function buildGateFlight(prepareFlight, start, gates, destination, firstSide) {
+function buildGateFlight(prepareFlight, start, gates, destination) {
   let first;
   let previousJump;
   let ship = start;
   for (const gate of gates) {
     const depth = (ship.x - gate.x) * gate.exitX + (ship.y - gate.y) * gate.exitY;
-    const nearSide = depth < 0 ? -1 : 1;
-    const side = previousJump ? nearSide : (firstSide ?? nearSide);
+    const side = depth < 0 ? -1 : 1;
     const leg = passGate(prepareFlight, ship, gate, side) ?? passGate(prepareFlight, ship, gate, -side);
     if (!leg) return;
     if (previousJump) previousJump.onward = leg;
@@ -162,35 +160,6 @@ function buildGateFlight(prepareFlight, start, gates, destination, firstSide) {
   if (!tail.route.length) return;
   previousJump.onward = tail;
   return first;
-}
-
-function flightSeconds(ship, flight) {
-  let seconds = 0;
-  for (let leg = flight; leg; leg = leg.jump?.onward) {
-    seconds += estimateRouteSeconds(ship, leg.route);
-    if (leg.jump) ship = { ...ship, ...leg.jump.exitStart };
-  }
-  return seconds;
-}
-
-function shortestPointFlight(prepareFlight, start, destination, flight) {
-  let best = flight;
-  let bestSeconds = flight.route.length ? estimateRouteSeconds(start, flight.route) : Infinity;
-  const consider = (candidate) => {
-    if (!candidate) return;
-    const seconds = flightSeconds(start, candidate);
-    if (seconds >= bestSeconds) return;
-    best = candidate;
-    bestSeconds = seconds;
-  };
-  const gates = systemGates(nearestSystem(start), nearestSystem(destination));
-  if (gates.length > 1) consider(buildGateFlight(prepareFlight, start, gates, destination));
-  const speed = getShipSpeed(start.model, engineModel(start.engineModel).speed, start.secondaryEngineModel);
-  for (const gate of GATES) {
-    if (Math.hypot(gate.x - start.x, gate.y - start.y) / speed >= bestSeconds) continue;
-    for (const side of [1, -1]) consider(buildGateFlight(prepareFlight, start, [gate], destination, side));
-  }
-  return best;
 }
 
 function sendFlightRoute(client, flight) {
@@ -253,7 +222,7 @@ class WorldRoom extends Room {
   state = new WorldState({
     size: WORLD_SIZE,
     pirate: ENABLE_PIRATE
-      ? new PirateShip({ hp: PIRATE_HP, maxHp: PIRATE_HP, shield: 45, maxShield: 45, shieldModel: "shield" })
+      ? new PirateShip({ hp: PIRATE_HP, maxHp: PIRATE_HP, shield: 45, maxShield: 45, shieldModel: "shield", faction: PIRATE_FACTION })
       : undefined,
   });
   destinations = new Map();
@@ -290,8 +259,8 @@ class WorldRoom extends Room {
     this.traders = new TraderFleet(this.state, (data) => new Player(data), (data) => new TradeQuote(data),
       (target) => this.dockPosition(target), performance.now());
     this.miners = new MiningFleet(this.state, (data) => new Player(data), MINING_FIELDS, performance.now());
-    this.raiders = new PirateFleet(this, (data) => new Player(data));
-    this.security = new SecurityFleet(this, (data) => new Player(data));
+    this.raiders = new PirateFleet(this, (data) => new Player(data), nearestSystem);
+    this.security = new SecurityFleet(this, (data) => new Player(data), nearestSystem);
     for (let index = 0; index < FIELD_NOCTIL_SPAWNS.length; index++) this.spawnWildNoctil(String(index));
     this.onMessage("chat:send", (client, message) => {
       const player = this.state.players.get(client.sessionId);
@@ -415,14 +384,23 @@ class WorldRoom extends Room {
       const player = this.state.players.get(client.sessionId);
       const gate = GATES_BY_ID.get(gateId);
       if (!gate || !player?.online || !player.hp || (player.landing && player.landing !== "approach")) return;
-      this.approachJumpGate(client, player, gate);
+      const sector = nearestSystem(player);
+      const approach = systemGates(sector, gate.from);
+      if (sector !== gate.from && !approach.length) {
+        client.send("flight:notice", "Нет маршрута через врата.");
+        return;
+      }
+      const [firstGate, ...remainingGates] = [...approach, gate];
+      this.approachJumpGate(client, player, firstGate, remainingGates);
     });
     this.onMessage("system:travel", (client, systemId) => {
       const player = this.state.players.get(client.sessionId);
       if (!player?.online || !player.hp || (player.landing && player.landing !== "approach")) return;
       if (!SYSTEMS.some(({ id }) => id === systemId)) return;
-      const [firstGate, ...remainingGates] = systemGates(nearestSystem(player), systemId);
+      const sector = nearestSystem(player);
+      const [firstGate, ...remainingGates] = systemGates(sector, systemId);
       if (firstGate) this.approachJumpGate(client, player, firstGate, remainingGates);
+      else if (sector !== systemId) client.send("flight:notice", "Нет маршрута через врата.");
     });
     this.onMessage("attack", (client, targetId) => {
       const player = this.state.players.get(client.sessionId);
@@ -613,15 +591,19 @@ class WorldRoom extends Room {
 
   setFlightDestination(client, player, destination, direct, { lootId, useGates, steering = false,
     route = planFlight(player, destination, WORLD_SIZE, direct) } = {}) {
+    const prepared = this.prepareFlight(player, route, direct);
+    const end = prepared.route.at(-1);
+    const constrained = steering && (prepared.route.length !== 1 || end.x !== destination.x || end.y !== destination.y);
+    const flight = { ...(useGates && !direct ? this.planDestinationFlight(player, destination, prepared) : prepared),
+      direct, lootId, manual: direct || useGates === false, steering, constrained };
+    if (useGates && !direct && !flight.route.length) {
+      client.send("flight:notice", "Не удалось проложить маршрут.");
+      return;
+    }
     this.approaches.delete(client.sessionId);
     player.landing = "";
     player.dockTarget = "";
     player.attackTarget = "";
-    const prepared = this.prepareFlight(player, route, direct);
-    const end = prepared.route.at(-1);
-    const constrained = steering && (prepared.route.length !== 1 || end.x !== destination.x || end.y !== destination.y);
-    const flight = { ...(useGates && !direct ? shortestPointFlight(this.prepareFlight, player, destination, prepared) : prepared),
-      direct, lootId, manual: direct || useGates === false, steering, constrained };
     if (flight.route.length) this.destinations.set(client.sessionId, flight);
     else this.destinations.delete(client.sessionId);
     sendFlightRoute(client, flight);
@@ -789,7 +771,7 @@ class WorldRoom extends Room {
       this.meteoriteRespawns.set(id, performance.now() + 500);
       return;
     }
-    const maxHp = meteoriteStrength(rock.radius, Boolean(spawn));
+    const maxHp = rock.maxHp ?? meteoriteStrength(rock.radius);
     this.state.meteorites.set(id, new Meteorite({ ...rock, hp: maxHp, maxHp }));
     if (spawn && updateNavigation) this.updateFieldNavigation(spawn.field);
   }
@@ -953,19 +935,27 @@ class WorldRoom extends Room {
     }
   }
 
-  planDestinationFlight(ship, destination) {
-    const flight = this.prepareFlight(ship, planFlight(ship, destination, WORLD_SIZE));
-    return shortestPointFlight(this.prepareFlight, ship, destination, flight);
+  planDestinationFlight(ship, destination, localFlight) {
+    const from = nearestSystem(ship);
+    const to = nearestSystem(destination);
+    if (from === to) return localFlight ?? this.prepareFlight(ship, planFlight(ship, destination, WORLD_SIZE));
+    const gates = systemGates(from, to);
+    return buildGateFlight(this.prepareFlight, ship, gates, destination) ?? { route: [] };
   }
 
   beginDockApproach(id, player, target, client) {
+    const planned = this.planDestinationFlight(player, this.dockPosition(target));
+    if (!planned.route.length) {
+      client?.send("flight:notice", "Не удалось проложить курс к порту.");
+      return false;
+    }
     this.destinations.delete(id);
     player.attackTarget = "";
     player.landing = "approach";
     player.dockTarget = target;
-    const planned = this.planDestinationFlight(player, this.dockPosition(target));
     this.approaches.set(id, { ...planned, refreshAt: 0 });
     sendFlightRoute(client, planned);
+    return true;
   }
 
   approachDock(id, player, seconds, now, previousPositions, client) {
@@ -1163,8 +1153,9 @@ class WorldRoom extends Room {
       if (attackerId && Number(meteoriteId) >= METEORITE_COUNT) {
         this.creditCombatQuest(attackerId, ship, "needsFieldAsteroid", saveQuestAsteroid);
         const spawn = FIELD_ASTEROID_SPAWNS[Number(meteoriteId) - METEORITE_COUNT];
-        const lootId = this.spawnSpaceLoot(ship.x, ship.y, rollAsteroidLoot(spawn.field.loot), now);
-        this.miners.mined(attackerId, meteoriteId, lootId, now);
+        const drops = fieldLoot(ship, spawn.field);
+        const lootIds = drops.map(({ x, y, item }) => this.spawnSpaceLoot(x, y, item, now));
+        this.miners.mined(attackerId, meteoriteId, lootIds[0], now);
       }
       this.breakMeteorite(meteoriteId, ship, ship.x, ship.y, now);
       return true;

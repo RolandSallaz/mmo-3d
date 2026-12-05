@@ -1,18 +1,17 @@
 import { createToolbarFold } from "./toolbar-fold.js";
-import { SYSTEM_CONNECTIONS, systemRoute } from "../shared/world.js";
+import { HOME_BELTS, SYSTEM_CONNECTIONS, systemRoute } from "../shared/world.js";
 
 import { enableHudDrag, HUD_MARGIN as EDGE, positionHudWindow } from "./hud-window.js";
 const MIN_WIDTH = 156;
 const ZOOM_STEP = 1.35;
 const LIMITS = { location: [600, 36000], galaxy: [.45, 2.4] };
-const SOLAR_MARKER_COLOR = "#7cddff";
-const MINING_MARKER_COLOR = "#ffab65";
-const PIRATE_MARKER_COLOR = "#ff777b";
+const INSPECTION_RANGE = 16_000;
+const DRAG_THRESHOLD = 6;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 export function setupMapWindow(panel, canvas, openButton, redraw, {
-  initiallyOpen = true, range = 2400, maxWidth = 460,
+  initiallyOpen = true, range = 2400, maxWidth = 460, startQuestTravel,
 } = {}) {
   const header = panel.querySelector(".minimap-header");
   const title = header.querySelector("strong");
@@ -23,46 +22,78 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   const zoomOut = panel.querySelector("[data-zoom-out]");
   const modes = [...panel.querySelectorAll("[data-map-mode]")];
   const tooltip = panel.querySelector(".map-tooltip");
-  const contextMenu = panel.querySelector(".map-context-menu");
+  const galaxyConsole = panel.querySelector(".galaxy-console");
+  const galaxyCurrent = panel.querySelector("#galaxy-current");
+  const galaxyRoute = panel.querySelector("#galaxy-route");
+  const questCoursePanel = panel.querySelector(".map-quest-course");
+  const questCourseName = questCoursePanel?.querySelector("strong");
+  const questTravelButton = questCoursePanel?.querySelector("button");
   const setVisibility = createToolbarFold(panel, openButton);
   const zoom = { location: range, galaxy: 1 };
   let mode = "location";
   let focusedPlanet;
+  let questCourse;
   let inspectedSystem;
-  let inspectionZoom = 12_800;
-  let contextMarker;
+  let inspectionZoom = INSPECTION_RANGE;
   let available = false;
   let open = initiallyOpen;
   let markers = [];
   let pointer;
   let pinch;
   let resizing;
+  let resizeFrame;
+  let galaxyOffset = { x: 0, y: 0 };
+  let galaxyDrag;
+  let ignoreGalaxyClick;
   enableHudDrag(panel, header);
 
   function currentZoom() {
-    return mode === "location" && inspectedSystem ? inspectionZoom : zoom[mode];
+    return mode === "location" && (inspectedSystem || questCourse) ? inspectionZoom : zoom[mode];
   }
 
   function updateControls() {
     const inspecting = mode === "location" && Boolean(inspectedSystem);
     title.textContent = inspecting ? `Карта · ${inspectedSystem.name}` : defaultTitle;
     panel.toggleAttribute("data-map-inspecting", inspecting);
-    canvas.setAttribute("aria-label", inspecting ? `Карта системы ${inspectedSystem.name} · Осмотр` :
+    if (galaxyConsole) galaxyConsole.hidden = mode !== "galaxy";
+    if (questCoursePanel) {
+      questCoursePanel.hidden = mode !== "location" || !questCourse;
+      questCourseName.textContent = questCourse?.name ?? "";
+      questTravelButton.hidden = !questCourse?.canTravel;
+    }
+    if (galaxyConsole) canvas.tabIndex = mode === "galaxy" ? 0 : -1;
+    panel.toggleAttribute("data-galaxy-zoomed", mode === "galaxy" && zoom.galaxy < 1);
+    canvas.setAttribute("aria-label", inspecting ? `Карта сектора ${inspectedSystem.name}. Клик по точке — проложить курс` :
       mode === "location" ? "Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс" :
-        "Карта галактики. ЛКМ — маршрут, ПКМ — меню системы");
+        "Карта галактики. Клик по сектору открывает карту локации. При увеличении карту можно двигать мышью или стрелками. Home — общий вид.");
     const [min, max] = LIMITS[mode];
     zoomIn.disabled = currentZoom() <= min;
     zoomOut.disabled = currentZoom() >= max;
-    title.textContent = mode === "location" && inspectedSystem ? `Карта · ${inspectedSystem.name}` : defaultTitle;
-    panel.toggleAttribute("data-inspecting", mode === "location" && Boolean(inspectedSystem));
+    panel.toggleAttribute("data-inspecting", inspecting);
     for (const button of modes) button.setAttribute("aria-pressed", String(button.dataset.mapMode === mode));
   }
 
-  function setZoom(value) {
+  function setGalaxyOffset(x, y) {
+    const limit = Math.max(0, 1 / zoom.galaxy - 1) * .42;
+    const next = { x: clamp(x, -limit, limit), y: clamp(y, -limit, limit) };
+    if (next.x === galaxyOffset.x && next.y === galaxyOffset.y) return false;
+    galaxyOffset = next;
+    return true;
+  }
+
+  function galaxyAnchor(x, y) {
+    const bounds = canvas.getBoundingClientRect();
+    return { x: (x - bounds.left) / bounds.width - .5, y: (y - bounds.top) / bounds.height - .5 };
+  }
+
+  function setZoom(value, anchor = { x: 0, y: 0 }) {
     const next = clamp(value, ...LIMITS[mode]);
-    if (mode === "location" && inspectedSystem) inspectionZoom = next;
+    if (mode === "galaxy") {
+      const ratio = zoom.galaxy / next;
+      zoom.galaxy = next;
+      setGalaxyOffset(anchor.x - (anchor.x - galaxyOffset.x) * ratio, anchor.y - (anchor.y - galaxyOffset.y) * ratio);
+    } else if (inspectedSystem || questCourse) inspectionZoom = next;
     else zoom[mode] = next;
-    closeContextMenu();
     updateControls();
     redraw();
   }
@@ -82,8 +113,8 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
         if (includeAreas && distance <= marker.radius) area = { ...marker, x, y };
         continue;
       }
-      const overLabel = marker.captionWidth && Math.abs(x - marker.x) <= marker.captionWidth / 2 &&
-        y >= marker.y + 9 && y <= marker.y + 25;
+      const overLabel = marker.captionWidth && Math.abs(x - marker.captionX) <= marker.captionWidth / 2 &&
+        y >= marker.captionY - 11 && y <= marker.captionY + 4;
       if ((distance <= marker.radius || overLabel) && distance < best) {
         nearest = marker;
         best = distance;
@@ -93,7 +124,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   }
 
   function updateTooltip() {
-    if (contextMarker) return;
+    if (galaxyDrag?.moved) return;
     const item = markerAt(pointer, true);
     tooltip.hidden = !item;
     if (!item) return;
@@ -102,16 +133,11 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     tooltip.style.top = `${clamp(item.y + 9, 4, canvas.clientHeight - tooltip.offsetHeight - 4)}px`;
   }
 
-  function closeContextMenu() {
-    if (!contextMarker) return;
-    contextMarker = undefined;
-    contextMenu.hidden = true;
-  }
-
   function setMode(next) {
     if (next === mode) return;
-    closeContextMenu();
     mode = next;
+    galaxyDrag = undefined;
+    canvas.removeAttribute("data-panning");
     panel.dataset.mapMode = mode;
     markers = [];
     updateTooltip();
@@ -138,10 +164,11 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   }
 
   function refreshVisibility(animate = false) {
-    closeContextMenu();
     setVisibility(available, open, animate);
     pointer = undefined;
     pinch = undefined;
+    galaxyDrag = undefined;
+    canvas.removeAttribute("data-panning");
     tooltip.hidden = true;
     if (available && open) {
       keepOnscreen();
@@ -155,6 +182,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     open = !open;
     if (!open) {
       focusedPlanet = undefined;
+      questCourse = undefined;
       inspectedSystem = undefined;
       updateControls();
     }
@@ -190,15 +218,22 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   });
 
   new ResizeObserver(() => {
-    if (!available || !open) return;
-    keepOnscreen();
-    redraw();
+    if (resizeFrame || !available || !open) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = undefined;
+      if (!available || !open) return;
+      keepOnscreen();
+      redraw();
+    });
   }).observe(panel);
   window.addEventListener("resize", keepOnscreen);
   openButton.addEventListener("click", toggle);
   closeButton.addEventListener("click", toggle);
   zoomIn.addEventListener("click", () => setZoom(currentZoom() / ZOOM_STEP));
   zoomOut.addEventListener("click", () => setZoom(currentZoom() * ZOOM_STEP));
+  questTravelButton?.addEventListener("click", () => {
+    if (questCourse?.canTravel && mode === "location") startQuestTravel(questCourse.id);
+  });
   for (const button of modes) button.addEventListener("click", () => {
     inspectedSystem = undefined;
     if (button.dataset.mapMode === mode) {
@@ -207,38 +242,38 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     } else setMode(button.dataset.mapMode);
   });
 
-  if (contextMenu) {
-    canvas.addEventListener("contextmenu", (event) => {
-      if (!available || !open || mode !== "galaxy") return;
+  if (galaxyConsole) {
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0 || mode !== "galaxy") return;
+      ignoreGalaxyClick = false;
+      if (zoom.galaxy >= 1) return;
+      galaxyDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, start: galaxyOffset, moved: false };
+      canvas.setPointerCapture(event.pointerId);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      canvas.addEventListener(type, (event) => {
+        if (event.pointerId !== galaxyDrag?.id) return;
+        ignoreGalaxyClick = type === "pointerup" && galaxyDrag.moved;
+        galaxyDrag = undefined;
+        canvas.removeAttribute("data-panning");
+      });
+    }
+    canvas.addEventListener("click", (event) => {
+      if (mode !== "galaxy" || !ignoreGalaxyClick) return;
+      ignoreGalaxyClick = false;
+      event.stopImmediatePropagation();
+    }, { capture: true });
+    canvas.addEventListener("keydown", (event) => {
+      if (mode !== "galaxy") return;
+      if (event.key === "Home") {
+        event.preventDefault();
+        setZoom(1);
+        return;
+      }
+      const delta = { ArrowLeft: [.12, 0], ArrowRight: [-.12, 0], ArrowUp: [0, .12], ArrowDown: [0, -.12] }[event.key];
+      if (!delta || zoom.galaxy >= 1) return;
       event.preventDefault();
-      const marker = markerAt({ x: event.clientX, y: event.clientY });
-      if (!marker) return;
-      contextMarker = marker;
-      tooltip.hidden = true;
-      contextMenu.hidden = false;
-      contextMenu.setAttribute("aria-label", `Действия · ${marker.name}`);
-      const routeButton = contextMenu.querySelector('[data-galaxy-action="route"]');
-      routeButton.disabled = marker.current;
-      const bounds = canvas.getBoundingClientRect();
-      contextMenu.style.left = `${clamp(event.clientX - bounds.left, 3, Math.max(3, bounds.width - contextMenu.offsetWidth - 3))}px`;
-      contextMenu.style.top = `${clamp(event.clientY - bounds.top, 3, Math.max(3, bounds.height - contextMenu.offsetHeight - 3))}px`;
-      (routeButton.disabled ? contextMenu.querySelector('[data-galaxy-action="inspect"]') : routeButton).focus();
-    });
-    contextMenu.addEventListener("click", (event) => {
-      const action = event.target.closest("[data-galaxy-action]")?.dataset.galaxyAction;
-      if (!action || !contextMarker) return;
-      const marker = contextMarker;
-      closeContextMenu();
-      canvas.dispatchEvent(new CustomEvent("galaxy:action", { detail: { action, marker } }));
-    });
-    document.addEventListener("pointerdown", (event) => {
-      if (!contextMenu.contains(event.target)) closeContextMenu();
-    });
-    panel.addEventListener("keydown", (event) => {
-      if (!contextMarker || event.key !== "Escape") return;
-      event.stopPropagation();
-      closeContextMenu();
-      modes.find((button) => button.dataset.mapMode === "galaxy")?.focus();
+      if (setGalaxyOffset(galaxyOffset.x + delta[0], galaxyOffset.y + delta[1])) redraw();
     });
   }
 
@@ -246,7 +281,8 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     if (!available || !open || event.ctrlKey) return;
     event.preventDefault();
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
-    setZoom(currentZoom() * Math.exp(event.deltaY * units * .002));
+    const anchor = mode === "galaxy" ? galaxyAnchor(event.clientX, event.clientY) : undefined;
+    setZoom(currentZoom() * Math.exp(event.deltaY * units * .002), anchor);
   }, { passive: false });
 
   function touchDistance(touches) {
@@ -259,6 +295,12 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     if (!available || !open || event.targetTouches.length < 2) return;
     event.preventDefault();
     pinch = { distance: touchDistance(event.targetTouches), zoom: currentZoom() };
+    if (mode === "galaxy") {
+      const [first, second] = event.targetTouches;
+      pinch.anchor = galaxyAnchor((first.clientX + second.clientX) / 2, (first.clientY + second.clientY) / 2);
+    }
+    galaxyDrag = undefined;
+    canvas.removeAttribute("data-panning");
     pointer = undefined;
     tooltip.hidden = true;
   }, { passive: false });
@@ -266,7 +308,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     if (!pinch) return;
     event.preventDefault();
     if (event.targetTouches.length >= 2) {
-      setZoom(pinch.zoom * pinch.distance / touchDistance(event.targetTouches));
+      setZoom(pinch.zoom * pinch.distance / touchDistance(event.targetTouches), pinch.anchor);
     }
   }, { passive: false });
   for (const type of ["touchend", "touchcancel"]) {
@@ -281,6 +323,18 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   }
   canvas.addEventListener("pointermove", (event) => {
     if (pinch && event.pointerType === "touch") return;
+    if (event.pointerId === galaxyDrag?.id) {
+      const dx = event.clientX - galaxyDrag.x;
+      const dy = event.clientY - galaxyDrag.y;
+      if (galaxyDrag.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD) {
+        galaxyDrag.moved = true;
+        canvas.setAttribute("data-panning", "");
+        pointer = undefined;
+        tooltip.hidden = true;
+        if (setGalaxyOffset(galaxyDrag.start.x + dx / canvas.clientWidth, galaxyDrag.start.y + dy / canvas.clientHeight)) redraw();
+        return;
+      }
+    }
     pointer = { x: event.clientX, y: event.clientY };
     updateTooltip();
   });
@@ -295,32 +349,45 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     get hidden() { return !available || !open; },
     get mode() { return mode; },
     get zoom() { return currentZoom(); },
+    get galaxyOffset() { return galaxyOffset; },
     get focusedPlanet() { return focusedPlanet; },
+    get questTargetId() { return questCourse?.id; },
     get inspectedSystemId() { return inspectedSystem?.id; },
     inspectSystem(id, name) {
       focusedPlanet = undefined;
+      questCourse = undefined;
       inspectedSystem = { id, name };
-      inspectionZoom = 12_800;
+      inspectionZoom = INSPECTION_RANGE;
       setMode("location");
       updateControls();
       refreshVisibility();
       modes.find((button) => button.dataset.mapMode === "galaxy")?.focus();
     },
-    showPlanet(id) {
+    showPlanet(id, course) {
       if (!available) return;
       inspectedSystem = undefined;
       focusedPlanet = id;
+      questCourse = course;
+      if (course) inspectionZoom = INSPECTION_RANGE;
       setMode("location");
       updateControls();
       open = true;
       refreshVisibility();
-      closeButton.focus();
+      (course?.canTravel ? questTravelButton : closeButton).focus();
+    },
+    updateQuestTarget(target) {
+      if (!questCourse) return;
+      questCourse = target?.id === questCourse.id ? target : undefined;
+      if (!questCourse) focusedPlanet = undefined;
+      updateControls();
+      if (!this.hidden) keepOnscreen();
     },
     setAvailable(value) {
       if (available === value) return;
       available = value;
       if (!available) {
         focusedPlanet = undefined;
+        questCourse = undefined;
         inspectedSystem = undefined;
         updateControls();
       }
@@ -330,6 +397,16 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     setMarkers(next) {
       markers = next;
       updateTooltip();
+    },
+    setGalaxyView(view) {
+      this.setMarkers(view.markers);
+      if (!galaxyConsole) return;
+      const currentName = markers.find(({ id }) => id === view.currentId)?.name ?? "—";
+      if (galaxyCurrent.textContent !== currentName) galaxyCurrent.textContent = currentName;
+      const jumps = view.route.length - 1;
+      const routeText = jumps > 0 ? `${jumps} ${jumps === 1 ? "прыжок" : "прыжка"} · ${view.route.map(({ name }) => name).join(" → ")}` : "";
+      galaxyRoute.hidden = !routeText;
+      if (galaxyRoute.textContent !== routeText) galaxyRoute.textContent = routeText;
     },
     selectMarkerAt(x, y) {
       return markerAt({ x, y })?.id;
@@ -386,8 +463,24 @@ function createGalaxyStars() {
 
 const galaxyStars = createGalaxyStars();
 
-export function drawGalaxyMap(context, size, range, systems, currentId, destinationId) {
-  const center = size / 2;
+function drawJumpArrow(context, start, end) {
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  if (length < 20) return;
+  const dx = (end.x - start.x) / length;
+  const dy = (end.y - start.y) / length;
+  const x = start.x + dx * length * .64;
+  const y = start.y + dy * length * .64;
+  context.beginPath();
+  context.moveTo(x, y);
+  context.lineTo(x - dx * 6 - dy * 3, y - dy * 6 + dx * 3);
+  context.lineTo(x - dx * 6 + dy * 3, y - dy * 6 - dx * 3);
+  context.closePath();
+  context.fill();
+}
+
+export function drawGalaxyMap(context, size, systems, { range, offset, currentId, destinationId }) {
+  const centerX = size * (.5 + offset.x);
+  const centerY = size * (.5 + offset.y);
   const extent = size / range;
   context.fillStyle = "#060912";
   context.fillRect(0, 0, size, size);
@@ -397,8 +490,8 @@ export function drawGalaxyMap(context, size, range, systems, currentId, destinat
     [.16, .1, .37, "#223f5875"],
     [.4, .24, .24, "#48364f59"],
   ]) {
-    const px = center + x * extent;
-    const py = center + y * extent;
+    const px = centerX + x * extent;
+    const py = centerY + y * extent;
     const glow = context.createRadialGradient(px, py, 0, px, py, radius * extent);
     glow.addColorStop(0, color);
     glow.addColorStop(1, "#00000000");
@@ -407,20 +500,34 @@ export function drawGalaxyMap(context, size, range, systems, currentId, destinat
   }
   for (const star of galaxyStars) {
     context.fillStyle = `rgba(178, 208, 255, ${star.alpha})`;
-    context.fillRect(center + star.x * extent, center + star.y * extent, star.size, star.size);
+    context.fillRect(centerX + star.x * extent, centerY + star.y * extent, star.size, star.size);
   }
+  drawGrid(context, size, extent / 7, centerX, centerY);
 
-  const positions = new Map(systems.map(({ id, mapX, mapY }) =>
-    [id, { x: center + mapX * extent, y: center + mapY * extent }]));
+  const columns = systems.map(({ mapX }) => mapX);
+  const rows = systems.map(({ mapY }) => mapY);
+  const minX = Math.min(...columns);
+  const minY = Math.min(...rows);
+  const width = Math.max(...columns) - minX;
+  const height = Math.max(...rows) - minY;
+  const padding = Math.min(54, size * .16);
+  const scale = (size - 2 * padding) / Math.max(width, height) / range;
+  const positions = new Map(systems.map(({ id, mapX, mapY }) => [id, {
+    x: centerX + (mapX - minX - width / 2) * scale,
+    y: centerY + (mapY - minY - height / 2) * scale,
+  }]));
   const names = new Map(systems.map(({ id, label }) => [id, label]));
+  const colors = new Map(systems.map(({ id, color }) => [id, color]));
+  const homeByBelt = new Map(Object.entries(HOME_BELTS).map(([star, belt]) => [belt, star]));
+  for (const [belt, star] of homeByBelt) colors.set(belt, colors.get(star));
   context.save();
-  context.strokeStyle = "#8dbde84f";
-  context.lineWidth = 1;
-  context.setLineDash([2, 4]);
   for (const [from, to] of SYSTEM_CONNECTIONS) {
     const start = positions.get(from);
     const end = positions.get(to);
-    if (!start || !end) continue;
+    const home = HOME_BELTS[from] === to;
+    context.strokeStyle = home ? `${colors.get(from)}bb` : "#a7beda75";
+    context.lineWidth = home ? 1.8 : 1.3;
+    context.setLineDash(home ? [] : [4, 5]);
     context.beginPath();
     context.moveTo(start.x, start.y);
     context.lineTo(end.x, end.y);
@@ -443,24 +550,34 @@ export function drawGalaxyMap(context, size, range, systems, currentId, destinat
       context.lineTo(point.x, point.y);
     }
     context.stroke();
+    context.fillStyle = "#ffe486";
+    for (let index = 1; index < route.length; index++) {
+      drawJumpArrow(context, positions.get(route[index - 1]), positions.get(route[index]));
+    }
     context.restore();
   }
-  context.font = "600 11px system-ui";
+  context.font = `650 ${size < 240 ? 10 : 12}px system-ui`;
   context.textAlign = "center";
-  return systems.map(({ id, label, kind, fieldId, description }) => {
+  const markers = systems.map(({ id, label, fieldId, kind, description }) => {
     const { x, y } = positions.get(id);
     const current = id === currentId;
     const destination = !current && id === destinationId;
-    const pirate = kind === "pirate";
-    const color = pirate ? PIRATE_MARKER_COLOR : fieldId ? MINING_MARKER_COLOR : SOLAR_MARKER_COLOR;
+    const color = colors.get(id);
+    const paired = positions.get(fieldId ? homeByBelt.get(id) : HOME_BELTS[id]);
+    const visible = x >= 0 && x <= size && y >= 0 && y <= size;
+    const captionWidth = visible ? context.measureText(label).width + 14 : 0;
+    const captionX = clamp(x, captionWidth / 2 + 4, size - captionWidth / 2 - 4);
+    const captionY = clamp(y + (paired && y >= paired.y ? 23 : -15), 16, size - 8);
+    if (!visible) return { x, y, radius: 14, id, name: label, current };
+
     context.strokeStyle = color;
-    context.lineWidth = current ? 2 : 1.2;
+    context.lineWidth = 1.5;
     context.beginPath();
-    const radius = current ? 8 : 6;
-    if (pirate) {
+    const radius = fieldId ? 7 : 8;
+    if (kind === "pirate") {
       context.moveTo(x, y - radius);
-      context.lineTo(x + radius, y + radius * .7);
-      context.lineTo(x - radius, y + radius * .7);
+      context.lineTo(x + radius, y + radius * .72);
+      context.lineTo(x - radius, y + radius * .72);
       context.closePath();
     } else if (fieldId) {
       context.moveTo(x, y - radius);
@@ -471,22 +588,35 @@ export function drawGalaxyMap(context, size, range, systems, currentId, destinat
     } else {
       context.arc(x, y, radius, 0, 2 * Math.PI);
     }
+    context.fillStyle = "#101b2c";
+    context.fill();
     context.stroke();
-    if (destination) {
-      context.strokeStyle = "#ffe486";
+    if (current || destination) {
+      context.strokeStyle = current ? "#d8f7ff" : "#ffe486";
+      context.lineWidth = 1.1;
       context.beginPath();
-      context.arc(x, y, 11, 0, 2 * Math.PI);
+      context.arc(x, y, 12, 0, 2 * Math.PI);
       context.stroke();
     }
     context.fillStyle = color;
     context.beginPath();
-    context.arc(x, y, 3, 0, 2 * Math.PI);
+    context.arc(x, y, fieldId ? 2 : 3.2, 0, 2 * Math.PI);
     context.fill();
-    context.fillText(label, x, y + 21);
-    const stops = systemRoute(currentId, id).slice(1, -1).map((stop) => names.get(stop));
-    const hint = current ? "Вы здесь" : stops.length ? `Промежуточные системы · ${stops.join(" → ")}` : "Прямой переход";
-    return { x, y, radius: 14, id, name: label, current,
-      captionWidth: context.measureText(label).width + 8,
+    context.beginPath();
+    context.roundRect(captionX - captionWidth / 2, captionY - 13, captionWidth, 18, 4);
+    context.fillStyle = "#0b1525ec";
+    context.fill();
+    context.strokeStyle = current || destination ? color : `${color}51`;
+    context.lineWidth = 1;
+    context.stroke();
+    context.fillStyle = destination ? "#ffe486" : "#e2edf8";
+    context.fillText(label, captionX, captionY);
+    const connections = systemRoute(currentId, id);
+    const stops = connections.slice(1, -1).map((stop) => names.get(stop));
+    const hint = current ? "Вы здесь" : !connections.length ? "Нет маршрута через врата"
+      : stops.length ? `Маршрут через ${stops.join(" → ")}` : "Прямой переход";
+    return { x, y, radius: 14, id, name: label, current, captionWidth, captionX, captionY,
       label: [label, description, hint].filter(Boolean).join(" · ") };
   });
+  return { markers, currentId, route: route.map((id) => ({ id, name: names.get(id) })) };
 }

@@ -22,6 +22,27 @@ const SECTOR_RELOCATIONS = [
   ["move-quiet-harbor-between-belts", [
     [[-151_000, -32_000], [-62_000, 169_000]],
   ]],
+  ["move-quiet-harbor-into-copper-belt", [
+    [[-62_000, 169_000], [10_600, 215_300]],
+  ]],
+  ["arrange-systems-by-home-belts", [
+    [[-3_740, -130], [0, 0]],
+    [[-91_000, -63_000], [-155_000, 208_000]],
+    [[168_000, 85_000], [150_000, 208_000]],
+    [[181_000, -181_000], [7_000, 64_000]],
+    [[-99_000, 85_000], [-210_000, 238_000]],
+    [[13_000, 218_000], [211_000, 234_000]],
+  ]],
+  ["arrange-galaxy-around-belt-triangle", [
+    [[-155_000, 208_000], [-162_000, 282_000]],
+    [[150_000, 208_000], [162_000, 282_000]],
+    [[7_000, 64_000], [0, 65_000]],
+    [[-210_000, 238_000], [-108_000, 250_000]],
+    [[211_000, 234_000], [108_000, 250_000]],
+  ]],
+  ["isolate-the-black-dock", [
+    [[105_930, 247_510], [206_330, 92_210], 1_600],
+  ]],
 ];
 pool.on("error", (error) => console.error("Inventory database connection:", error.message));
 
@@ -50,9 +71,9 @@ async function relocateSavedPilots() {
         "INSERT INTO world_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING name", [name],
       );
       if (!result.rowCount) continue;
-      const sectors = relocations.map(([[oldX, oldY], [newX, newY]]) => ({
+      const sectors = relocations.map(([[oldX, oldY], [newX, newY], radius = 19_000]) => ({
         old_x: WORLD_SIZE / 2 + oldX, old_y: WORLD_SIZE / 2 + oldY,
-        move_x: newX - oldX, move_y: newY - oldY,
+        move_x: newX - oldX, move_y: newY - oldY, radius,
       }));
       await client.query(`
         UPDATE player_inventory AS player
@@ -61,12 +82,12 @@ async function relocateSavedPilots() {
           'y', (player.flight_position->>'y')::double precision + sector.move_y
         )
         FROM jsonb_to_recordset($1::jsonb) AS sector(
-          old_x double precision, old_y double precision, move_x double precision, move_y double precision
+          old_x double precision, old_y double precision, move_x double precision, move_y double precision, radius double precision
         )
         WHERE jsonb_typeof(player.flight_position->'x') = 'number'
           AND jsonb_typeof(player.flight_position->'y') = 'number'
           AND power((player.flight_position->>'x')::double precision - sector.old_x, 2)
-            + power((player.flight_position->>'y')::double precision - sector.old_y, 2) <= power(19000::double precision, 2)
+            + power((player.flight_position->>'y')::double precision - sector.old_y, 2) <= power(sector.radius, 2)
       `, [JSON.stringify(sectors)]);
     }
     await client.query("COMMIT");

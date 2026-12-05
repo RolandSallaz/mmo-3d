@@ -21,8 +21,10 @@ import { setupPlanetMarket } from "./planet-market.js";
 import { setupQuests } from "./quests.js";
 import { addDamageNumber, drawDamageNumbers } from "./damage-numbers.js";
 import { createGameAudio } from "./game-audio.js";
+import { setupSettings } from "./settings.js";
 import { advanceFlight, estimateRouteSeconds, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { estimateMovingArrival, planFlight } from "../shared/solar-navigation.js";
+import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import spaceshipUrl from "./spaceship.webp";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import pirateAtlasUrl from "./pirate-directions.webp";
@@ -30,9 +32,9 @@ import securityAtlasUrl from "./security-directions.webp";
 import {
   DESERT_ORBIT_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS,
   JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
-  desertPlanetPosition, freightStationPosition, isStationDock, jumpGates, miningSystems, PIRATE_STATION_ID,
+  closestSystem, desertPlanetPosition, freightStationPosition, isStationDock, jumpGates, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID,
   pirateStationPosition, pirateSystem, planetPosition,
-  remoteCelestials, remotePlanets, sunPosition, travelSystems,
+  remoteCelestials, remotePlanets, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import shipFrames from "./ship-frames.json";
@@ -85,8 +87,13 @@ const landscapePrompt = document.querySelector("#landscape-prompt");
 const landscapeFullscreen = document.querySelector("#landscape-fullscreen");
 const mobileInput = matchMedia("(pointer: coarse)");
 const mobilePortrait = matchMedia("(pointer: coarse) and (orientation: portrait)");
-const audioButton = document.querySelector("#sound-toggle");
-const gameAudio = createGameAudio(audioButton);
+const settingsDialog = document.querySelector("#settings");
+const displayControls = document.querySelector("#display-controls");
+const gameAudio = createGameAudio();
+setupSettings(settingsDialog, document.querySelector("#settings-open"), gameAudio, () => {
+  stopSteering();
+  clearHover();
+});
 const SHIP_FRAME_SIZE = 112;
 const SHIP_FRAME_COLUMNS = 8;
 const SHIP_FRAME_STEP = 2 * Math.PI / shipFrames.length;
@@ -108,19 +115,20 @@ async function toggleFullscreen() {
   }
 }
 
+const controlsHome = displayControls.parentElement;
+const inventoryHeader = inventoryDialog.querySelector(".inventory-header");
+new MutationObserver(() => {
+  (inventoryDialog.open ? inventoryHeader : controlsHome).append(displayControls);
+}).observe(inventoryDialog, { attributes: true, attributeFilter: ["open"] });
+
 if (document.fullscreenEnabled) {
   fullscreenButton.hidden = false;
-  const controls = fullscreenButton.parentElement;
-  const inventoryHeader = inventoryDialog.querySelector(".inventory-header");
-  new MutationObserver(() => {
-    (inventoryDialog.open ? inventoryHeader : controls).append(fullscreenButton);
-  }).observe(inventoryDialog, { attributes: true, attributeFilter: ["open"] });
   const requestFullscreenChange = () => toggleFullscreen().catch(console.warn);
   fullscreenButton.addEventListener("click", requestFullscreenChange);
   landscapeFullscreen.hidden = false;
   landscapeFullscreen.addEventListener("click", requestFullscreenChange);
   document.addEventListener("keydown", (event) => {
-    if (!event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && event.code === "KeyF" &&
+    if (!settingsDialog.open && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && event.code === "KeyF" &&
         !event.target.closest?.("input, textarea, select, [contenteditable]")) requestFullscreenChange();
   });
   document.addEventListener("fullscreenchange", () => {
@@ -135,7 +143,7 @@ if (document.fullscreenEnabled) {
 const context = world.getContext("2d");
 const minimap = createMap("#map-hud", "#minimap", "#minimap-open", { initiallyOpen: !mobileInput.matches });
 const worldMap = createMap("#world-map-hud", "#world-map", "#world-map-open",
-  { initiallyOpen: false, range: 36000, maxWidth: 760 });
+  { initiallyOpen: false, range: 36000, maxWidth: 760, startQuestTravel });
 const maps = [minimap, worldMap];
 const planet = new Image();
 planet.addEventListener("load", () => {
@@ -161,7 +169,7 @@ const drawSpaceBackdrop = createSpaceBackdrop({
   regions: [
     { ...planetPosition(WORLD_SIZE, 0), url: lumenaBackdrop },
     ...Object.entries(illustratedSystems).map(([id, url]) => {
-      const { x, y } = initialGates.find((gate) => gate.id === `gate:${id}:lumena`);
+      const { x, y } = initialGates.find(({ from }) => from === id);
       return { x, y, url };
     }),
     { ...pirateSystem(WORLD_SIZE), empty: true },
@@ -248,11 +256,17 @@ const market = setupPlanetMarket(
 const quests = setupQuests(
   (type, message) => activeRoom?.send(type, message),
   (item, button) => inventoryPanel.inspectItem(item, button),
-  (planetId) => {
-    inventoryDialog.close();
-    worldMap.window.showPlanet(planetId);
+  {
+    showTarget(target) {
+      inventoryDialog.close();
+      worldMap.window.showPlanet(target.id, target);
+    },
+    targetChanged(target) {
+      worldMap.window.updateQuestTarget(target);
+      for (const map of maps) map.redraw();
+    },
+    showNotice: showFlightNotice,
   },
-  showFlightNotice,
 );
 const inventoryPanel = setupInventory(() => {
   stopSteering();
@@ -269,6 +283,7 @@ for (const button of document.querySelectorAll(".port-services-open")) {
 }
 let flightRoute = [];
 let galaxyDestination;
+let pendingQuestTarget;
 let lastEtaAt = -Infinity;
 let lastEtaRoute;
 let lastEtaDockTarget;
@@ -519,22 +534,24 @@ function showDockPhase(phase, destination) {
     inventoryPanel.openServices(destination, stationName ?? remoteName);
   }
   if (leavingDock) inventoryPanel.close();
+  if (!phase && pendingQuestTarget) {
+    const target = pendingQuestTarget;
+    pendingQuestTarget = undefined;
+    startQuestTravel(target);
+  }
 }
 
-launchButton.addEventListener("click", () => {
-  if (localSprite?.landing !== "landed") return;
+function launchFromDock() {
+  if (!activeRoom || localSprite?.landing !== "landed" || launchButton.disabled) return false;
   launchButton.disabled = true;
   const { dockTarget } = localSprite;
-  if (remotePlanetNames.has(dockTarget)) {
-    activeRoom?.send("remote-planet:launch", dockTarget);
-    return;
-  }
-  if (isStationDock(dockTarget)) {
-    activeRoom?.send("station:launch", dockTarget);
-    return;
-  }
-  activeRoom?.send(dockTarget === "arid" ? "arid:launch" : "planet:launch");
-});
+  if (remotePlanetNames.has(dockTarget)) activeRoom.send("remote-planet:launch", dockTarget);
+  else if (isStationDock(dockTarget)) activeRoom.send("station:launch", dockTarget);
+  else activeRoom.send(dockTarget === "arid" ? "arid:launch" : "planet:launch");
+  return true;
+}
+
+launchButton.addEventListener("click", launchFromDock);
 
 function selectTarget(id) {
   if (selectionId === id) return;
@@ -566,7 +583,7 @@ world.addEventListener("wheel", (event) => {
 }, { passive: false });
 
 document.addEventListener("keydown", (event) => {
-  if (!activeRoom || event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+  if (!activeRoom || settingsDialog.open || event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
       event.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (event.code === "KeyJ") {
     event.preventDefault();
@@ -704,6 +721,30 @@ function canNavigate() {
   return activeRoom && localSprite?.hp && (!localSprite.landing || localSprite.landing === "approach");
 }
 
+function startQuestTravel(id) {
+  const target = quests.mapTarget;
+  if (target?.id !== id || !target.canTravel || !activeRoom || !localSprite?.hp) return;
+  const { systems } = worldTopology();
+  const destination = DELIVERY_PORTS[id]?.system ?? systems.find(({ fieldId }) => fieldId === id)?.id;
+  if (!destination) return;
+  const origin = closestSystem(systems, localSprite).id;
+  if (origin !== destination && !systemRoute(origin, destination).length) {
+    showFlightNotice("Нет маршрута через врата.");
+    return;
+  }
+  if (localSprite.landing === "landed") {
+    if (!launchFromDock()) return;
+    pendingQuestTarget = id;
+    showFlightNotice(`Взлёт · ${target.name}`);
+    return;
+  }
+  if (!canNavigate()) return;
+  stopSteering();
+  selectNavigationTarget(id);
+  if (origin !== destination) galaxyDestination = destination;
+  showFlightNotice(`Курс · ${target.name}`);
+}
+
 function selectNavigationTarget(id) {
   selectTarget(id);
   if (id === PARTY_RALLY) {
@@ -807,6 +848,7 @@ function stopSteering() {
 
 function syncMobileOrientation() {
   const blocked = mobilePortrait.matches;
+  if (blocked && settingsDialog.open) settingsDialog.close();
   landscapePrompt.hidden = !blocked;
   if (blocked) landscapeFullscreen.hidden = !document.fullscreenEnabled ||
     Boolean(document.fullscreenElement || document.querySelector("dialog[open]"));
@@ -924,42 +966,38 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
     }
   }
   const mapWindow = setupMapWindow(panel, canvas, openButton, redraw, options);
-  function plotGalaxyRoute(id) {
-    if (!activeRoom || !id || id === cache.systemId) return;
-    galaxyDestination = id;
-    if (canNavigate()) {
-      stopSteering();
-      activeRoom.send("system:travel", id);
-      showFlightNotice("Курс к вратам");
-    }
-    redraw();
-  }
-  canvas.addEventListener("galaxy:action", ({ detail: { action, marker } }) => {
-    if (mapWindow.mode !== "galaxy") return;
-    if (action === "route") plotGalaxyRoute(marker.id);
-    if (action === "inspect") mapWindow.inspectSystem(marker.id, marker.name);
-  });
   canvas.addEventListener("click", (event) => {
     if (!activeRoom || event.button !== 0 || mapWindow.hidden) return;
+    const targetId = mapWindow.selectMarkerAt(event.clientX, event.clientY);
     if (mapWindow.mode === "galaxy") {
-      plotGalaxyRoute(mapWindow.selectMarkerAt(event.clientX, event.clientY));
+      const sector = worldTopology().systems.find(({ id }) => id === targetId);
+      if (sector) mapWindow.inspectSystem(sector.id, sector.label);
       return;
     }
-    if (!canNavigate() || mapWindow.inspectedSystemId || !cache.bounds) return;
-    const targetId = event.shiftKey ? undefined : mapWindow.selectMarkerAt(event.clientX, event.clientY);
-    if (targetId) {
+    if (targetId && targetId === mapWindow.questTargetId) return;
+    if (!canNavigate() || !cache.bounds) return;
+    const inspectedSector = mapWindow.inspectedSystemId;
+    const topology = worldTopology();
+    const currentSector = closestSystem(topology.systems, localSprite).id;
+    if (inspectedSector && inspectedSector !== currentSector && !systemRoute(currentSector, inspectedSector).length) {
+      showFlightNotice("Нет маршрута через врата.");
+      return;
+    }
+    const direct = event.shiftKey && !inspectedSector;
+    const star = targetId === "sun" || targetId?.startsWith("star:");
+    stopSteering();
+    if (!direct && targetId && !(inspectedSector && star)) {
       selectNavigationTarget(targetId);
-      return;
+    } else {
+      const { left, top, width, height } = canvas.getBoundingClientRect();
+      const { left: worldLeft, top: worldTop, range } = cache.bounds;
+      setDestination(worldLeft + (event.clientX - left) * range / width,
+        worldTop + (event.clientY - top) * range / height, direct);
     }
-    const { left, top, width, height } = canvas.getBoundingClientRect();
-    const { left: worldLeft, top: worldTop, range } = cache.bounds;
-    setDestination(
-      worldLeft + (event.clientX - left) * range / width,
-      worldTop + (event.clientY - top) * range / height,
-      event.shiftKey,
-    );
+    const finalSector = topology.gateById.get(targetId)?.to ?? inspectedSector;
+    if (!direct && finalSector && currentSector !== finalSector) galaxyDestination = finalSector;
   });
-  const map = { canvas, context: canvas.getContext("2d"), window: mapWindow, cache };
+  const map = { canvas, context: canvas.getContext("2d"), window: mapWindow, cache, redraw };
   return map;
 }
 
@@ -968,15 +1006,9 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   if (mapWindow.hidden) return;
   const galaxy = mapWindow.mode === "galaxy";
   const { systems, zones } = worldTopology();
-  let currentSystem;
+  const showContacts = map === minimap;
+  const currentSystem = closestSystem(systems, localSprite);
   if (galaxy) {
-    let nearest = Infinity;
-    for (const system of systems) {
-      const distance = (system.x - localSprite.x) ** 2 + (system.y - localSprite.y) ** 2;
-      if (distance >= nearest) continue;
-      nearest = distance;
-      currentSystem = system;
-    }
     if (cache.lastDraw !== -Infinity && cache.systemId === currentSystem.id && cache.galaxyDestination === galaxyDestination) return;
   } else if (cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange && time - cache.lastDraw < 33) return;
   const size = canvas.clientWidth;
@@ -989,7 +1021,9 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     cache.bounds = undefined;
     cache.systemId = currentSystem.id;
     cache.galaxyDestination = galaxyDestination;
-    mapWindow.setMarkers(drawGalaxyMap(mapContext, size, mapWindow.zoom, systems, currentSystem.id, galaxyDestination));
+    mapWindow.setGalaxyView(drawGalaxyMap(mapContext, size, systems, {
+      range: mapWindow.zoom, offset: mapWindow.galaxyOffset, currentId: currentSystem.id, destinationId: galaxyDestination,
+    }));
     return;
   }
   cache.zoom = cameraZoom;
@@ -1002,8 +1036,9 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     (mapWindow.focusedPlanet === PARTY_RALLY ? rally : undefined);
   const inspected = mapWindow.inspectedSystemId
     ? systems.find(({ id }) => id === mapWindow.inspectedSystemId) : undefined;
-  const questTarget = quests.mapTarget;
-  const center = inspected ?? focusedPlanet ?? localSprite;
+  const questTarget = quests.mapTarget?.id;
+  const center = inspected ?? (showContacts ? focusedPlanet ?? localSprite
+    : focusedPlanet ? closestSystem(systems, focusedPlanet) : currentSystem);
   const left = Math.max(0, Math.min(worldSize - range, center.x - range / 2));
   const top = Math.max(0, Math.min(worldSize - range, center.y - range / 2));
   const scale = size / range;
@@ -1013,11 +1048,11 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     const x = (entity.x - left) * scale;
     const y = (entity.y - top) * scale;
     if (x >= 0 && x < size && y >= 0 && y < size) {
-      markers.push({ id: entity.id, x, y, radius: Math.max(7, radius), label, hostile: entity.hostile });
+      const tooltip = entity.id === questTarget ? `${label} · Цель задания` : label;
+      markers.push({ id: entity.id, x, y, radius: Math.max(7, radius), label: tooltip, hostile: entity.hostile });
     }
   };
 
-  const showContacts = map === minimap;
   mapContext.clearRect(0, 0, size, size);
   if (starLayers) drawStarLayers(mapContext, size, size, center.x, center.y, showContacts ? .42 : .55);
   drawLocationGrid(mapContext, size, left, top, scale);
@@ -1175,15 +1210,17 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     mapContext.strokeRect(x - 5, y - 5, 10, 10);
     mark(rally, 9);
   }
-  for (const player of visiblePlayers.values()) {
+  const contacts = pirateShip ? [pirateShip, ...visiblePlayers.values()] : visiblePlayers.values();
+  for (const player of contacts) {
     const ally = party.isAlly(player.id);
     if (!player.hp || (!showContacts && !player.local && !ally)) continue;
     const x = (player.x - left) * scale;
     const y = (player.y - top) * scale;
-    mapContext.fillStyle = ally ? PARTY_COLOR : player.local ? "#7ee8ff" : player.labelColor ?? "#fff";
+    mapContext.fillStyle = player.hostile ? HOSTILE_NAME_COLOR : ally ? PARTY_COLOR
+      : player.local ? "#7ee8ff" : player.labelColor ?? "#fff";
     const size = ally ? 6 : 4;
     mapContext.fillRect(x - size / 2, y - size / 2, size, size);
-    mark(player, 7, ally ? `${player.nickname} · группа` : player.nickname);
+    mark(player, 7, ally ? `${player.nickname} · группа` : player.hoverLabel ?? player.nickname);
   }
   const selection = selectionId && markers.find(({ id }) => id === selectionId);
   if (selection) {
@@ -2386,6 +2423,7 @@ async function connect(nickname, reconnectionToken) {
       stopSteering();
       flightRoute = [];
       galaxyDestination = undefined;
+      pendingQuestTarget = undefined;
       selectionId = undefined;
     });
     activeRoom = room;
@@ -2468,7 +2506,8 @@ async function connect(nickname, reconnectionToken) {
         sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.model = player.model;
         const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
-        sprite.hostile = player.model === "pirate" && !patrol;
+        sprite.hostile = player.faction === PIRATE_FACTION;
+        sprite.hoverLabel = sprite.hostile ? `Пират · ${player.nickname}` : undefined;
         if (patrol) sprite.labelColor = "#7ee8ff";
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
@@ -2489,12 +2528,12 @@ async function connect(nickname, reconnectionToken) {
         stopSteering();
         flightRoute = [];
         galaxyDestination = undefined;
+        pendingQuestTarget = undefined;
         selectionId = undefined;
       }
       inventoryPanel.setPilot(localPlayer.nickname);
       market.updateQuotes(localPlayer.landing === "landed" ? localPlayer.dockTarget : undefined, state.tradeMarkets);
       showDockPhase(localPlayer.landing, localPlayer.dockTarget);
-      audioButton.hidden = false;
       gameAudio.setInGame(true);
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
     });
@@ -2502,7 +2541,6 @@ async function connect(nickname, reconnectionToken) {
       jumpTransition = undefined;
       portalViews.clear();
       gameAudio.setInGame(false);
-      audioButton.hidden = true;
       stopSteering();
       laserEffects.length = 0;
       missileImpacts.length = 0;
@@ -2522,6 +2560,7 @@ async function connect(nickname, reconnectionToken) {
         cache.bounds = undefined;
       }
       activeRoom = undefined;
+      pendingQuestTarget = undefined;
       selectionId = undefined;
       targetStatus.hidden = true;
       flightEta.hidden = true;

@@ -1,9 +1,16 @@
 import { COURIER_HULL, SCOUT_HP } from "../shared/inventory.js";
+import { DELIVERY_PORTS, deliveryTerms } from "../shared/delivery-contracts.js";
+import { engineModel } from "../shared/equipment.js";
+import { getShipSpeed } from "../shared/flight.js";
 import { ORE_VALUES, ORE_PRODUCTION as PORTS, ORE_STOCK_LIMIT as STOCK_LIMIT, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 
 const CAPACITY = 8;
 const ECONOMY_INTERVAL = 15_000;
 const SERVICE_MS = 3_000;
+const ROUTE_RETRY_MS = 5_000;
+const ROUTE_REFRESH_MS = 120_000;
+const tradingPorts = Object.keys(PORTS);
+const overseasPorts = (origin) => tradingPorts.filter((port) => DELIVERY_PORTS[origin].system !== DELIVERY_PORTS[port].system);
 
 export class TraderFleet {
   pilots = new Map();
@@ -21,13 +28,12 @@ export class TraderFleet {
       }
     }
     const names = ["Вега", "Тихо", "Мира", "Рей", "Сона", "Касс"];
-    const ports = Object.keys(PORTS);
     names.forEach((nickname, index) => {
-      const port = ports[index % ports.length];
+      const port = tradingPorts[index % tradingPorts.length];
       const id = `npc:trader:${index}`;
       const ship = createShip({
         ...dockPosition(port), nickname: `${nickname} · торговец`, model: COURIER_HULL,
-        heading: 0, hp: SCOUT_HP, maxHp: SCOUT_HP, shield: 0, maxShield: 0,
+        heading: 0, hp: SCOUT_HP, maxHp: SCOUT_HP, shield: 0, maxShield: 0, engineModel: "engine80",
         online: true, landing: "landed", dockTarget: port,
       });
       state.players.set(id, ship);
@@ -61,13 +67,12 @@ export class TraderFleet {
     }
   }
 
-  chooseDeal(pilot, position) {
-    const from = position(pilot.port);
+  chooseDeal(pilot) {
+    const { ship } = pilot;
+    const speed = getShipSpeed(ship.model, engineModel(ship.engineModel).speed);
     let best;
-    for (const port of Object.keys(PORTS)) {
-      if (port === pilot.port) continue;
-      const to = position(port);
-      const duration = 12 + Math.hypot(to.x - from.x, to.y - from.y) / 80;
+    for (const port of overseasPorts(pilot.port)) {
+      const duration = 12 + deliveryTerms(pilot.port, port).distance / speed;
       for (const item of Object.keys(ORE_VALUES)) {
         const source = this.market.get(`${pilot.port}:${item}`);
         const destination = this.market.get(`${port}:${item}`);
@@ -100,13 +105,12 @@ export class TraderFleet {
       if (!ship.hp) continue;
       if (ship.landing === "approach") {
         room.approachDock(id, ship, seconds, now, previousPositions);
-        if (now >= pilot.retryAt && ship.landing === "approach") {
-          room.beginDockApproach(id, ship, pilot.destination);
-          pilot.retryAt = now + 120_000;
+      }
+      if (!ship.landing || ship.landing === "approach") {
+        if (now >= pilot.retryAt) {
+          const planned = room.beginDockApproach(id, ship, pilot.destination);
+          pilot.retryAt = now + (planned ? ROUTE_REFRESH_MS : ROUTE_RETRY_MS);
         }
-      } else if (!ship.landing) {
-        room.beginDockApproach(id, ship, pilot.destination);
-        pilot.retryAt = now + 120_000;
       } else if (ship.landing === "landed") {
         Object.assign(ship, room.dockPosition(pilot.port));
         if (now >= pilot.readyAt) this.service(pilot, room, now);
@@ -123,20 +127,17 @@ export class TraderFleet {
       if (this.trading.has(row)) return;
       const quantity = Math.min(cargo.quantity, STOCK_LIMIT - row.stock);
       if (!quantity) {
-        const from = room.dockPosition(port);
         let destination;
         let nearest = Infinity;
-        for (const other of Object.keys(PORTS)) {
-          if (other === port || this.market.get(`${other}:${cargo.item}`).stock >= STOCK_LIMIT) continue;
-          const to = room.dockPosition(other);
-          const distance = Math.hypot(to.x - from.x, to.y - from.y);
+        for (const other of overseasPorts(port)) {
+          if (this.market.get(`${other}:${cargo.item}`).stock >= STOCK_LIMIT) continue;
+          const { distance } = deliveryTerms(port, other);
           if (distance >= nearest) continue;
           destination = other;
           nearest = distance;
         }
         if (destination) {
-          pilot.destination = destination;
-          room.launchShip(ship, now);
+          this.depart(pilot, room, destination, now);
         } else {
           pilot.readyAt = now + ECONOMY_INTERVAL;
         }
@@ -150,7 +151,7 @@ export class TraderFleet {
       pilot.readyAt = now + ECONOMY_INTERVAL;
       return;
     }
-    const deal = this.chooseDeal(pilot, (target) => room.dockPosition(target));
+    const deal = this.chooseDeal(pilot);
     if (deal) {
       const { item, quantity } = deal;
       const source = this.market.get(`${port}:${item}`);
@@ -159,9 +160,14 @@ export class TraderFleet {
       this.setStock(source, port, item, source.stock - quantity);
       pilot.cargo = { item, quantity };
     }
-    const alternatives = Object.keys(PORTS).filter((target) => target !== port);
-    pilot.destination = deal?.port ?? alternatives[Math.floor(Math.random() * alternatives.length)];
-    room.launchShip(ship, now);
+    const alternatives = overseasPorts(port);
+    this.depart(pilot, room, deal?.port ?? alternatives[Math.floor(Math.random() * alternatives.length)], now);
+  }
+
+  depart(pilot, room, destination, now) {
+    pilot.destination = destination;
+    pilot.retryAt = now;
+    room.launchShip(pilot.ship, now);
   }
 
   dock(id, now) {

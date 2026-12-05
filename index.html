@@ -151,6 +151,10 @@
                 <li><span>Отправление</span><strong id="delivery-origin">Космопорт Люмены</strong></li>
                 <li><span>Назначение</span><strong id="delivery-destination">Грузовая станция Люмены</strong></li>
               </ol>
+              <section id="quest-progress" class="quest-progress" aria-labelledby="quest-progress-title" hidden>
+                <header><h5 id="quest-progress-title">Цели задания</h5><span class="quest-progress-count"></span></header>
+                <ol class="quest-steps"></ol>
+              </section>
               <dl class="quest-details">
                 <div id="quest-cargo">
                   <dt>Груз</dt>
@@ -178,7 +182,6 @@
                 <p id="delivery-status" role="status"></p>
                 <button id="delivery-accept" class="console-action" type="button" disabled>Принять задание</button>
                 <button id="delivery-submit" class="console-action" type="button" disabled hidden>Сдать груз</button>
-                <button id="delivery-map" class="console-action" type="button" hidden>На карте</button>
                 <button id="delivery-cancel" class="console-action" type="button" hidden>Отказаться</button>
               </footer>
             </article>
@@ -243,12 +246,40 @@
           <button id="item-menu-close" type="button" aria-label="Закрыть информацию о предмете">×</button>
         </aside>
       </dialog>
-      <button id="fullscreen" type="button" aria-label="На весь экран" aria-keyshortcuts="F" title="На весь экран (F)" hidden>
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
-          <path class="fullscreen-exit" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>
-        </svg>
-      </button>
+      <div id="display-controls">
+        <button id="settings-open" type="button" aria-label="Настройки" aria-haspopup="dialog" aria-controls="settings" title="Настройки">
+          <span aria-hidden="true">⚙︎</span>
+        </button>
+        <button id="fullscreen" type="button" aria-label="На весь экран" aria-keyshortcuts="F" title="На весь экран (F)" hidden>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
+            <path class="fullscreen-exit" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>
+          </svg>
+        </button>
+      </div>
+      <dialog id="settings" aria-labelledby="settings-title">
+        <header><h2 id="settings-title">Настройки</h2></header>
+        <fieldset class="sound-settings">
+          <legend>Звук</legend>
+          <label class="sound-enable"><input id="settings-enabled" type="checkbox" autofocus> Включить звук</label>
+          <div class="sound-level">
+            <label for="settings-master">Общая громкость</label>
+            <output for="settings-master" aria-hidden="true"></output>
+            <input id="settings-master" data-volume="master" type="range" min="0" max="100" step="1">
+          </div>
+          <div class="sound-level">
+            <label for="settings-music">Музыка</label>
+            <output for="settings-music" aria-hidden="true"></output>
+            <input id="settings-music" data-volume="music" type="range" min="0" max="100" step="1">
+          </div>
+          <div class="sound-level">
+            <label for="settings-effects">Эффекты</label>
+            <output for="settings-effects" aria-hidden="true"></output>
+            <input id="settings-effects" data-volume="effects" type="range" min="0" max="100" step="1">
+          </div>
+        </fieldset>
+        <form method="dialog" class="settings-footer"><button class="console-action" type="submit">Готово</button></form>
+      </dialog>
       <section id="combat-hud" aria-label="Боевые команды" hidden>
         <div class="combat-readout">
           <div class="combat-readout-copy">
@@ -276,7 +307,6 @@
           </button>
         </div>
       </section>
-      <button id="sound-toggle" type="button" aria-label="Звук" hidden></button>
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>
       <div id="landing-transition" hidden>
         <p role="status">Вход в атмосферу Люмены</p>
@@ -331,11 +361,21 @@
         <div class="minimap-view">
           <canvas id="world-map" class="map-canvas" width="450" height="450" aria-label="Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс"></canvas>
           <span class="map-tooltip" role="tooltip" hidden></span>
-          <div class="map-context-menu" role="group" aria-label="Действия для системы" hidden>
-            <button type="button" data-galaxy-action="route">Маршрут</button>
-            <button type="button" data-galaxy-action="inspect">Осмотреть</button>
-          </div>
         </div>
+        <footer class="map-quest-course" hidden>
+          <div><span>Цель задания</span><strong id="map-quest-destination"></strong></div>
+          <button id="map-quest-travel" class="console-action quest-course-button" type="button" aria-describedby="map-quest-destination">Отправиться в путь</button>
+        </footer>
+        <footer class="galaxy-console" hidden>
+          <div class="galaxy-controls">
+            <div><span>Текущий сектор</span><strong id="galaxy-current"></strong></div>
+            <div class="galaxy-key" role="group" aria-label="Условные обозначения">
+              <span><i class="galaxy-key-star" aria-hidden="true"></i>Система</span>
+              <span><i class="galaxy-key-belt" aria-hidden="true"></i>Пояс</span>
+            </div>
+          </div>
+          <p id="galaxy-route" role="status" hidden></p>
+        </footer>
         <button data-map-resize class="map-resize" type="button" aria-label="Изменить размер карты" title="Потяните за угол или используйте стрелки"></button>
       </aside>
       <aside id="quest-tracker" aria-labelledby="quest-window-title" hidden>

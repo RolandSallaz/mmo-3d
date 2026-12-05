@@ -7,7 +7,8 @@ import shieldUrl from "./audio/shield.ogg";
 import hullUrl from "./audio/hull.ogg";
 import explosionUrl from "./audio/explosion.ogg";
 
-const STORAGE_KEY = "mmo-audio-muted";
+const STORAGE_KEY = "mmo-audio-settings";
+const DEFAULT_LEVELS = { master: 62, music: 28, effects: 100 };
 const RANGES = { laser: 1000, prism: 1000, launch: 1250, impact: 700, explosion: 1650, shield: 800, hull: 800 };
 const SAMPLES = {
   laser: { url: laserUrl, level: 0.32 },
@@ -19,24 +20,37 @@ const SAMPLES = {
   explosion: { url: explosionUrl, level: 0.53 },
 };
 
-export function createGameAudio(button) {
-  let context, master, noiseBuffer, atmosphere, engine, enginePitch, music;
+function loadPreferences() {
+  const preferences = { ...DEFAULT_LEVELS, muted: false };
+  let saved;
+  try {
+    preferences.muted = localStorage.getItem("mmo-audio-muted") === "true";
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  } catch { /* Sound controls still work when browser storage is unavailable. */ }
+  for (const key of Object.keys(DEFAULT_LEVELS)) {
+    if (Number.isFinite(saved?.[key])) preferences[key] = Math.round(Math.max(0, Math.min(100, saved[key])));
+  }
+  if (typeof saved?.muted === "boolean") preferences.muted = saved.muted;
+  return preferences;
+}
+
+export function createGameAudio() {
+  let context, master, musicGain, effectsGain, noiseBuffer, atmosphere, engine, enginePitch, music;
   let inGame = false;
   let suspendTimer;
   let thrusting = false;
-  let muted = localStorage.getItem(STORAGE_KEY) === "true";
+  const preferences = loadPreferences();
   const recent = new Map();
   const decoded = new Map();
 
-  function updateButton() {
-    button.textContent = muted ? "Звук выкл." : "Звук вкл.";
-    button.setAttribute("aria-pressed", String(!muted));
-  }
+  const soundOff = () => preferences.muted || preferences.master === 0;
 
   function updateMix() {
     if (!context) return;
     const now = context.currentTime;
-    master.gain.setTargetAtTime(muted || document.hidden ? 0 : 0.62, now, 0.06);
+    master.gain.setTargetAtTime(soundOff() || document.hidden ? 0 : preferences.master / 100, now, 0.06);
+    musicGain.gain.setTargetAtTime(preferences.music / 100, now, 0.06);
+    effectsGain.gain.setTargetAtTime(preferences.effects / 100, now, 0.06);
     atmosphere.gain.setTargetAtTime(inGame ? 0.09 : 0, now, 0.32);
     engine.gain.setTargetAtTime(inGame && thrusting ? 0.36 : 0, now, 0.16);
     enginePitch.frequency.setTargetAtTime(thrusting ? 73 : 43, now, 0.14);
@@ -44,7 +58,7 @@ export function createGameAudio(button) {
 
   function updateMusic() {
     if (!music) return;
-    if (inGame && !muted && !document.hidden) {
+    if (inGame && !soundOff() && preferences.music > 0 && !document.hidden) {
       if (music.paused) void music.play().catch(() => {});
     } else {
       music.pause();
@@ -54,9 +68,9 @@ export function createGameAudio(button) {
   function updateContextActivity() {
     if (!context) return;
     clearTimeout(suspendTimer);
-    if (muted || document.hidden) {
+    if (soundOff() || document.hidden) {
       suspendTimer = setTimeout(() => {
-        if (muted || document.hidden) void context.suspend().catch(() => {});
+        if (soundOff() || document.hidden) void context.suspend().catch(() => {});
       }, 240);
     } else if (context.state !== "running") {
       void context.resume().catch(() => {});
@@ -64,7 +78,7 @@ export function createGameAudio(button) {
   }
 
   function unlock() {
-    if (muted) return;
+    if (soundOff()) return;
     if (!context) {
       const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
       if (!AudioContextClass) return;
@@ -79,8 +93,11 @@ export function createGameAudio(button) {
       music.preload = "none";
       music.src = musicUrl;
       music.loop = true;
-      const musicGain = context.createGain();
-      musicGain.gain.value = 0.28;
+      musicGain = context.createGain();
+      musicGain.gain.value = preferences.music / 100;
+      effectsGain = context.createGain();
+      effectsGain.gain.value = preferences.effects / 100;
+      effectsGain.connect(master);
       context.createMediaElementSource(music).connect(musicGain).connect(master);
       for (const [name, sample] of Object.entries(SAMPLES)) {
         fetch(sample.url).then((response) => {
@@ -116,7 +133,7 @@ export function createGameAudio(button) {
   function loopBus() {
     const gain = context.createGain();
     gain.gain.value = 0;
-    gain.connect(master);
+    gain.connect(effectsGain);
     return gain;
   }
 
@@ -219,7 +236,7 @@ export function createGameAudio(button) {
   }
 
   function play(name, origin, listener) {
-    if (context?.state !== "running" || muted || document.hidden || !inGame) return;
+    if (context?.state !== "running" || soundOff() || preferences.effects === 0 || document.hidden || !inGame) return;
     const dx = origin && listener ? origin.x - listener.x : 0;
     const dy = origin && listener ? origin.y - listener.y : 0;
     const range = RANGES[name] ?? 1000;
@@ -238,22 +255,12 @@ export function createGameAudio(button) {
     gain.gain.value = proximity ** 1.5;
     const pan = context.createStereoPanner();
     pan.pan.value = Math.max(-0.8, Math.min(0.8, dx / 620));
-    gain.connect(pan).connect(master);
+    gain.connect(pan).connect(effectsGain);
     for (const part of parts) voice(gain, now, part);
     const duration = Math.max(playSample(name, gain, now), ...parts.map((part) => part.duration + (part.delay ?? 0)));
     setTimeout(() => { gain.disconnect(); pan.disconnect(); }, (duration + 0.12) * 1000);
   }
 
-  updateButton();
-  button.addEventListener("click", () => {
-    muted = !muted;
-    localStorage.setItem(STORAGE_KEY, String(muted));
-    if (!muted) unlock();
-    else updateContextActivity();
-    updateButton();
-    updateMix();
-    updateMusic();
-  });
   document.addEventListener("visibilitychange", () => {
     updateMix();
     updateMusic();
@@ -262,6 +269,20 @@ export function createGameAudio(button) {
   return {
     unlock,
     play,
+    get preferences() { return { ...preferences }; },
+    setPreferences(changes) {
+      const wasOff = soundOff();
+      Object.assign(preferences, changes);
+      if (wasOff && !soundOff()) unlock();
+      else if (!wasOff && soundOff()) updateContextActivity();
+      updateMix();
+      updateMusic();
+    },
+    savePreferences() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+      } catch { /* Keep the current session's settings if storage is unavailable. */ }
+    },
     setInGame(value) {
       if (inGame === value) return;
       inGame = value;

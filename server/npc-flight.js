@@ -3,6 +3,25 @@ import { getShipSpeed } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import { WORLD_SIZE } from "../shared/world.js";
 
+export function canInterceptShip(ship) {
+  return ship?.hp && ship.online !== false && (!ship.landing || ship.landing === "approach");
+}
+
+export function closestNpcTarget(targets, ship) {
+  let closest;
+  let best = Infinity;
+  for (const target of targets) {
+    const [id, candidate] = target;
+    if (id === ship.attackTarget) return target;
+    const distance = Math.hypot(ship.x - candidate.x, ship.y - candidate.y);
+    if (distance < best) {
+      closest = target;
+      best = distance;
+    }
+  }
+  return closest;
+}
+
 export function flyNpc(ship, destination, seconds) {
   const [waypoint] = planFlight(ship, destination, WORLD_SIZE);
   if (waypoint) advanceSafeFlight(ship, waypoint, seconds, WORLD_SIZE);
