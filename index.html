@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="stylesheet" href="/src/style.css">
+    <link rel="stylesheet" href="/src/cosmoport.css">
     <title>MMO 3D</title>
   </head>
   <body>
@@ -45,31 +46,65 @@
       </nav>
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
-          <h2 id="inventory-title">Корабль</h2>
-          <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
-          <button id="inventory-party" class="console-action" type="button">Группа</button>
-          <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
-          <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
+          <div>
+            <p id="dock-system" hidden></p>
+            <h2 id="inventory-title">Корабль</h2>
+          </div>
+          <div class="inventory-header-actions">
+            <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
+            <button id="inventory-party" class="console-action" type="button">Группа</button>
+            <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
+            <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
+          </div>
         </header>
         <div id="dock-tabs" class="dock-tabs" role="tablist" aria-label="Разделы космопорта" hidden>
-          <button id="dock-tab-trade" type="button" role="tab" aria-controls="planet-market" aria-selected="false" tabindex="-1">Торговля</button>
-          <button id="dock-tab-quests" type="button" role="tab" aria-controls="planet-quest-board" aria-selected="false" tabindex="-1">Квесты</button>
-          <button id="dock-tab-hangar" type="button" role="tab" aria-controls="dock-hangar" aria-selected="false" tabindex="-1">Ангар</button>
+          <button id="dock-tab-hangar" type="button" role="tab" aria-controls="dock-hangar" aria-selected="false" tabindex="-1"><img src="/src/ship-hud.webp" alt="" width="28" height="28">Ангар</button>
+          <button id="dock-tab-trade" type="button" role="tab" aria-controls="planet-market" aria-selected="false" tabindex="-1"><img src="/src/credit-k.webp" alt="" width="28" height="28">Торговля</button>
+          <button id="dock-tab-quests" type="button" role="tab" aria-controls="planet-quest-board" aria-selected="false" tabindex="-1"><img src="/src/quests-hud.webp" alt="" width="28" height="28">Задания</button>
         </div>
-        <section id="planet-market" role="tabpanel" aria-labelledby="dock-tab-trade" hidden>
+        <section id="planet-market" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-trade" hidden>
           <div class="planet-trade-actions" aria-label="Раздел торговли">
-            <button id="planet-buy" type="button" aria-pressed="true">Оборудование</button>
+            <button id="planet-ore" type="button" aria-pressed="true">Биржа руды</button>
+            <button id="planet-buy" type="button" aria-pressed="false">Каталог</button>
             <button id="planet-sell" type="button" aria-pressed="false">Трюм</button>
           </div>
-          <div class="market-content">
-            <details id="ore-market" open hidden>
-              <summary>Биржа руды</summary>
-              <p id="ore-trade-status" role="status"></p>
-              <ul id="ore-market-quotes"></ul>
-            </details>
-            <div class="market-toolbar">
-              <h4 id="planet-market-title"></h4>
+          <div id="ore-market" class="market-content">
+            <p id="ore-market-empty">В этом порту нет биржи руды.</p>
+            <div id="ore-exchange" hidden>
+              <div class="ore-table-wrap">
+                <table class="ore-table" aria-label="Котировки руды в этом порту">
+                  <thead><tr><th scope="col">Руда</th><th scope="col">Склад</th><th scope="col" title="Кредиты за единицу">Покупка</th><th scope="col">В трюме</th><th scope="col" title="Кредиты за единицу">Продажа</th></tr></thead>
+                  <tbody id="ore-market-quotes"></tbody>
+                </table>
+              </div>
+              <section class="ore-order" aria-labelledby="ore-order-title">
+                <div class="ore-quote-heading" id="ore-order-title"></div>
+                <div class="ore-order-sides" aria-label="Тип сделки">
+                  <button id="ore-order-buy" class="console-action" type="button" aria-pressed="true">Покупка</button>
+                  <button id="ore-order-sell" class="console-action" type="button" aria-pressed="false">Продажа</button>
+                </div>
+                <label for="ore-quantity">Количество</label>
+                <div class="ore-quantity-controls">
+                  <input id="ore-quantity-slider" type="range" min="0" max="0" value="0" aria-label="Количество руды">
+                  <input id="ore-quantity" type="number" min="0" max="0" value="0" inputmode="numeric">
+                  <button id="ore-quantity-max" class="console-action" type="button">Макс.</button>
+                </div>
+                <div class="ore-order-summary">
+                  <p id="ore-order-hint"></p>
+                  <button id="ore-order-confirm" class="console-action" type="button" disabled>Купить</button>
+                </div>
+                <p id="ore-trade-status" role="status"></p>
+              </section>
+              <section class="ore-comparison" aria-labelledby="ore-comparison-title">
+                <h4 id="ore-comparison-title">Котировки в других портах</h4>
+                <table class="ore-table">
+                  <thead><tr><th scope="col">Порт</th><th scope="col">Купить, кр.</th><th scope="col">Продать, кр.</th></tr></thead>
+                  <tbody id="ore-comparison-quotes"></tbody>
+                </table>
+              </section>
             </div>
+          </div>
+          <div id="market-goods" class="market-content" hidden>
             <div id="market-categories" class="market-categories" aria-label="Тип предметов">
               <button type="button" data-market-category="weapon" aria-pressed="true">Оружие</button>
               <button type="button" data-market-category="engine" aria-pressed="false">Двигатели</button>
@@ -79,7 +114,8 @@
             <ul id="planet-market-items"></ul>
           </div>
         </section>
-        <section id="planet-quest-board" role="tabpanel" aria-labelledby="dock-tab-quests" hidden>
+        <section id="planet-quest-board" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-quests" hidden>
+          <p id="delivery-failure" role="status" hidden></p>
           <p id="quest-empty" role="status" hidden>Новых заданий пока нет.</p>
           <div class="quest-layout">
             <ul class="quest-list" aria-label="Контракты">
@@ -112,8 +148,8 @@
               <h4 id="delivery-quest-title">Первая доставка</h4>
               <p id="quest-description"></p>
               <ol id="quest-route" class="quest-route" aria-label="Маршрут">
-                <li>Космопорт Люмены</li>
-                <li>Грузовая станция Люмены</li>
+                <li><span>Отправление</span><strong id="delivery-origin">Космопорт Люмены</strong></li>
+                <li><span>Назначение</span><strong id="delivery-destination">Грузовая станция Люмены</strong></li>
               </ol>
               <dl class="quest-details">
                 <div id="quest-cargo">
@@ -121,6 +157,14 @@
                   <dd>
                     <button id="delivery-cargo-item" class="quest-item" type="button" aria-controls="item-menu" aria-expanded="false"></button>
                   </dd>
+                </div>
+                <div id="quest-distance" hidden>
+                  <dt>Расчётная дальность</dt>
+                  <dd id="delivery-distance"></dd>
+                </div>
+                <div id="quest-fine" hidden>
+                  <dt>Штраф за потерю груза</dt>
+                  <dd id="delivery-fine"></dd>
                 </div>
                 <div>
                   <dt>Награда</dt>
@@ -132,7 +176,7 @@
               </dl>
               <footer class="quest-footer">
                 <p id="delivery-status" role="status"></p>
-                <button id="delivery-accept" class="console-action" type="button" disabled>Принять</button>
+                <button id="delivery-accept" class="console-action" type="button" disabled>Принять задание</button>
                 <button id="delivery-submit" class="console-action" type="button" disabled hidden>Сдать груз</button>
                 <button id="delivery-map" class="console-action" type="button" hidden>На карте</button>
                 <button id="delivery-cancel" class="console-action" type="button" hidden>Отказаться</button>
@@ -140,7 +184,7 @@
             </article>
           </div>
         </section>
-        <div id="dock-hangar" class="inventory-layout">
+        <div id="dock-hangar" class="inventory-layout dock-panel">
           <section id="hangar-fleet" class="hangar-fleet" aria-labelledby="hangar-fleet-title" hidden>
             <h3 id="hangar-fleet-title">Мои корабли</h3>
             <ul id="hangar-ships"></ul>
@@ -205,10 +249,6 @@
           <path class="fullscreen-exit" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>
         </svg>
       </button>
-      <div id="touch-flight" role="group" aria-label="Управление полётом">
-        <button id="touch-zoom-out" type="button" aria-label="Отдалить камеру">−</button>
-        <button id="touch-zoom-in" type="button" aria-label="Приблизить камеру">+</button>
-      </div>
       <section id="combat-hud" aria-label="Боевые команды" hidden>
         <div class="combat-readout">
           <div class="combat-readout-copy">
@@ -248,9 +288,18 @@
             <p>Космопорт</p>
             <h2 id="planet-title">Люмена</h2>
           </header>
+          <button class="console-action port-services-open" type="button">Вернуться в космопорт</button>
         </div>
       </section>
-      <div id="station-dock" aria-hidden="true" hidden></div>
+      <section id="station-dock" aria-labelledby="station-title" hidden>
+        <div class="planet-surface-panel">
+          <header class="planet-dock-header">
+            <p>Орбитальный док</p>
+            <h2 id="station-title">Грузовая станция Люмены</h2>
+          </header>
+          <button class="console-action port-services-open" type="button">Вернуться на станцию</button>
+        </div>
+      </section>
       <div id="object-tooltip" hidden>
         <strong id="object-name"></strong>
         <span id="object-health" hidden></span>

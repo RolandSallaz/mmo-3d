@@ -1,23 +1,24 @@
 import {
-  ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, ITEMS,
+  ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, ITEMS,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, hasMountedLaser,
 } from "../shared/inventory.js";
-import { CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS } from "../shared/delivery-contracts.js";
+import {
+  CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS, FIRST_DELIVERY, deliveryFine, deliveryTerms,
+} from "../shared/delivery-contracts.js";
 import { itemIcon, courierReward } from "./inventory.js";
 import { createToolbarFold } from "./toolbar-fold.js";
 import { enableHudDrag, enableHudResize, keepHudWindowOnscreen } from "./hud-window.js";
 
-const STATION = "freight-station";
+const STATION = FIRST_DELIVERY.finish;
 const ARID = "arid";
 const locationName = (id) => DELIVERY_PORTS[id].name;
+const formatNumber = new Intl.NumberFormat("ru-RU");
 const QUESTS = {
   firstDelivery: {
     title: "Первая доставка",
     description: "Заберите контейнер, взлетите с Люмены и сдайте груз на грузовой станции. За доставку вы получите двигатель.",
-    credits: DELIVERY_REWARD,
+    ...FIRST_DELIVERY,
     item: DELIVERY_REWARD_ENGINE,
-    start: "planet",
-    finish: STATION,
     acceptMessage: "quest:accept",
     submitMessage: "quest:deliver",
     submitLabel: "Сдать груз",
@@ -57,7 +58,7 @@ const QUESTS = {
   },
 };
 
-export function setupQuests(send, inspectItem, showPlanetOnMap) {
+export function setupQuests(send, inspectItem, showPlanetOnMap, showNotice) {
   const accept = document.querySelector("#delivery-accept");
   const submit = document.querySelector("#delivery-submit");
   const cancel = document.querySelector("#delivery-cancel");
@@ -73,6 +74,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   const trackerList = document.querySelector("#quest-tracker-list");
   const objective = document.querySelector("#quest-objective");
   const status = document.querySelector("#delivery-status");
+  const failureNotice = document.querySelector("#delivery-failure");
   const questTab = document.querySelector("#dock-tab-quests");
   const list = document.querySelector(".quest-list");
   const buttons = new Map([...list.querySelectorAll(".quest-list-button")].map((button) => [button.dataset.quest, button]));
@@ -84,7 +86,13 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   const title = document.querySelector("#delivery-quest-title");
   const description = document.querySelector("#quest-description");
   const route = document.querySelector("#quest-route");
+  const origin = document.querySelector("#delivery-origin");
+  const destination = document.querySelector("#delivery-destination");
   const cargo = document.querySelector("#quest-cargo");
+  const distance = document.querySelector("#delivery-distance");
+  const fine = document.querySelector("#delivery-fine");
+  const distanceCard = document.querySelector("#quest-distance");
+  const fineCard = document.querySelector("#quest-fine");
   const credits = document.querySelector("#delivery-reward");
   const reward = document.querySelector("#delivery-reward-item");
 
@@ -138,11 +146,12 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
       const id = ids[index];
       const load = DELIVERY_LOADS[contract.load];
       const quest = {
-        title: `Доставка · ${load}`,
-        description: `Заберите опломбированный контейнер и передайте груз получателю. Содержимое контейнера — ${load.toLowerCase()}.`,
+        title: load,
+        description: "Заберите опломбированный контейнер и передайте его получателю в порту назначения.",
         start: contract.start,
         finish: contract.finish,
         credits: contract.credits,
+        distance: contract.distance ?? deliveryTerms(contract.start, contract.finish).distance,
         contract,
         acceptMessage: "delivery:accept",
         submitMessage: "delivery:complete",
@@ -158,7 +167,10 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
       title.textContent = quest.title;
       const label = document.createElement("span");
       label.className = "quest-state";
-      button.append(title, label);
+      const terms = document.createElement("span");
+      terms.className = "quest-list-terms";
+      terms.textContent = `${locationName(quest.finish)} · ${formatNumber.format(quest.credits)} кр.`;
+      button.append(title, terms, label);
       row.append(button);
       list.append(row);
       buttons.set(id, button);
@@ -317,12 +329,13 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
       label.textContent = {
         loading: "Загрузка", available: "Доступен",
         accepted: id === "weaponFitment" ? "В работе" : "В пути",
+        failed: "Провален",
       }[entryState];
       button.setAttribute("aria-current", String(id === selected));
     }
 
     questTab.toggleAttribute("data-quest-alert", visible.some((id) =>
-      (stateFor(id) === "available" && location === questFor(id).start) ||
+      (["available", "failed"].includes(stateFor(id)) && location === questFor(id).start) ||
       (stateFor(id) === "accepted" && location === questFor(id).finish)));
     if (!selected) {
       updateTracker();
@@ -342,14 +355,19 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
       : flight ? snapshot?.equipment.engine || snapshot?.aridWeaponReplacement
       : selected === "materialsQuest" ? strizhObjectivesComplete(snapshot)
       : snapshot?.weaponFitmentAsteroidDestroyed && hasMountedLaser(snapshot);
-    const canAccept = state === "available" && location === quest.start && (!needsCargoSlot || hasSpace);
+    const isOffer = state === "available" || state === "failed";
+    const canAccept = isOffer && location === quest.start && (!needsCargoSlot || hasSpace);
     const canSubmit = state === "accepted" && atFinish && ready && (!flight || hasSpace);
     title.textContent = quest.title;
     description.textContent = quest.description;
     route.hidden = quest.start === quest.finish;
-    route.children[0].textContent = locationName(quest.start);
-    route.children[1].textContent = locationName(quest.finish);
+    origin.textContent = locationName(quest.start);
+    destination.textContent = locationName(quest.finish);
     cargo.hidden = !delivery;
+    distanceCard.hidden = !delivery;
+    fineCard.hidden = !side;
+    if (delivery) distance.textContent = `${formatNumber.format(quest.distance)} ед.`;
+    if (side) fine.textContent = `${formatNumber.format(deliveryFine(quest.credits))} кр.`;
     if (delivery && cargoItem.dataset.item !== cargoId) {
       cargoItem.dataset.item = cargoId;
       cargoItem.replaceChildren(itemIcon(cargoId), ITEMS[cargoId].name);
@@ -366,8 +384,9 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
       reward.dataset.item = quest.item;
       reward.replaceChildren(itemIcon(quest.item), (quest.item === courierReward.id ? courierReward : ITEMS[quest.item]).name);
     }
-    accept.hidden = state !== "available" || location !== quest.start;
+    accept.hidden = !isOffer || location !== quest.start;
     accept.disabled = pending || !canAccept;
+    accept.textContent = state === "failed" ? "Взять заново" : "Принять задание";
     submit.hidden = state !== "accepted" || !atFinish;
     submit.disabled = pending || !canSubmit;
     submit.textContent = quest.submitLabel;
@@ -376,7 +395,7 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     showMap.hidden = !side;
 
     if (state === "loading") status.textContent = "Загружаем контракты…";
-    else if (state === "available") {
+    else if (isOffer) {
       status.textContent = location !== quest.start ? `Место выдачи: ${locationName(quest.start)}.`
         : needsCargoSlot && !hasSpace ? "Освободите один слот в грузовом отсеке."
         : flight && snapshot?.aridEngineReplacement ? "При принятии задания станция выдаст двигатель взамен утерянного." : "";
@@ -394,7 +413,11 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
   function update(next) {
     const contract = next?.deliveryContract;
     const newContract = contract && contract.id !== snapshot?.deliveryContract?.id;
-    const completed = next && !contract && pendingAction === "delivery:complete" && snapshot?.deliveryContract;
+    const previous = snapshot?.deliveryContract;
+    const failure = next?.deliveryFailure?.contract;
+    const previousFailure = snapshot?.deliveryFailure?.contract;
+    const completed = next && !contract && previous && pendingAction === "delivery:complete" &&
+      failure?.id !== previous.id;
     const newActive = newContract ? `delivery:${contract.id}` :
       Object.keys(QUESTS).find(id => next?.[id] === "accepted" && snapshot?.[id] !== "accepted");
     snapshot = next;
@@ -408,8 +431,12 @@ export function setupQuests(send, inspectItem, showPlanetOnMap) {
     pending = false;
     pendingAction = undefined;
     if (!snapshot) selected = "firstDelivery";
+    failureNotice.hidden = !failure;
+    const notice = failure ? `Доставка «${DELIVERY_LOADS[failure.load]}» провалена. Штраф за груз — ${formatNumber.format(failure.fine)} кр.` : "";
+    if (failureNotice.textContent !== notice) failureNotice.textContent = notice;
+    if (failure && failure.id !== previousFailure?.id) showNotice?.(notice);
     render();
-    if (completed) status.textContent = `Доставка завершена. Получено ${completed.credits} кр.`;
+    if (completed) status.textContent = `Доставка завершена. Получено ${previous.credits} кр.`;
   }
 
   function request(type, button) {

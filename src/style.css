@@ -89,13 +89,13 @@ main {
   text-shadow: 0 1px 4px #000;
 }
 
-#fullscreen, #sound-toggle, #touch-flight {
+#fullscreen, #sound-toggle {
   position: fixed;
   right: max(16px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
 }
 
-#fullscreen, #sound-toggle, #touch-flight button {
+#fullscreen, #sound-toggle {
   padding: 0.55rem 0.8rem;
   border: 1px solid var(--console-edge);
   border-radius: var(--console-radius);
@@ -106,7 +106,7 @@ main {
   cursor: pointer;
 }
 
-:is(#fullscreen, #sound-toggle, #touch-zoom-out, #touch-zoom-in):hover:not(:disabled) {
+:is(#fullscreen, #sound-toggle):hover:not(:disabled) {
   border-color: var(--console-accent);
   background: var(--console-hover);
 }
@@ -134,26 +134,6 @@ main {
 #sound-toggle {
   z-index: 1;
   bottom: calc(max(16px, env(safe-area-inset-bottom)) + 52px);
-}
-
-#touch-flight {
-  display: none;
-  z-index: 3;
-  left: max(16px, env(safe-area-inset-left));
-  right: auto;
-  gap: 6px;
-  align-items: center;
-}
-
-#touch-flight button {
-  min-width: 44px;
-  min-height: 44px;
-  touch-action: manipulation;
-}
-
-#touch-flight button:disabled {
-  opacity: .5;
-  cursor: default;
 }
 
 #combat-hud {
@@ -331,8 +311,11 @@ main {
 
 @media (any-pointer: coarse) {
   .inventory-header { flex-wrap: wrap; }
-  main:has(#world:not([hidden])) #touch-flight { display: flex; }
   .combat-button kbd { display: none; }
+}
+
+@media (pointer: coarse) {
+  .minimap-header :is([data-zoom-in], [data-zoom-out]) { display: none; }
 }
 
 @media (pointer: coarse) and (orientation: portrait) {
@@ -349,7 +332,6 @@ main {
   }
   .ship-tool { width: 42px; height: 42px; }
   .ship-tool img { width: 32px; height: 32px; }
-  #touch-flight { flex-direction: column; }
   #combat-hud {
     bottom: max(8px, env(safe-area-inset-bottom));
     width: min(33rem, calc(100% - 2 * max(4.25rem, env(safe-area-inset-left) + 3rem, env(safe-area-inset-right) + 3rem)));
@@ -603,6 +585,16 @@ main {
 }
 
 .quest-state[data-state="accepted"] { color: #ffc77a; }
+.quest-state[data-state="failed"], #delivery-fine { color: #ff9c91; }
+.quest-list-terms { color: var(--console-muted); font-size: .75rem; }
+#delivery-failure {
+  margin: 0;
+  padding: .75rem 1rem;
+  border-bottom: 1px solid #7b4244;
+  background: #3a222b;
+  color: #ffd2c7;
+  font-size: .85rem;
+}
 #quest-empty { margin: 0; padding: 1.25rem; color: var(--console-muted); }
 
 .quest-detail {
@@ -622,26 +614,20 @@ main {
 }
 
 .quest-route:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .4rem .9rem;
+  display: grid;
+  gap: .55rem;
   margin: 1rem 0;
   padding: 0;
   list-style: none;
 }
 
 .quest-route li {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  color: var(--console-accent);
+  display: grid;
+  gap: .15rem;
   font-size: .85rem;
 }
 
-.quest-route li + li::before {
-  content: "→";
-  color: var(--console-muted);
-}
+.quest-route span { color: var(--console-muted); font-size: .72rem; }
 
 .quest-details {
   display: grid;
@@ -767,8 +753,6 @@ main {
   content: "";
 }
 
-.market-toolbar h4 { margin: 0 0 .7rem; color: var(--console-text); font-size: .92rem; }
-
 .planet-trade-actions, .market-categories:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
@@ -812,48 +796,8 @@ main {
 .market-categories button[aria-pressed="true"] { background: var(--console-accent); color: #0b252c; border-color: transparent; }
 .market-categories button:hover:not([aria-pressed="true"]) { border-color: var(--console-accent); }
 .market-content { overflow-y: auto; padding: 1rem clamp(.75rem, 3vw, 1.6rem); }
-#ore-market {
-  margin-bottom: 1rem;
-  padding: .55rem;
-  border: 1px solid var(--console-edge);
-  background: var(--console-control);
-}
-#ore-market summary { cursor: pointer; }
 #ore-trade-status { margin: .45rem 0; color: var(--console-accent); font-size: .82rem; }
 #ore-trade-status:empty { display: none; }
-#ore-market-quotes {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
-  gap: .5rem;
-  margin: .55rem 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--console-muted);
-  font-size: .8rem;
-}
-#ore-market-quotes li {
-  display: grid;
-  align-content: start;
-  gap: .32rem;
-  padding: .55rem;
-  border: 1px solid var(--console-edge);
-  background: var(--console-panel);
-}
-#ore-market-quotes strong { color: var(--console-text); }
-.ore-trade-controls { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .2rem; }
-.ore-trade-controls :is(input, button) {
-  min-height: 36px;
-  padding: .3rem .42rem;
-  color: var(--console-text);
-  background: var(--console-control);
-  border: 1px solid var(--console-edge);
-  border-radius: 3px;
-  font: inherit;
-}
-.ore-trade-controls input { width: 3.35rem; }
-.ore-trade-controls button:not(:disabled) { cursor: pointer; }
-.ore-trade-controls button:not(:disabled):hover { border-color: var(--console-accent); }
-.ore-trade-controls button:disabled { opacity: .55; }
 #planet-market-items {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1000,6 +944,7 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-map-
   aspect-ratio: 1;
   background: #070b15;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .map-window[data-map-mode="location"] .minimap-view {
@@ -1291,78 +1236,6 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   background: #030711bd;
 }
 
-#inventory.dock-services {
-  width: min(920px, calc(100vw - 24px));
-  height: min(47rem, calc(100dvh - 24px));
-}
-
-#inventory.dock-services::backdrop {
-  backdrop-filter: blur(6px);
-}
-
-.dock-tabs:not([hidden]) {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
-  margin-bottom: 12px;
-  border: 1px solid var(--console-edge);
-  border-radius: var(--console-radius);
-  background: var(--console-edge);
-}
-
-.dock-tabs button {
-  min-height: 44px;
-  padding: .4rem .25rem;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: var(--console-control);
-  color: var(--console-muted);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.dock-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--console-accent);
-  background: var(--console-panel);
-  color: var(--console-accent);
-}
-
-.dock-tabs button:hover { color: var(--console-text); }
-
-.dock-tabs button[data-quest-alert] {
-  position: relative;
-  padding-inline: 1.35rem;
-  border-bottom-color: var(--console-credit);
-  color: var(--console-credit);
-  background-color: #392819;
-  box-shadow: inset 0 0 0 1px #eaaa4c99;
-}
-
-.dock-tabs button[data-quest-alert]::after {
-  position: absolute;
-  top: calc(50% - 4px);
-  right: .65rem;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--console-credit);
-  box-shadow: 0 0 0 2px #f1ae5560, 0 0 8px #ffb343;
-  content: "";
-  animation: active-contract-pulse 1.35s ease-in-out infinite;
-}
-
-@keyframes active-contract-pulse {
-  50% {
-    transform: scale(1.35);
-    box-shadow: 0 0 0 5px #f1ae5540, 0 0 16px 3px #ffb343;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dock-tabs button[data-quest-alert]::after { animation: none; }
-}
-
 .inventory-header,
 .cargo-heading {
   display: flex;
@@ -1376,6 +1249,8 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   padding-bottom: 13px;
   border-bottom: 1px solid var(--console-edge);
 }
+
+.inventory-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 
 .inventory-header h2 {
   color: var(--console-accent);
@@ -1883,10 +1758,6 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
 
 .starter-laser-icon {
   background: url("./starter-laser-icon.webp") center / contain no-repeat;
-}
-
-.noctil-slime-icon {
-  background: none;
 }
 
 .lumena-freight-icon {

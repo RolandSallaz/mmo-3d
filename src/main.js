@@ -1,4 +1,4 @@
-import { paintOre } from './ore-icon.js';
+import { paintResource } from "./resource-sprites.js";
 import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME } from "../shared/inventory.js";
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createStarLayers } from "./starfield.js";
@@ -42,7 +42,7 @@ import pirateStationUrl from "./pirate-station.webp";
 import trainingAlienFallbackUrl from "./noctil-fallback.webp";
 import { createPlanetRenderer } from "./planet.js";
 import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
-import { drawSlimePickup, SLIME_PICKUP_MS, paintNoctilSlime } from "./noctil-slime.js";
+import { drawLootPickup, LOOT_PICKUP_MS } from "./loot-pickup.js";
 
 const HOSTILE_NAME_COLOR = "#ff505f";
 const GATE_TILT = Math.PI / 3;
@@ -70,8 +70,6 @@ const targetStatus = document.querySelector("#target-status");
 const flightEta = document.querySelector("#flight-eta");
 const lootNotice = document.querySelector("#loot-notice");
 const fullscreenButton = document.querySelector("#fullscreen");
-const zoomOutButton = document.querySelector("#touch-zoom-out");
-const zoomInButton = document.querySelector("#touch-zoom-in");
 const combatHud = document.querySelector("#combat-hud");
 const combatFire = document.querySelector("#combat-fire");
 const combatNext = document.querySelector("#combat-next");
@@ -254,6 +252,7 @@ const quests = setupQuests(
     inventoryDialog.close();
     worldMap.window.showPlanet(planetId);
   },
+  showFlightNotice,
 );
 const inventoryPanel = setupInventory(() => {
   stopSteering();
@@ -265,6 +264,9 @@ const inventoryPanel = setupInventory(() => {
   market.showError(message);
   quests.showError(message);
 });
+for (const button of document.querySelectorAll(".port-services-open")) {
+  button.addEventListener("click", inventoryPanel.reopenServices);
+}
 let flightRoute = [];
 let galaxyDestination;
 let lastEtaAt = -Infinity;
@@ -280,7 +282,7 @@ const missileImpacts = [];
 let pirateShip;
 const wildNoctils = new Map();
 let spaceLoot;
-const slimePickups = new Map();
+const lootPickups = new Map();
 let lootNoticeTimer;
 
 function showFlightNotice(message) {
@@ -493,6 +495,7 @@ function showDockPhase(phase, destination) {
     planetSurface.classList.toggle("arid-surface", atArid);
   }
   stationDock.hidden = !landed || !atStation;
+  if (landed && atStation) stationDock.querySelector("#station-title").textContent = stationName ?? "Грузовая станция Люмены";
   world.hidden = landed;
   world.classList.toggle("landing-zoom", landing);
   minimap.window.setAvailable(!landing && !landed);
@@ -691,15 +694,9 @@ combatClear.addEventListener("click", clearCombatTarget);
 
 const MIN_CAMERA_ZOOM = 0.55;
 const MAX_CAMERA_ZOOM = 1.85;
-const TOUCH_ZOOM_STEP = 1.25;
-
-zoomOutButton.addEventListener("click", () => zoomCamera(targetCameraZoom / TOUCH_ZOOM_STEP));
-zoomInButton.addEventListener("click", () => zoomCamera(targetCameraZoom * TOUCH_ZOOM_STEP));
 
 function zoomCamera(zoom) {
   targetCameraZoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, zoom));
-  zoomOutButton.disabled = targetCameraZoom === MIN_CAMERA_ZOOM;
-  zoomInButton.disabled = targetCameraZoom === MAX_CAMERA_ZOOM;
   if (!frame) frame = requestAnimationFrame(drawWorld);
 }
 
@@ -2019,7 +2016,7 @@ function drawShips(time, width, height, ratio, stations) {
 function drawSpaceLoot(originX, originY, width, height, time) {
   let visible = false;
   for (const [id, { x, y, item }] of spaceLoot ?? []) {
-    if (slimePickups.has(id)) continue;
+    if (lootPickups.has(id)) continue;
     const screenX = originX + x;
     const screenY = originY + y;
     if (screenX < -22 || screenY < -22 || screenX > width + 22 || screenY > height + 22) continue;
@@ -2027,13 +2024,13 @@ function drawSpaceLoot(originX, originY, width, height, time) {
     const phase = time / 950 + x;
     context.save();
     context.translate(screenX, screenY + .45 * Math.sin(phase));
-    paintLoot(item, context, phase, true);
+    paintResource(item, context, phase);
     context.restore();
   }
-  for (const [id, effect] of slimePickups) {
+  for (const [id, effect] of lootPickups) {
     const age = Math.max(0, time - effect.startedAt);
-    if (age >= SLIME_PICKUP_MS) {
-      slimePickups.delete(id);
+    if (age >= LOOT_PICKUP_MS) {
+      lootPickups.delete(id);
       continue;
     }
     const ship = visiblePlayers.get(effect.pilotId);
@@ -2041,41 +2038,11 @@ function drawSpaceLoot(originX, originY, width, height, time) {
     const y = originY + effect.y;
     const shipX = originX + (ship?.x ?? effect.shipX);
     const shipY = originY + (ship?.y ?? effect.shipY);
-    const paint = (ctx, phase) => paintLoot(effect.item, ctx, phase);
-    drawSlimePickup(context, x, y, shipX, shipY, age, time / 950 + effect.x, paint);
+    const paint = (ctx, phase) => paintResource(effect.item, ctx, phase);
+    drawLootPickup(context, x, y, shipX, shipY, age, time / 950 + effect.x, paint);
     visible = true;
   }
   return visible;
-}
-
-function paintLoot(item, context, phase, glow = false) {
-  if (item === NOCTIL_SLIME) paintNoctilSlime(context, phase, glow);
-  else if (ITEMS[item]?.oreColor) paintOre(context, phase, ITEMS[item].oreColor);
-  else paintAlloy(context, phase);
-}
-
-function paintAlloy(context, phase) {
-  context.save();
-  context.rotate(.3 * Math.sin(phase));
-  const metal = context.createLinearGradient(-8, -7, 8, 7);
-  metal.addColorStop(0, "#755546");
-  metal.addColorStop(.36, "#e2b789");
-  metal.addColorStop(.58, "#a07b65");
-  metal.addColorStop(1, "#443b46");
-  context.fillStyle = metal;
-  context.strokeStyle = "#e9c79b";
-  context.lineWidth = .75;
-  context.beginPath();
-  context.moveTo(-9, -1);
-  context.lineTo(-3, -7);
-  context.lineTo(6, -5);
-  context.lineTo(9, 2);
-  context.lineTo(3, 7);
-  context.lineTo(-5, 5);
-  context.closePath();
-  context.fill();
-  context.stroke();
-  context.restore();
 }
 
 function drawSlimeCharges(originX, originY, time) {
@@ -2362,7 +2329,7 @@ async function connect(nickname, reconnectionToken) {
     });
     room.onMessage("loot:beam", (effect) => {
       if (activeRoom !== room || world.hidden) return;
-      slimePickups.set(effect.id, { ...effect, startedAt: performance.now() });
+      lootPickups.set(effect.id, { ...effect, startedAt: performance.now() });
       if (!frame) frame = requestAnimationFrame(drawWorld);
     });
     room.onMessage("loot:notice", (message) => {
@@ -2576,7 +2543,7 @@ async function connect(nickname, reconnectionToken) {
       pirateShip = undefined;
       wildNoctils.clear();
       spaceLoot = undefined;
-      slimePickups.clear();
+      lootPickups.clear();
       lootNotice.hidden = true;
       clearTimeout(lootNoticeTimer);
       slimeCharges.clear();

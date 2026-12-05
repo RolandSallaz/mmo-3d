@@ -14,6 +14,7 @@ import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { TraderFleet } from "./trader-fleet.js";
 import { MiningFleet } from "./mining-fleet.js";
 import { Parties } from "./party.js";
+import { FIRST_DELIVERY } from "../shared/delivery-contracts.js";
 import { acceptDeliveryContract, cancelDeliveryContract, completeDeliveryContract, deliveryOffers } from "./delivery-contracts.js";
 import { ORE_STOCK_LIMIT } from "../shared/ore-market.js";
 import { PirateFleet } from "./pirate-fleet.js";
@@ -390,8 +391,8 @@ class WorldRoom extends Room {
     });
     this.onMessage("storage:withdraw", dockInventoryAction(null, (inventory, message) =>
       typeof message?.item === "string" && withdrawFromStation(inventory, message.item)));
-    this.onMessage("quest:accept", dockInventoryAction("planet", acceptFirstDelivery));
-    this.onMessage("quest:deliver", dockInventoryAction("freight-station", completeFirstDelivery));
+    this.onMessage("quest:accept", dockInventoryAction(FIRST_DELIVERY.start, acceptFirstDelivery));
+    this.onMessage("quest:deliver", dockInventoryAction(FIRST_DELIVERY.finish, completeFirstDelivery));
     this.onMessage("quest:arid:accept", dockInventoryAction("freight-station", acceptAridFlight));
     this.onMessage("quest:arid:complete", dockInventoryAction("arid", completeAridFlight));
     this.onMessage("quest:fitment:accept", dockInventoryAction("arid", acceptWeaponFitment));

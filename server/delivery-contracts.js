@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS } from "../shared/delivery-contracts.js";
-import { systemRoute } from "../shared/world.js";
+import { CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS, deliveryTerms } from "../shared/delivery-contracts.js";
 
 export function deliveryOffers(inventory, characterId, start) {
   if (inventory.deliveryContract || !Object.hasOwn(DELIVERY_PORTS, start)) return [];
@@ -9,12 +8,13 @@ export function deliveryOffers(inventory, characterId, start) {
   const loads = Object.keys(DELIVERY_LOADS);
   const hash = createHash("sha256").update(JSON.stringify([characterId, start, inventory.deliverySerial ?? 0])).digest();
   return Array.from({ length: 3 }, (_, index) => {
-    const [finish, port] = destinations.splice(hash[index * 3] % destinations.length, 1)[0];
-    const load = loads.splice(hash[index * 3 + 1] % loads.length, 1)[0];
-    const jumps = systemRoute(origin.system, port.system).length - 1;
+    // Keep the route and cargo assigned to each existing offer ID.
+    const offset = index * 3;
+    const [finish] = destinations.splice(hash[offset] % destinations.length, 1)[0];
+    const load = loads.splice(hash[offset + 1] % loads.length, 1)[0];
     return {
       id: `${hash.subarray(12, 24).toString("hex")}-${index}`, start, finish, load,
-      credits: 105 + jumps * 35 + (hash[index * 3 + 2] % 9) * 5,
+      ...deliveryTerms(start, finish),
     };
   });
 }
@@ -27,6 +27,7 @@ export function acceptDeliveryContract(inventory, message, port, characterId) {
   inventory.cargo[slot] = CONTRACT_CARGO;
   inventory.deliveryContract = offer;
   inventory.deliverySerial = (inventory.deliverySerial ?? 0) + 1;
+  delete inventory.deliveryFailure;
   return true;
 }
 

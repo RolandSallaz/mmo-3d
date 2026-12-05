@@ -1,9 +1,9 @@
 import {
-  ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
+  ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
   ITEMS, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
-import { CONTRACT_CARGO } from "../shared/delivery-contracts.js";
+import { CONTRACT_CARGO, FIRST_DELIVERY, deliveryFine } from "../shared/delivery-contracts.js";
 
 const STARTING_CREDITS = 0;
 
@@ -91,22 +91,31 @@ export function upgradeInventory(inventory) {
 
 export function loseShipCargo(inventory, shipId) {
   const ship = shipId === inventory.activeShipId ? inventory : inventory.ownedShips.find(({ id }) => id === shipId);
-  if (!ship?.cargo || (!ship.cargo.some(Boolean) && !ship.storedCargo?.length)) return false;
-  const lostDeliveryCargo = ship.cargo.includes(DELIVERY_CARGO) || ship.storedCargo?.includes(DELIVERY_CARGO);
-  const lost = (item) => ship.cargo.includes(item) || ship.storedCargo?.includes(item);
-  if (inventory.deliveryContract && lost(CONTRACT_CARGO)) delete inventory.deliveryContract;
-  if (inventory.firstDelivery === "completed" && inventory.aridFlight !== "completed" && lost(DELIVERY_REWARD_ENGINE)) {
+  if (!ship?.cargo) return false;
+  const protectedCargo = (item) => item !== CONTRACT_CARGO && ITEMS[item]?.questItem;
+  const reserve = ship.storedCargo ?? [];
+  const lost = new Set([...ship.cargo, ...reserve].filter((item) => item && !protectedCargo(item)));
+  if (!lost.size) return false;
+  const contract = inventory.deliveryContract;
+  if (contract && lost.has(CONTRACT_CARGO)) {
+    const fine = deliveryFine(contract.credits);
+    inventory.credits -= fine;
+    inventory.deliveryFailure = { contract: { id: contract.id, load: contract.load, fine } };
+    delete inventory.deliveryContract;
+  }
+  if (inventory.firstDelivery === "completed" && inventory.aridFlight !== "completed" && lost.has(DELIVERY_REWARD_ENGINE)) {
     inventory.aridEngineReplacement = true;
     delete inventory.aridFlight;
   }
-  if (inventory.aridFlight === "completed" && inventory.weaponFitment !== "completed" && lost(ARID_REWARD_WEAPON)) {
+  if (inventory.aridFlight === "completed" && inventory.weaponFitment !== "completed" && lost.has(ARID_REWARD_WEAPON)) {
     inventory.aridWeaponReplacement = true;
     inventory.aridFlight = "accepted";
   }
-  ship.cargo.fill(null);
+  ship.cargo = ship.cargo.map((item) => protectedCargo(item) ? item : null);
+  const keptReserve = reserve.filter(protectedCargo);
+  if (keptReserve.length) ship.storedCargo = keptReserve;
+  else delete ship.storedCargo;
   delete ship.cargoExtras;
-  delete ship.storedCargo;
-  if (lostDeliveryCargo && inventory.firstDelivery === "accepted") delete inventory.firstDelivery;
   return true;
 }
 
@@ -136,9 +145,10 @@ export function switchInventoryShip(inventory, shipId) {
 
 export function acceptFirstDelivery(inventory) {
   const slot = inventory.cargo.indexOf(null);
-  if (inventory.firstDelivery || slot === -1) return false;
+  if (slot === -1 || (inventory.firstDelivery && inventory.firstDelivery !== "failed")) return false;
   inventory.cargo[slot] = DELIVERY_CARGO;
   inventory.firstDelivery = "accepted";
+  delete inventory.deliveryFailure;
   return true;
 }
 
@@ -147,7 +157,7 @@ export function completeFirstDelivery(inventory) {
   if (inventory.firstDelivery !== "accepted" || slot === -1) return false;
   inventory.cargo[slot] = DELIVERY_REWARD_ENGINE;
   inventory.deliveryEngineGranted = true;
-  inventory.credits += DELIVERY_REWARD;
+  inventory.credits += FIRST_DELIVERY.credits;
   inventory.firstDelivery = "completed";
   return true;
 }

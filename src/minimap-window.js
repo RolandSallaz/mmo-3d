@@ -35,6 +35,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   let open = initiallyOpen;
   let markers = [];
   let pointer;
+  let pinch;
   let resizing;
   enableHudDrag(panel, header);
 
@@ -140,6 +141,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     closeContextMenu();
     setVisibility(available, open, animate);
     pointer = undefined;
+    pinch = undefined;
     tooltip.hidden = true;
     if (available && open) {
       keepOnscreen();
@@ -246,7 +248,39 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
     setZoom(currentZoom() * Math.exp(event.deltaY * units * .002));
   }, { passive: false });
+
+  function touchDistance(touches) {
+    const a = touches[0];
+    const b = touches[1];
+    return Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+  }
+
+  canvas.addEventListener("touchstart", (event) => {
+    if (!available || !open || event.targetTouches.length < 2) return;
+    event.preventDefault();
+    pinch = { distance: touchDistance(event.targetTouches), zoom: currentZoom() };
+    pointer = undefined;
+    tooltip.hidden = true;
+  }, { passive: false });
+  canvas.addEventListener("touchmove", (event) => {
+    if (!pinch) return;
+    event.preventDefault();
+    if (event.targetTouches.length >= 2) {
+      setZoom(pinch.zoom * pinch.distance / touchDistance(event.targetTouches));
+    }
+  }, { passive: false });
+  for (const type of ["touchend", "touchcancel"]) {
+    canvas.addEventListener(type, (event) => {
+      if (!pinch) return;
+      event.preventDefault();
+      if (!event.targetTouches.length) pinch = undefined;
+      else if (event.targetTouches.length >= 2) {
+        pinch = { distance: touchDistance(event.targetTouches), zoom: currentZoom() };
+      }
+    }, { passive: false });
+  }
   canvas.addEventListener("pointermove", (event) => {
+    if (pinch && event.pointerType === "touch") return;
     pointer = { x: event.clientX, y: event.clientY };
     updateTooltip();
   });

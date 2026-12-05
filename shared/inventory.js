@@ -7,7 +7,6 @@ export const STARTER_HULL = "capsule";
 export const STARTER_HP = 20;
 export const SCOUT_HP = 100;
 export const DELIVERY_CARGO = "lumenaFreight";
-export const DELIVERY_REWARD = 150;
 export const DELIVERY_REWARD_ENGINE = "engine20";
 export const ARID_REWARD_WEAPON = "starterLaser";
 export const NOCTIL_NAME = "Ноктил";
@@ -47,7 +46,7 @@ export const ITEMS = {
   [NOCTIL_SLIME]: { name: "Сгусток слизи Ноктила", description: "Вязкий бирюзовый сгусток, оставшийся после гибели Ноктила." },
   [DELIVERY_CARGO]: {
     name: "Груз Люмены", icon: "lumena-freight", questItem: true,
-    description: "Квестовый контейнер. Сдаётся на грузовой станции Люмены.",
+    description: "Квестовый контейнер сохраняется при гибели. Сдаётся на грузовой станции Люмены.",
   },
   [CONTRACT_CARGO]: {
     name: "Опломбированный контейнер", icon: "lumena-freight", questItem: true,

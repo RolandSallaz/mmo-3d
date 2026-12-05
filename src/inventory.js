@@ -1,18 +1,19 @@
 import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
-import { isStationDock } from "../shared/world.js";
+import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
+import { isStationDock, PIRATE_STATION_ID, solarSystems, WORLD_SIZE } from "../shared/world.js";
 import capsuleProfileUrl from "./capsule-profile.webp";
 import courierProfileUrl from "./courier-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
-import { paintOre } from './ore-icon.js';
-import { paintNoctilSlime } from "./noctil-slime.js";
+import { resourceIcon } from "./resource-sprites.js";
 import {
-  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, SCOUT_HP, NOCTIL_SLIME, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
+  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, SCOUT_HP, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const ICONS = ["engine", "shield", "scanner", "alloy", "pulse", "ion"];
 const ENGINE_ICONS = import.meta.glob("./engine-icons/*.webp", { eager: true, query: "?url", import: "default" });
+const SYSTEM_NAMES = new Map(solarSystems(WORLD_SIZE).map(({ id, label }) => [id, label]));
 
 export const courierReward = {
   id: COURIER_HULL,
@@ -30,20 +31,8 @@ export function itemIcon(item) {
     icon.alt = "";
     return icon;
   }
-  const oreColor = ITEMS[item]?.oreColor;
-  if (item === NOCTIL_SLIME || oreColor) {
-    const icon = document.createElement("canvas");
-    icon.width = icon.height = 64;
-    icon.className = "inventory-icon noctil-slime-icon";
-    icon.setAttribute("aria-hidden", "true");
-    const context = icon.getContext("2d");
-    if (context) {
-      context.setTransform(2.4, 0, 0, 2.4, 32, 32);
-      if (oreColor) paintOre(context, 0, oreColor);
-      else paintNoctilSlime(context, 1);
-    }
-    return icon;
-  }
+  const resource = resourceIcon(item);
+  if (resource) return resource;
   const icon = document.createElement("span");
   const model = ITEMS[item];
   const engineIcon = ENGINE_ICONS[`./engine-icons/${item}.webp`];
@@ -67,6 +56,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   const toggle = tools.querySelector("#inventory-toggle");
   const dialog = document.querySelector("#inventory");
   const dialogTitle = dialog.querySelector("#inventory-title");
+  const dockSystem = dialog.querySelector("#dock-system");
   const closeForm = dialog.querySelector("#inventory-close");
   const launch = dialog.querySelector("#dock-launch");
   const dockTabs = dialog.querySelector("#dock-tabs");
@@ -74,6 +64,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   const panels = tabs.map(tab => dialog.querySelector(`#${tab.getAttribute("aria-controls")}`));
   const questPanel = dialog.querySelector("#planet-quest-board");
   const hangarPanel = dialog.querySelector("#dock-hangar");
+  const compactDock = matchMedia("(max-width: 720px), (max-height: 540px)");
   let activeTab = 0;
   let dockDestination;
   let dockName;
@@ -619,6 +610,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
       panels[tabIndex].hidden = !selected;
+      if (selected) panels[tabIndex].scrollTop = 0;
     }
     if (hangarPanel.hidden) stopShipPreview();
     else if (dialog.open && inventory) void showShipPreview(inventory);
@@ -628,8 +620,12 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   for (const [index, tab] of tabs.entries()) {
     tab.addEventListener("click", () => selectTab(index, true));
   }
+  const setTabOrientation = () => dockTabs.setAttribute("aria-orientation", compactDock.matches ? "horizontal" : "vertical");
+  compactDock.addEventListener("change", setTabOrientation);
+  setTabOrientation();
   dockTabs.addEventListener("keydown", (event) => {
-    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    const direction = compactDock.matches ? { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+      : { ArrowUp: -1, ArrowDown: 1 }[event.key];
     if (!direction && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
     const last = tabs.length - 1;
@@ -639,7 +635,11 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   function openDialog(destination, panel) {
     if (!room) return;
     if (dialog.open) {
-      if (!destination || dialog.classList.contains("dock-services")) return;
+      if (!destination) return;
+      if (dialog.classList.contains("dock-services")) {
+        if (panel) selectTab(panels.indexOf(panel), true);
+        return;
+      }
       dialog.close();
     }
     beforeOpen();
@@ -648,10 +648,16 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     const services = Boolean(destination);
     const quests = panel === questPanel;
     const atStation = isStationDock(destination);
+    const system = DELIVERY_PORTS[destination]?.system;
+    dialog.dataset.dock = destination ?? "";
+    dialog.dataset.dockSystem = system ?? "";
+    dockSystem.hidden = !services;
+    const placeType = atStation ? "Орбитальный док" : "Космопорт";
+    dockSystem.textContent = destination === PIRATE_STATION_ID ? "Тихая гавань" :
+      dockName ? `${placeType} · ${SYSTEM_NAMES.get(system)}` : placeType;
     dialogTitle.textContent = atStation ? dockName ?? "Грузовая станция Люмены"
-      : dockName ? `Космопорт · ${dockName}`
-      : destination === "arid" ? "Космопорт Арида"
-      : services ? "Космопорт Люмены" : quests ? "Журнал квестов" : "Корабль";
+      : services ? dockName ?? (destination === "arid" ? "Арид" : "Люмена")
+      : quests ? "Журнал квестов" : "Корабль";
     dockTabs.hidden = !services;
     closeForm.hidden = services;
     launch.hidden = !services;
@@ -714,6 +720,9 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       dockDestination = destination;
       dockName = name;
       openDialog(destination);
+    },
+    reopenServices() {
+      if (dockDestination) openDialog(dockDestination);
     },
     close() {
       dockDestination = undefined;

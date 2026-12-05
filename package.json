@@ -6,9 +6,12 @@
     "dev": "vite",
     "build": "vite build --base=./",
     "preview": "vite preview",
-    "server": "node --env-file-if-exists=.env server/index.js"
+    "server": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "test:e2e": "node --test \"tests/e2e/*.test.js\""
   },
   "devDependencies": {
+    "playwright-core": "1.65.1",
     "vite": "^8.4.0"
   },
   "dependencies": {
