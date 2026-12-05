@@ -13,6 +13,7 @@ import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, SC
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { TraderFleet } from "./trader-fleet.js";
 import { MiningFleet } from "./mining-fleet.js";
+import { Parties } from "./party.js";
 import { acceptDeliveryContract, cancelDeliveryContract, completeDeliveryContract, deliveryOffers } from "./delivery-contracts.js";
 import { ORE_STOCK_LIMIT } from "../shared/ore-market.js";
 import { PirateFleet } from "./pirate-fleet.js";
@@ -246,6 +247,7 @@ function updateLoadout(characterId, { equipment, revision, shipModel, activeShip
 }
 
 class WorldRoom extends Room {
+  parties = new Parties(this);
   maxClients = 32;
   state = new WorldState({
     size: WORLD_SIZE,
@@ -303,6 +305,8 @@ class WorldRoom extends Room {
       this.lastChatAt.set(player, now);
       this.broadcast("chat:message", { nickname: player.nickname, text });
     });
+    this.onMessage("party:action", (client, message) => this.parties.action(client.sessionId, message, performance.now()));
+    this.onMessage("party:chat", (client, message) => this.parties.chat(client.sessionId, message, performance.now()));
     this.onMessage("inventory:get", (client) =>
       this.sendInventory(client, () => getInventory(client.auth.characterId)));
     this.onMessage("inventory:move", (client, message) => {
@@ -488,6 +492,7 @@ class WorldRoom extends Room {
       this.pirateAngle = (this.pirateAngle + PIRATE_ORBIT_SPEED * seconds) % (2 * Math.PI);
       const now = performance.now();
       this.updateOrbit(now);
+      this.parties.expire(now);
       for (const player of this.state.players.values()) {
         if (player.landing === "launching") this.advanceLaunch(player, now);
         this.rechargeShield(player, seconds, now);
@@ -1013,7 +1018,7 @@ class WorldRoom extends Room {
   }
 
   findAttackTarget(attackerId, targetId) {
-    if (typeof targetId !== "string" || targetId === attackerId) return;
+    if (typeof targetId !== "string" || targetId === attackerId || this.parties.allies(attackerId, targetId)) return;
     if (targetId.startsWith("npc:noctil:")) {
       const wildId = targetId.slice("npc:noctil:".length);
       const ship = this.state.wildNoctils.get(wildId);
@@ -1027,7 +1032,7 @@ class WorldRoom extends Room {
     if (targetId.startsWith("missile:")) {
       const missileId = targetId.slice("missile:".length);
       const ship = this.state.missiles.get(missileId);
-      return ship?.hp && ship.owner !== attackerId ? { missileId, ship } : undefined;
+      return ship?.hp && ship.owner !== attackerId && !this.parties.allies(attackerId, ship.owner) ? { missileId, ship } : undefined;
     }
     if (targetId === "npc:pirate") {
       const ship = this.state.pirate;
@@ -1086,8 +1091,9 @@ class WorldRoom extends Room {
     const impacts = [];
     for (const [id, { target, launchedAt }] of this.missileTargets) {
       const missile = this.state.missiles.get(id);
-      const landed = target.ship.landing === "landing" || target.ship.landing === "landed";
-      const result = landed ? "expired" : advanceMissile(missile, target.ship, (now - launchedAt) / 1000, seconds, WORLD_SIZE);
+      const protectedTarget = target.ship.landing === "landing" || target.ship.landing === "landed" ||
+        this.parties.allies(missile.owner, target.id ?? target.ship.owner);
+      const result = protectedTarget ? "expired" : advanceMissile(missile, target.ship, (now - launchedAt) / 1000, seconds, WORLD_SIZE);
       if (result === "flying") continue;
       if (result === "hit") {
         const destroyed = this.damageShip(target, MISSILE_MODEL.damage, now, missile.owner);
@@ -1144,20 +1150,14 @@ class WorldRoom extends Room {
     if (alien) {
       this.wildRespawns.set(wildId, now + NOCTIL_RESPAWN_MS);
       this.spawnSpaceLoot(ship.x, ship.y, NOCTIL_SLIME, now);
-      const client = attackerId && this.clients.getById(attackerId);
-      if (client && activeLoadouts.get(client.auth.characterId)?.needsNoctils) {
-        void this.sendInventory(client, () => saveQuestNoctil(client.auth.characterId));
-      }
+      this.creditCombatQuest(attackerId, ship, "needsNoctils", saveQuestNoctil);
       this.broadcast("noctil:death", { id: effectId, x: ship.x, y: ship.y, radius: ship.radius });
       return true;
     }
 
     if (meteoriteId !== undefined) {
       if (attackerId && Number(meteoriteId) >= METEORITE_COUNT) {
-        const client = this.clients.getById(attackerId);
-        if (client && activeLoadouts.get(client.auth.characterId)?.needsFieldAsteroid) {
-          void this.sendInventory(client, () => saveQuestAsteroid(client.auth.characterId));
-        }
+        this.creditCombatQuest(attackerId, ship, "needsFieldAsteroid", saveQuestAsteroid);
         const spawn = FIELD_ASTEROID_SPAWNS[Number(meteoriteId) - METEORITE_COUNT];
         const lootId = this.spawnSpaceLoot(ship.x, ship.y, rollAsteroidLoot(spawn.field.loot), now);
         this.miners.mined(attackerId, meteoriteId, lootId, now);
@@ -1202,6 +1202,24 @@ class WorldRoom extends Room {
       ship.shield = ship.maxShield;
     }, RESPAWN_MS);
     return true;
+  }
+
+  creditCombatQuest(attackerId, target, objective, save) {
+    if (!attackerId) return;
+    const credited = new Set();
+    for (const id of new Set([attackerId, ...this.parties.teammates(attackerId)])) {
+      const client = this.clients.getById(id);
+      if (!client) continue;
+      const { characterId } = client.auth;
+      if (credited.has(characterId) || !activeLoadouts.get(characterId)?.[objective]) continue;
+      if (id !== attackerId) {
+        const player = this.state.players.get(id);
+        if (!player?.online || !player.hp || player.landing ||
+            Math.hypot(player.x - target.x, player.y - target.y) > 900) continue;
+      }
+      credited.add(characterId);
+      void this.sendInventory(client, () => save(characterId));
+    }
   }
 
   respawnPilot(id, ship) {
@@ -1294,12 +1312,16 @@ class WorldRoom extends Room {
         player.dockTarget = "";
       }
     }
+    const party = this.parties.members.get(client.sessionId);
+    if (party) this.parties.publish(party);
     this.allowReconnection(client, 120);
   }
 
   onReconnect(client) {
     const player = this.state.players.get(client.sessionId);
     if (player) player.online = true;
+    const party = this.parties.members.get(client.sessionId);
+    if (party) this.parties.publish(party);
   }
 
   async onLeave(client) {
@@ -1314,6 +1336,7 @@ class WorldRoom extends Room {
     }
     this.destinations.delete(client.sessionId);
     this.approaches.delete(client.sessionId);
+    this.parties.disconnect(client.sessionId);
     this.state.players.delete(client.sessionId);
     await saved;
   }

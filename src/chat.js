@@ -19,7 +19,7 @@ export function setupChat() {
   const status = document.querySelector("#chat-status");
   input.maxLength = CHAT_MESSAGE_LIMIT;
   let room;
-  let open = true;
+  let open = !matchMedia("(pointer: coarse)").matches;
   let nextSendAt = -Infinity;
 
   form.addEventListener("submit", (event) => {

@@ -7,6 +7,7 @@ import lumenaBackdrop from "./lumena-backdrop.webp";
 import nivalBackdrop from "./nival-backdrop.webp";
 import saffronBackdrop from "./saffron-backdrop.webp";
 import { setupChat } from "./chat.js";
+import { PARTY_COLOR, PARTY_RALLY, setupParty } from "./party.js";
 import { Client } from "@colyseus/sdk";
 import { engineModel, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { drawShieldShell } from "./shield-effect.js";
@@ -71,9 +72,21 @@ const lootNotice = document.querySelector("#loot-notice");
 const fullscreenButton = document.querySelector("#fullscreen");
 const zoomOutButton = document.querySelector("#touch-zoom-out");
 const zoomInButton = document.querySelector("#touch-zoom-in");
-const touchAttackButton = document.querySelector("#touch-attack");
-const touchAttackLabel = touchAttackButton.querySelector(".touch-attack-label");
+const combatHud = document.querySelector("#combat-hud");
+const combatFire = document.querySelector("#combat-fire");
+const combatNext = document.querySelector("#combat-next");
+const combatClear = document.querySelector("#combat-clear");
+const combatFireLabel = document.querySelector("#combat-fire-label");
+const combatTarget = document.querySelector("#combat-target");
+const combatState = document.querySelector("#combat-state");
+const combatVitals = document.querySelector("#combat-vitals");
+const combatHull = document.querySelector("#combat-hull");
+const combatShield = document.querySelector("#combat-shield");
+const combatDistance = document.querySelector("#combat-distance");
+const landscapePrompt = document.querySelector("#landscape-prompt");
+const landscapeFullscreen = document.querySelector("#landscape-fullscreen");
 const mobileInput = matchMedia("(pointer: coarse)");
+const mobilePortrait = matchMedia("(pointer: coarse) and (orientation: portrait)");
 const audioButton = document.querySelector("#sound-toggle");
 const gameAudio = createGameAudio(audioButton);
 const SHIP_FRAME_SIZE = 112;
@@ -90,9 +103,9 @@ async function toggleFullscreen() {
   await document.documentElement.requestFullscreen();
   if (mobileInput.matches && document.fullscreenElement && screen.orientation?.lock) {
     try {
-      await screen.orientation.lock("portrait");
+      await screen.orientation.lock("landscape");
     } catch {
-      // The portrait prompt handles browsers that deny orientation locking.
+      // The rotate prompt remains available when the browser cannot lock orientation.
     }
   }
 }
@@ -106,6 +119,8 @@ if (document.fullscreenEnabled) {
   }).observe(inventoryDialog, { attributes: true, attributeFilter: ["open"] });
   const requestFullscreenChange = () => toggleFullscreen().catch(console.warn);
   fullscreenButton.addEventListener("click", requestFullscreenChange);
+  landscapeFullscreen.hidden = false;
+  landscapeFullscreen.addEventListener("click", requestFullscreenChange);
   document.addEventListener("keydown", (event) => {
     if (!event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && event.code === "KeyF" &&
         !event.target.closest?.("input, textarea, select, [contenteditable]")) requestFullscreenChange();
@@ -115,6 +130,7 @@ if (document.fullscreenEnabled) {
     const label = fullscreen ? "Выйти из полноэкранного режима" : "На весь экран";
     fullscreenButton.setAttribute("aria-label", label);
     fullscreenButton.title = label + " (F)";
+    landscapeFullscreen.hidden = fullscreen;
     if (!fullscreen && mobileInput.matches) screen.orientation?.unlock?.();
   });
 }
@@ -215,6 +231,18 @@ function currentPlanet(time) {
   return planetPosition(worldSize, orbitTime(time));
 }
 const chat = setupChat();
+const party = setupParty(() => {
+  const time = performance.now();
+  for (const map of maps) {
+    map.cache.lastDraw = -Infinity;
+    if (world.hidden && localSprite) drawMap(map, 0, 0, celestialTargets(time), 0, time);
+  }
+  if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+}, (id) => worldMap.window.showPlanet(id));
+document.querySelector("#inventory-party").addEventListener("click", () => {
+  inventoryDialog.close();
+  party.open();
+});
 const market = setupPlanetMarket(
   () => activeRoom?.send("inventory:get"),
   (order) => activeRoom?.send("market:trade", order),
@@ -430,7 +458,8 @@ function combatEntity(id) {
 }
 
 function isCombatTarget(target) {
-  return Boolean(target?.ship && !target.ship.local && target.ship.owner !== activeRoom?.sessionId);
+  return Boolean(target?.ship && !target.ship.local && target.ship.owner !== activeRoom?.sessionId &&
+    !party.isAlly(target.id) && !party.isAlly(target.ship.owner));
 }
 
 function showDockPhase(phase, destination) {
@@ -473,6 +502,7 @@ function showDockPhase(phase, destination) {
     clearHover();
     targetStatus.hidden = true;
     flightEta.hidden = true;
+    combatHud.hidden = true;
   }
   if (landed) {
     cancelAnimationFrame(frame);
@@ -546,34 +576,118 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (world.hidden || !localSprite?.hp || localSprite.landing || document.querySelector("dialog[open]") ||
-      event.target.closest?.("button")) return;
-  if (event.code === "Escape" && selectionId) {
-    selectTarget(undefined);
+      mobilePortrait.matches) return;
+  if (event.code === "Escape" && (selectionId || localSprite.attackTarget)) {
+    event.preventDefault();
+    clearCombatTarget();
     return;
   }
-  if (event.code !== "Space") return;
-  event.preventDefault();
-  const target = selectedTarget(celestialTargets(performance.now()));
-  if (isCombatTarget(target)) attackTarget(target.id);
+  if (event.code === "KeyT") {
+    event.preventDefault();
+    nextCombatTarget(true);
+  } else if (event.code === "Space" && !event.target.closest?.("button")) {
+    event.preventDefault();
+    toggleCombatFire();
+  }
 });
 
-function attackTarget(id) {
-  if (!WEAPON_MOUNTS.some(({ field }) => Object.hasOwn(WEAPON_MODELS, localSprite[field]))) {
-    showFlightNotice("Нет оружия для стрельбы");
-    return;
-  }
-  activeRoom.send("attack", id);
+function hasCombatWeapon() {
+  return WEAPON_MOUNTS.some(({ field }) => Object.hasOwn(WEAPON_MODELS, localSprite[field]));
 }
 
-touchAttackButton.addEventListener("click", () => {
-  if (!canNavigate() || localSprite.landing || world.hidden) return;
+function combatAvailable() {
+  return Boolean(activeRoom && localSprite?.hp && !localSprite.landing && !world.hidden && !mobilePortrait.matches);
+}
+
+function nextCombatTarget(cycle) {
+  if (!combatAvailable()) return;
+  const halfWidth = world.clientWidth / (2 * cameraZoom);
+  const halfHeight = world.clientHeight / (2 * cameraZoom);
+  const candidates = [];
+  function consider(ship, priority) {
+    if (!ship?.hp || ship.removeAt !== undefined) return;
+    const dx = ship.x - localSprite.x;
+    const dy = ship.y - localSprite.y;
+    if (Math.abs(dx) > halfWidth || Math.abs(dy) > halfHeight) return;
+    const target = shipTarget(ship);
+    if (isCombatTarget(target)) candidates.push({ target, priority, distance: dx * dx + dy * dy });
+  }
+  consider(pirateShip, 0);
+  for (const player of visiblePlayers.values()) if (player.hostile) consider(player, 0);
+  for (const missile of missileSprites.values()) consider(missile, 0);
+  for (const alien of wildNoctils.values()) consider(alien, 1);
+  for (const rock of meteoriteSprites.values()) consider(rock, 2);
+  candidates.sort((a, b) => a.priority - b.priority || a.distance - b.distance);
+  if (!candidates.length) {
+    showFlightNotice("В кадре нет целей");
+    return;
+  }
+  const current = cycle ? candidates.findIndex(({ target }) => target.id === selectionId) : -1;
+  const { target } = candidates[(current + 1) % candidates.length];
+  selectTarget(target.id);
+  return target;
+}
+
+function toggleCombatFire() {
+  if (!combatAvailable()) return;
   if (localSprite.attackTarget) {
     activeRoom.send("attack", "");
     return;
   }
-  const target = selectedTarget(celestialTargets(performance.now()));
-  if (isCombatTarget(target)) attackTarget(target.id);
-});
+  if (!hasCombatWeapon()) {
+    showFlightNotice("Нет оружия для стрельбы");
+    return;
+  }
+  const selected = selectedTarget(celestialTargets(performance.now()));
+  const target = selected?.ship ? selected : nextCombatTarget(false);
+  if (isCombatTarget(target)) activeRoom.send("attack", target.id);
+}
+
+function updateCombatHud(selected) {
+  combatHud.hidden = !combatAvailable();
+  if (combatHud.hidden) return;
+  const firing = Boolean(localSprite.attackTarget);
+  const target = selected?.ship ? selected : undefined;
+  const ship = target?.ship;
+  const ally = target && (party.isAlly(target.id) || party.isAlly(ship.owner));
+  const armed = hasCombatWeapon();
+  const state = firing ? "Автоогонь" : ally ? "Союзник" :
+    !armed ? "Оружие не установлено" : ship?.hostile ? "Противник" :
+    ship?.meteorite ? "Добыча" : ship ? "Цель выбрана" : "Выберите цель";
+  const name = target?.label ?? "Нет цели";
+  if (combatTarget.textContent !== name) combatTarget.textContent = name;
+  if (combatState.textContent !== state) combatState.textContent = state;
+  combatHud.classList.toggle("is-firing", firing);
+  combatHud.classList.toggle("has-target", Boolean(ship));
+  combatFire.disabled = !firing && (!armed || Boolean(ship && !isCombatTarget(target)));
+  combatClear.disabled = !selectionId && !firing;
+  const fireLabel = firing ? "Стоп" : "Огонь";
+  if (combatFireLabel.textContent !== fireLabel) combatFireLabel.textContent = fireLabel;
+  if (combatFire.getAttribute("aria-pressed") !== String(firing)) {
+    combatFire.setAttribute("aria-pressed", String(firing));
+  }
+  combatDistance.hidden = !ship;
+  combatVitals.hidden = !ship;
+  if (!ship) return;
+  const distance = `${Math.round(Math.hypot(target.x - localSprite.x, target.y - localSprite.y))} ед.`;
+  if (combatDistance.textContent !== distance) combatDistance.textContent = distance;
+  const maxHp = ship.maxHp ?? (ship.missile ? MISSILE_MODEL.missileHp : ship.hp);
+  if (combatHull.max !== Math.max(1, maxHp)) combatHull.max = Math.max(1, maxHp);
+  if (combatHull.value !== ship.hp) combatHull.value = ship.hp;
+  combatShield.hidden = !ship.maxShield;
+  if (!combatShield.hidden) {
+    if (combatShield.max !== ship.maxShield) combatShield.max = ship.maxShield;
+    if (combatShield.value !== ship.shield) combatShield.value = ship.shield;
+  }
+}
+
+combatFire.addEventListener("click", toggleCombatFire);
+combatNext.addEventListener("click", () => nextCombatTarget(true));
+function clearCombatTarget() {
+  if (selectionId) selectTarget(undefined);
+  else if (localSprite?.attackTarget) activeRoom?.send("attack", "");
+}
+combatClear.addEventListener("click", clearCombatTarget);
 
 const MIN_CAMERA_ZOOM = 0.55;
 const MAX_CAMERA_ZOOM = 1.85;
@@ -595,6 +709,11 @@ function canNavigate() {
 
 function selectNavigationTarget(id) {
   selectTarget(id);
+  if (id === PARTY_RALLY) {
+    const point = party.rallyPoint;
+    if (point) setDestination(point.x, point.y);
+    return;
+  }
   if (id.startsWith("gate:")) {
     galaxyDestination = undefined;
     activeRoom.send("gate:approach", id);
@@ -688,6 +807,26 @@ function stopSteering() {
   clearInterval(steeringTimer);
   flightPointer = undefined;
 }
+
+function syncMobileOrientation() {
+  const blocked = mobilePortrait.matches;
+  landscapePrompt.hidden = !blocked;
+  if (blocked) landscapeFullscreen.hidden = !document.fullscreenEnabled ||
+    Boolean(document.fullscreenElement || document.querySelector("dialog[open]"));
+  document.querySelector("main").inert = blocked;
+  for (const dialog of document.querySelectorAll("dialog")) dialog.inert = blocked;
+  if (blocked) {
+    touchPointers.clear();
+    pinch = undefined;
+    stopSteering();
+    cancelAnimationFrame(frame);
+    frame = 0;
+  } else if (localSprite && !world.hidden && !frame) {
+    frame = requestAnimationFrame(drawWorld);
+  }
+}
+mobilePortrait.addEventListener("change", syncMobileOrientation);
+syncMobileOrientation();
 
 world.addEventListener("pointerdown", (event) => {
   if (!canNavigate() || event.button !== 0) return;
@@ -860,8 +999,10 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   cache.missileRange = missileRange;
   const range = Math.min(mapWindow.zoom, worldSize);
   const [planet, sun, station, desert, ...extras] = bodies;
+  const rally = party.rallyPoint;
   const focusedPlanet = bodies.find(({ id }) => id === mapWindow.focusedPlanet) ??
-    zones.find(({ id }) => id === mapWindow.focusedPlanet);
+    zones.find(({ id }) => id === mapWindow.focusedPlanet) ??
+    (mapWindow.focusedPlanet === PARTY_RALLY ? rally : undefined);
   const inspected = mapWindow.inspectedSystemId
     ? systems.find(({ id }) => id === mapWindow.inspectedSystemId) : undefined;
   const questTarget = quests.mapTarget;
@@ -1030,13 +1171,22 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     mapContext.restore();
   }
 
+  if (rally) {
+    const x = (rally.x - left) * scale;
+    const y = (rally.y - top) * scale;
+    mapContext.strokeStyle = PARTY_COLOR;
+    mapContext.strokeRect(x - 5, y - 5, 10, 10);
+    mark(rally, 9);
+  }
   for (const player of visiblePlayers.values()) {
-    if (!player.hp || (!showContacts && !player.local)) continue;
+    const ally = party.isAlly(player.id);
+    if (!player.hp || (!showContacts && !player.local && !ally)) continue;
     const x = (player.x - left) * scale;
     const y = (player.y - top) * scale;
-    mapContext.fillStyle = player.local ? "#7ee8ff" : player.labelColor ?? "#fff";
-    mapContext.fillRect(x - 2, y - 2, 4, 4);
-    mark(player, 7);
+    mapContext.fillStyle = ally ? PARTY_COLOR : player.local ? "#7ee8ff" : player.labelColor ?? "#fff";
+    const size = ally ? 6 : 4;
+    mapContext.fillRect(x - size / 2, y - size / 2, size, size);
+    mark(player, 7, ally ? `${player.nickname} · группа` : player.nickname);
   }
   const selection = selectionId && markers.find(({ id }) => id === selectionId);
   if (selection) {
@@ -1106,6 +1256,10 @@ function drawStarLayers(target, width, height, x, y, opacity = 1) {
 }
 
 function drawWorld(time) {
+  if (mobilePortrait.matches) {
+    frame = 0;
+    return;
+  }
   if (inventoryDialog.open && previousFrame !== undefined && time - previousFrame < MODAL_FRAME_MS - 1) {
     frame = requestAnimationFrame(drawWorld);
     return;
@@ -1188,13 +1342,7 @@ function drawWorld(time) {
   if (drawJumpGates(gates, centerX, centerY, width, height, time)) animating = true;
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
   const showRanges = isCombatTarget(target);
-  const attacking = Boolean(localSprite.attackTarget);
-  touchAttackButton.hidden = (!showRanges && !attacking) || !localSprite.hp || Boolean(localSprite.landing);
-  if (!touchAttackButton.hidden) {
-    const label = attacking ? "Прекратить атаку" : "Атаковать";
-    touchAttackButton.classList.toggle("is-attacking", attacking);
-    if (touchAttackLabel.textContent !== label) touchAttackLabel.textContent = label;
-  }
+  updateCombatHud(target);
   const missileRange = showRanges && !target.ship.missile &&
     WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;
   const route = displayedFlightRoute();
@@ -1206,7 +1354,7 @@ function drawWorld(time) {
   drawFlightPath(centerX, centerY, route);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
-  targetStatus.hidden = !target;
+  targetStatus.hidden = !target || Boolean(target.ship && !combatHud.hidden);
   if (target) {
     const attacking = localSprite.attackTarget === target.id;
     const label = target.lootId ? `${target.label} · ${mobileInput.matches ? "Коснитесь, чтобы подобрать" : "ЛКМ — подобрать"}` : `${attacking ? "Атака" : "Цель"} · ${target.label}`;
@@ -1849,7 +1997,8 @@ function drawShips(time, width, height, ratio, stations) {
   }
 
   for (const { sprite, x, y } of entries) {
-    context.fillStyle = sprite.hostile ? HOSTILE_NAME_COLOR : sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
+    context.fillStyle = party.isAlly(sprite.id) ? PARTY_COLOR :
+      sprite.hostile ? HOSTILE_NAME_COLOR : sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
     const shield = SHIELD_MODELS[sprite.shieldModel];
     const textY = y + (shield && sprite.shield > 0 ? shield.radius + 15 : 42);
     context.fillText(sprite.nickname, x, textY, 108);
@@ -2275,6 +2424,7 @@ async function connect(nickname, reconnectionToken) {
     activeRoom = room;
     inventoryPanel.bind(room);
     chat.bind(room);
+    party.bind(room);
     menu.hidden = true;
     status.textContent = "";
     orbitSeconds = -1;
@@ -2284,6 +2434,7 @@ async function connect(nickname, reconnectionToken) {
     room.onStateChange((state) => {
       const localPlayer = state.players.get(room.sessionId);
       if (!localPlayer) return;
+      party.updatePlayers(state.players);
       if (jumpTransition && jumpTransition.startedAt === undefined &&
           Math.hypot(localPlayer.x - jumpTransition.x, localPlayer.y - jumpTransition.y) < 500) {
         jumpTransition.startedAt = performance.now();
@@ -2407,11 +2558,13 @@ async function connect(nickname, reconnectionToken) {
       selectionId = undefined;
       targetStatus.hidden = true;
       flightEta.hidden = true;
+      combatHud.hidden = true;
       solarHitAt = -Infinity;
       damageNumbers.length = 0;
       inventoryPanel.bind(null);
       market.reset();
       chat.bind(null);
+      party.bind(null);
       quests.setTrackerAvailable(false);
       quests.update(undefined);
       cancelAnimationFrame(frame);

@@ -38,11 +38,16 @@
           <img src="/src/chat-hud.webp" alt="" width="38" height="38">
           <span class="ship-tool-tooltip" aria-hidden="true">Чат</span>
         </button>
+        <button id="party-open" class="ship-tool" type="button" aria-label="Открыть группу" aria-controls="party-panel" hidden>
+          <span class="minimap-icon" aria-hidden="true">⋈</span>
+          <span class="ship-tool-tooltip" aria-hidden="true">Группа</span>
+        </button>
       </nav>
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
           <h2 id="inventory-title">Корабль</h2>
           <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
+          <button id="inventory-party" class="console-action" type="button">Группа</button>
           <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
           <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
         </header>
@@ -203,11 +208,34 @@
       <div id="touch-flight" role="group" aria-label="Управление полётом">
         <button id="touch-zoom-out" type="button" aria-label="Отдалить камеру">−</button>
         <button id="touch-zoom-in" type="button" aria-label="Приблизить камеру">+</button>
-        <button id="touch-attack" type="button" hidden>
-          <span class="touch-attack-icon" aria-hidden="true"></span>
-          <span class="touch-attack-label">Атаковать</span>
-        </button>
       </div>
+      <section id="combat-hud" aria-label="Боевые команды" hidden>
+        <div class="combat-readout">
+          <div class="combat-readout-copy">
+            <strong id="combat-target">Нет цели</strong>
+            <span id="combat-state"></span>
+          </div>
+          <div class="combat-vitals" id="combat-vitals" hidden>
+            <progress id="combat-hull" value="0" max="1" aria-label="Прочность цели"></progress>
+            <progress id="combat-shield" value="0" max="1" aria-label="Щит цели" hidden></progress>
+          </div>
+          <span id="combat-distance" hidden></span>
+        </div>
+        <div class="combat-buttons">
+          <button id="combat-next" class="combat-button" type="button" aria-keyshortcuts="T" title="Следующая цель (T)">
+            <span class="combat-icon combat-icon-target" aria-hidden="true"></span>
+            <span>Цель</span><kbd aria-hidden="true">T</kbd>
+          </button>
+          <button id="combat-fire" class="combat-button" type="button" aria-keyshortcuts="Space" title="Атака или остановка (Пробел)">
+            <span class="combat-icon combat-icon-fire" aria-hidden="true"></span>
+            <span id="combat-fire-label">Огонь</span><kbd aria-hidden="true">Пробел</kbd>
+          </button>
+          <button id="combat-clear" class="combat-button" type="button" aria-keyshortcuts="Escape" title="Снять выделение (Esc)">
+            <span class="combat-icon combat-icon-clear" aria-hidden="true"></span>
+            <span>Сброс</span><kbd aria-hidden="true">Esc</kbd>
+          </button>
+        </div>
+      </section>
       <button id="sound-toggle" type="button" aria-label="Звук" hidden></button>
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>
       <div id="landing-transition" hidden>
@@ -273,6 +301,35 @@
         </div>
         <button id="quest-tracker-resize" class="map-resize" type="button" aria-label="Изменить размер окна квестов" title="Потяните за угол или используйте стрелки"></button>
       </aside>
+      <aside id="party-panel" aria-labelledby="party-title" hidden>
+        <header class="chat-window-header">
+          <strong id="party-title">Группа</strong>
+          <button id="party-close" type="button" aria-label="Закрыть окно группы">×</button>
+        </header>
+        <div class="party-body">
+          <ul id="party-invitations" aria-label="Приглашения" hidden></ul>
+          <button id="party-create" class="console-action" type="button">Создать группу</button>
+          <section id="party-session" aria-label="Текущая группа" hidden>
+            <ul id="party-members" aria-label="Участники группы"></ul>
+            <form id="party-invite-form">
+              <select id="party-invite-target" aria-label="Пилот для приглашения"></select>
+              <button class="console-action" type="submit">Пригласить</button>
+            </form>
+            <div class="party-actions">
+              <button id="party-rally" class="console-action" type="button">Точка сбора</button>
+              <button id="party-rally-map" class="console-action" type="button">Сбор на карте</button>
+              <button id="party-rally-clear" class="console-action" type="button">Снять метку</button>
+              <button id="party-leave" class="console-action" type="button">Выйти из группы</button>
+            </div>
+            <ol id="party-chat-log" role="log" aria-label="Чат группы"></ol>
+            <form id="party-chat-form">
+              <input id="party-chat-input" aria-label="Сообщение группе" placeholder="Сообщение группе…" autocomplete="off" required>
+              <button class="console-action" type="submit">Отправить</button>
+            </form>
+          </section>
+          <p id="party-status" role="status"></p>
+        </div>
+      </aside>
       <aside id="world-chat" aria-labelledby="chat-title" hidden>
         <header class="chat-window-header">
           <strong id="chat-title">Чат комнаты</strong>
@@ -286,7 +343,14 @@
         <p id="chat-status" role="status"></p>
       </aside>
     </main>
-    <p id="portrait-prompt" hidden>Поверните телефон вертикально</p>
+    <section id="landscape-prompt" aria-labelledby="landscape-title" hidden>
+      <div class="landscape-card">
+        <span class="landscape-device" aria-hidden="true"></span>
+        <h1 id="landscape-title">Поверните телефон</h1>
+        <p>Для игры нужен альбомный режим.</p>
+        <button id="landscape-fullscreen" class="console-action" type="button" hidden>На весь экран</button>
+      </div>
+    </section>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
