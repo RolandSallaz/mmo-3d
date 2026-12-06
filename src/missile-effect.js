@@ -16,7 +16,7 @@ export function syncMissiles(sprites, state, time) {
   }
 }
 
-export function drawMissiles(context, sprites, impacts, width, height, originX, originY, time, flatModels) {
+export function drawMissiles(context, sprites, impacts, width, height, originX, originY, time) {
   context.save();
   context.lineCap = "round";
   let visible = false;
@@ -43,23 +43,6 @@ export function drawMissiles(context, sprites, impacts, width, height, originX, 
       context.stroke();
     }
 
-    if (!flatModels) continue;
-    context.save();
-    context.translate(x, y);
-    context.rotate(missile.heading);
-    context.fillStyle = "#eaf0e6";
-    context.beginPath();
-    context.moveTo(0, -6);
-    context.lineTo(2, -2);
-    context.lineTo(2, 4);
-    context.lineTo(-2, 4);
-    context.lineTo(-2, -2);
-    context.fill();
-    context.fillStyle = "#a5ffb9";
-    context.shadowColor = "#97ffba";
-    context.shadowBlur = 6;
-    context.fillRect(-1, 4, 2, 4);
-    context.restore();
   }
   context.restore();
 

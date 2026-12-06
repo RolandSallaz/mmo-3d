@@ -1,7 +1,8 @@
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
-  ITEMS, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination, hasMountedLaser, inventoryItemAt, inventorySlots,
+  ITEMS, REPAIR_DROID, REPAIR_DROID_PRICE, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination,
+  hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 import { CONTRACT_CARGO, FIRST_DELIVERY, deliveryFine } from "../shared/delivery-contracts.js";
 
@@ -226,6 +227,15 @@ export function completeMaterialsQuest(inventory) {
   inventory.ownedShips.push({ id: "materials-scout", model: COURIER_HULL, cargo: Array(COURIER_CARGO_SIZE).fill(null), equipment });
   inventory.materialsQuest = "completed";
   return true;
+}
+
+export function buyRepairDroid(inventory, { side, quantity, total }) {
+  if (side !== "buy" || quantity !== 1 || total !== REPAIR_DROID_PRICE) return "Проверьте количество и цену.";
+  if (inventory.credits < REPAIR_DROID_PRICE) return "Недостаточно кредитов.";
+  const slot = inventory.cargo.indexOf(null);
+  if (slot < 0) return "В трюме нет свободной ячейки.";
+  inventory.cargo[slot] = REPAIR_DROID;
+  inventory.credits -= REPAIR_DROID_PRICE;
 }
 
 export function tradeOre(inventory, { item, side, quantity }, total) {

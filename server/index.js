@@ -9,7 +9,10 @@ import { ErrorCode, Room, ServerError, defineRoom, defineServer } from "@colyseu
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { schema } from "@colyseus/schema";
 import { engineModel, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
-import { NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, SCOUT_HP, STARTER_HULL, STARTER_HP } from "../shared/inventory.js";
+import {
+  NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, REPAIR_DROID, SCOUT_HP, STARTER_HULL, STARTER_HP,
+} from "../shared/inventory.js";
+import { repairHull, resetHullRepair } from "./hull-repair.js";
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
 import { TraderFleet } from "./trader-fleet.js";
 import { MiningFleet } from "./mining-fleet.js";
@@ -34,7 +37,7 @@ import {
 } from "./inventory-store.js";
 
 import {
-  tradeOre, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  buyRepairDroid, tradeOre, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -68,7 +71,7 @@ function placePirate(pirate, angle, planet) {
   pirate.heading = Math.atan2(-sin, -cos);
 }
 const WEAPON_SLOTS = Object.fromEntries(WEAPON_MOUNTS.map(({ field }) => [field, "string"]));
-const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", secondaryEngineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string", faction: "string" });
+const Player = schema({ nickname: "string", x: "float32", y: "float32", heading: "float32", online: "boolean", attackTarget: "string", engineModel: "string", secondaryEngineModel: "string", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, landing: "string", dockTarget: "string", model: "string", faction: "string", repairDroid: "boolean" });
 const PirateShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, faction: "string" });
 const Missile = schema({ x: "float32", y: "float32", heading: "float32", hp: "uint8", owner: "string" });
 const Meteorite = schema({ x: "float32", y: "float32", radius: "float32", vx: "float32", vy: "float32", hp: "uint8", maxHp: "uint8" });
@@ -197,6 +200,7 @@ function updateLoadout(characterId, { equipment, revision, shipModel, activeShip
     loadout.engineModel = equipment.engine ?? "";
     loadout.secondaryEngineModel = shipModel === COURIER_HULL ? equipment["engine-secondary"] ?? "" : "";
     loadout.shieldModel = equipment.shield ?? "";
+    loadout.repairDroid = equipment.module === REPAIR_DROID;
     for (const { id, field } of WEAPON_MOUNTS) loadout[field] = shipModel === COURIER_HULL && id === "weapon-nose" ? "" : equipment[id] ?? "";
   }
   for (const player of loadout.players) {
@@ -210,6 +214,8 @@ function updateLoadout(characterId, { equipment, revision, shipModel, activeShip
     player.engineModel = loadout.engineModel;
     player.secondaryEngineModel = loadout.secondaryEngineModel;
     player.shieldModel = loadout.shieldModel;
+    if (switched || player.repairDroid !== loadout.repairDroid) resetHullRepair(player);
+    player.repairDroid = loadout.repairDroid;
     for (const { field } of WEAPON_MOUNTS) player[field] = loadout[field];
     player.maxShield = SHIELD_MODELS[loadout.shieldModel]?.capacity ?? 0;
     player.shield = switched ? player.maxShield : Math.min(player.shield, player.maxShield);
@@ -335,14 +341,17 @@ class WorldRoom extends Room {
         return;
       }
       let inventory;
-      const action = this.traders.trade(player.dockTarget, order, async (total) => {
+      const commitTrade = async (change) => {
         let error = "Трюм изменился. Проверьте остаток и повторите сделку.";
         inventory = await updateQuest(characterId, order, (state) => {
-          error = tradeOre(state, order, total);
+          error = change(state);
           return !error;
         });
         return error;
-      });
+      };
+      const action = order.item === REPAIR_DROID
+        ? commitTrade((state) => buyRepairDroid(state, order))
+        : this.traders.trade(player.dockTarget, order, (total) => commitTrade((state) => tradeOre(state, order, total)));
       loadout.dockAction = action;
       try {
         const error = await action;
@@ -529,6 +538,9 @@ class WorldRoom extends Room {
       const rocks = [...this.state.meteorites.values()];
       this.updateSlimeCharges(seconds, now, rocks);
       this.updateNoctils(seconds, now, rocks);
+      for (const player of this.state.players.values()) {
+        if (player.repairDroid) repairHull(player, now);
+      }
       for (const [id, drop] of this.lootDrops) {
         if (!drop.collecting && now >= drop.expiresAt) this.removeSpaceLoot(id);
       }
@@ -1302,6 +1314,7 @@ class WorldRoom extends Room {
     if (player) {
       void this.persistPlayerPosition(player);
       player.online = false;
+      resetHullRepair(player);
       player.attackTarget = "";
       if (player.landing === "approach") {
         player.landing = "";

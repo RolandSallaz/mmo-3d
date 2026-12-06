@@ -1,10 +1,10 @@
-import { ITEMS } from "../shared/inventory.js";
+import { ITEMS, REPAIR_DROID, REPAIR_DROID_PRICE } from "../shared/inventory.js";
 import { ENGINE_MODELS } from "../shared/equipment.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import { ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 import { itemIcon } from "./inventory.js";
 
-const CATALOG = ["starterLaser", "pulse", "ion", "missile", "shield", "scanner", ...Object.keys(ENGINE_MODELS)];
+const CATALOG = ["starterLaser", "pulse", "ion", "missile", "shield", "scanner", REPAIR_DROID, ...Object.keys(ENGINE_MODELS)];
 const MARKET_PORTS = Object.keys(ORE_PRODUCTION);
 const ORES = Object.keys(ORE_VALUES);
 
@@ -43,6 +43,7 @@ export function setupPlanetMarket(requestInventory, trade) {
   let port;
   let inventory;
   let pending;
+  let droidPurchase;
   let mode;
   let selected = ORES[0];
   let side = "buy";
@@ -184,14 +185,20 @@ export function setupPlanetMarket(requestInventory, trade) {
   maximumButton.addEventListener("click", () => { amount.value = amount.max; updateOrder(); });
   confirm.addEventListener("click", () => {
     if (confirm.disabled) return;
-    pending = true;
+    pending = "ore";
     tradeStatus.textContent = "Проводим сделку…";
     updateOrder();
+    updateDroidPurchase();
     trade({ item: selected, side, quantity: amount.valueAsNumber, total: orderTotal, revision: inventory.revision });
   });
   renderOreHeading();
 
+  function updateDroidPurchase() {
+    if (droidPurchase) droidPurchase.disabled = !inventory || !port || Boolean(pending);
+  }
+
   function showItems(items) {
+    droidPurchase = undefined;
     list.replaceChildren(...items.map(([id, quantity]) => {
       const row = document.createElement("li");
       const item = ITEMS[id];
@@ -203,6 +210,7 @@ export function setupPlanetMarket(requestInventory, trade) {
       name.textContent = item.name;
       const spec = document.createElement("small");
       spec.textContent = itemDetail(item);
+      if (id === REPAIR_DROID) spec.textContent = "Бортовой модуль · +1 ед. прочности/с";
       details.append(name, spec);
       row.append(artwork, details);
       if (quantity) {
@@ -210,9 +218,25 @@ export function setupPlanetMarket(requestInventory, trade) {
         count.className = "market-item-count";
         count.textContent = `×${quantity}`;
         row.append(count);
+      } else if (mode === "buy" && id === REPAIR_DROID) {
+        droidPurchase = document.createElement("button");
+        droidPurchase.type = "button";
+        droidPurchase.className = "console-action";
+        droidPurchase.textContent = `Купить · ${REPAIR_DROID_PRICE} кр.`;
+        droidPurchase.setAttribute("aria-label", `Купить дроида-ремонтника за ${REPAIR_DROID_PRICE} кредитов`);
+        droidPurchase.addEventListener("click", () => {
+          if (pending || !inventory || !port) return;
+          pending = "droid";
+          status.textContent = "Проводим сделку…";
+          updateDroidPurchase();
+          updateOrder();
+          trade({ item: REPAIR_DROID, side: "buy", quantity: 1, total: REPAIR_DROID_PRICE, revision: inventory.revision });
+        });
+        row.append(droidPurchase);
       }
       return row;
     }));
+    updateDroidPurchase();
   }
 
   function showCatalog() {
@@ -229,6 +253,7 @@ export function setupPlanetMarket(requestInventory, trade) {
     oreMarket.hidden = mode !== "ore";
     goods.hidden = mode === "ore";
     goods.scrollTop = 0;
+    droidPurchase = undefined;
     list.replaceChildren();
     status.textContent = "";
     categories.hidden = mode !== "buy";
@@ -258,6 +283,7 @@ export function setupPlanetMarket(requestInventory, trade) {
         port = location;
         quoteSignature = undefined;
         tradeStatus.textContent = "";
+        updateDroidPurchase();
       }
       const activeQuotes = port ? markets : undefined;
       const signature = [...activeQuotes ?? []].map(([key, { stock, ask, bid }]) => `${key}=${stock}/${ask}/${bid}`).join(";");
@@ -275,17 +301,21 @@ export function setupPlanetMarket(requestInventory, trade) {
       updateOrder(true);
     },
     tradeResult(error) {
-      pending = false;
-      tradeStatus.textContent = error ?? "Сделка проведена.";
+      const feedback = pending === "droid" ? status : tradeStatus;
+      pending = undefined;
+      feedback.textContent = error ?? "Сделка проведена.";
       updateOrder(true);
+      updateDroidPurchase();
     },
     reset() {
-      pending = false;
+      pending = undefined;
       inventory = undefined;
       this.updateQuotes(undefined);
+      updateDroidPurchase();
     },
     update(snapshot) {
       inventory = snapshot;
+      updateDroidPurchase();
       if (!exchange.hidden) {
         renderOreTable();
         updateOrder(true);

@@ -16,6 +16,12 @@ export const NOCTIL_PICKUP_RANGE = 36;
 export const COURIER_HULL = "courier";
 export const COURIER_CARGO_SIZE = 8;
 export const QUEST_NOCTIL_COUNT = 2;
+export const REPAIR_DROID = "repairDroid";
+export const REPAIR_DROID_PRICE = 150;
+
+export function repairDroidDeployed({ repairDroid, online, hp, landing }) {
+  return repairDroid && online && hp > 0 && landing !== "landing" && landing !== "landed";
+}
 
 export function strizhObjectivesComplete(inventory) {
   return Boolean(inventory?.materialsQuestAsteroidDestroyed) && inventory.materialsQuestNoctils >= QUEST_NOCTIL_COUNT;
@@ -38,6 +44,10 @@ export const ITEMS = {
   }])),
   shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
+  [REPAIR_DROID]: {
+    name: "Дроид-ремонтник", slot: "module",
+    description: "Сопровождает корабль в полёте и восстанавливает 1 ед. прочности корпуса в секунду.",
+  },
   ironOre: { name: "Железная руда", description: "Каменная порода с включениями железа.", oreColor: "#bf8065" },
   copperOre: { name: "Медная руда", description: "Руда с зеленоватыми прожилками меди.", oreColor: "#70c49b" },
   cobaltOre: { name: "Кобальтовая руда", description: "Тяжёлая руда с синими минеральными включениями.", oreColor: "#719ef0" },

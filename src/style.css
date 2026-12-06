@@ -1760,6 +1760,8 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   background-repeat: no-repeat;
 }
 
+.inventory-icon.repair-droid-icon { background: url("./repair-droid.webp") center / contain no-repeat; }
+
 .item-details {
   position: fixed;
   z-index: 4;

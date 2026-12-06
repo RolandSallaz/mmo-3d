@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { acceptFirstDelivery, createInventory } from "../../server/inventory.js";
 import { CONTRACT_CARGO, DELIVERY_PORTS, FIRST_DELIVERY, deliveryTerms } from "../../shared/delivery-contracts.js";
-import { COURIER_HULL, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE } from "../../shared/inventory.js";
+import { COURIER_HULL, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, REPAIR_DROID, REPAIR_DROID_PRICE } from "../../shared/inventory.js";
 import { PIRATE_FACTION, PIRATE_STATION_ID, WORLD_SIZE, jumpGates, miningSystems, pirateStationPosition, sunPosition } from "../../shared/world.js";
 import { connectPilot, createPilot, startGame, waitFor } from "./game.js";
 
@@ -16,7 +16,7 @@ before(async () => {
   game = await startGame();
   browser = await chromium.launch({
     channel: process.env.E2E_BROWSER_CHANNEL || undefined,
-    args: ["--disable-gpu", "--disable-webgl"],
+    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
 });
 
@@ -29,9 +29,9 @@ after(async () => {
 });
 
 async function inBrowser(label, pilot, check, options) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", ...options });
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(15_000);
   try {
     await context.tracing.start({ snapshots: true });
     if (pilot.token) {
@@ -84,6 +84,25 @@ test("a new browser player accepts the first quest, sees the container and launc
     await map.locator("#world-map").hover();
     assert.equal(await map.getByRole("tooltip").innerText(), "Веспар · Звезда");
   });
+});
+
+test("a browser without WebGL 2 stays at the menu with an explanation", { timeout: 30_000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+        return type === "webgl2" ? null : getContext.call(this, type, ...args);
+      };
+    });
+    await page.goto(game.baseURL);
+    await page.getByRole("textbox", { name: "Ник", exact: true }).fill("Без WebGL");
+    await page.getByRole("button", { name: "Начать игру", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Для игры нужен WebGL 2.0" }).waitFor();
+    assert.equal(await page.locator("#world").isVisible(), false);
+  } finally {
+    await page.close();
+  }
 });
 
 test("sound settings are available at the port and in flight, and persist on reload", { timeout: 55_000 }, async () => {
@@ -246,6 +265,98 @@ test("a browser player trades ore at a remote port with the balance and cargo pe
     assert.equal(inventory.cargo.filter((item) => item === "iridiumOre").length, 1);
     assert.equal(inventory.cargoExtras?.iridiumOre, undefined);
   });
+});
+
+test("a browser player buys a repair droid and sees it fly around the ship", { timeout: 75_000 }, async () => {
+  const pilot = await createPilot(game, {
+    nickname: "Пилот с дроидом", inventory: { ...createInventory(), credits: REPAIR_DROID_PRICE },
+  });
+  await inBrowser("repair-droid", pilot, async (page) => {
+    await page.getByRole("tab", { name: "Торговля" }).click();
+    await page.getByRole("button", { name: "Каталог", exact: true }).click();
+    await page.getByRole("button", { name: "Оборудование", exact: true }).click();
+    await page.getByRole("button", { name: `Купить дроида-ремонтника за ${REPAIR_DROID_PRICE} кредитов` }).click();
+    await page.getByText("Сделка проведена.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#inventory-credits").innerText(), "0");
+    await page.getByRole("tab", { name: "Ангар" }).click();
+    await page.locator("#cargo-grid").getByRole("button", { name: "Дроид-ремонтник", exact: true }).click();
+    await page.getByRole("button", { name: "Установить", exact: true }).click();
+    await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
+    const model = page.waitForResponse((response) => new URL(response.url()).pathname === "/assets/repair-droid.glb");
+    await page.evaluate(() => {
+      const gl = WebGL2RenderingContext.prototype;
+      const draw = gl.drawElements;
+      const getLocation = gl.getUniformLocation;
+      const setMatrix = gl.uniformMatrix4fv;
+      const modelView = new WeakSet();
+      const currentX = new WeakMap();
+      window.repairDroidFlightBounds = { left: Infinity, right: -Infinity };
+      gl.getUniformLocation = function (program, name) {
+        const location = getLocation.call(this, program, name);
+        if (location && name === "modelViewMatrix") modelView.add(location);
+        return location;
+      };
+      gl.uniformMatrix4fv = function (location, transpose, data, ...args) {
+        if (modelView.has(location)) currentX.set(this, data[12]);
+        return setMatrix.call(this, location, transpose, data, ...args);
+      };
+      gl.drawElements = function (mode, count, ...args) {
+        // The indexed body of the repair droid has 206 triangles.
+        const x = currentX.get(this);
+        if (count === 618 && Number.isFinite(x)) {
+          const bounds = window.repairDroidFlightBounds;
+          bounds.left = Math.min(bounds.left, x);
+          bounds.right = Math.max(bounds.right, x);
+        }
+        return draw.call(this, mode, count, ...args);
+      };
+    });
+    await page.getByRole("button", { name: "Взлететь", exact: true }).click();
+    assert.ok((await model).ok());
+    await page.waitForFunction(() => {
+      const { left, right } = window.repairDroidFlightBounds;
+      return left < -1.4 && right > 1.4;
+    }, undefined, { timeout: 20_000 });
+    const { rows: [{ inventory }] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE character_id = $1", [pilot.id]);
+    assert.equal(inventory.equipment.module, REPAIR_DROID);
+  }, { viewport: { width: 960, height: 600 } });
+});
+
+test("a flying droid repairs damage on the server and stops after unequipping", { timeout: 30_000 }, async (t) => {
+  const position = { x: WORLD_SIZE / 2 - 22_000, y: WORLD_SIZE / 2 - 10_000, heading: 0 };
+  const victimInventory = createInventory();
+  victimInventory.equipment.module = REPAIR_DROID;
+  const attackerInventory = createInventory();
+  attackerInventory.equipment["weapon-nose"] = "starterLaser";
+  const victim = await connectPilot(game, await createPilot(game, {
+    nickname: "Испытатель ремонта", inventory: victimInventory, position,
+  }));
+  t.after(() => victim.room.leave());
+  const attacker = await connectPilot(game, await createPilot(game, {
+    nickname: "Испытатель лазера", inventory: attackerInventory, position: { ...position, y: position.y + 100 },
+  }));
+  t.after(() => attacker.room.leave());
+  const victimId = victim.room.sessionId;
+  await waitFor(() => victim.player?.repairDroid && attacker.room.state?.players?.get(victimId)?.repairDroid,
+    "repair droid advertised to both clients");
+  const takeHit = async () => {
+    const previous = victim.player.hp;
+    attacker.room.send("attack", victimId);
+    const hit = await waitFor(() => victim.player.hp < previous && victim.player.hp, "a laser hit on the hull");
+    attacker.room.send("attack", "");
+    return hit;
+  };
+  const damaged = await takeHit();
+  assert.equal(await waitFor(() => victim.player.hp > damaged && victim.player.hp, "the first repair tick"),
+    damaged + 1);
+  await waitFor(() => victim.player.hp === victim.player.maxHp, "the hull fully repaired");
+  const { revision } = await victim.inventory();
+  const result = await victim.inventory("inventory:move", { revision, source: "module", destination: 0 });
+  assert.equal(result.equipment.module, null);
+  await waitFor(() => !attacker.room.state?.players?.get(victimId)?.repairDroid, "droid removed on the other client");
+  const secondHit = await takeHit();
+  await new Promise((resolve) => setTimeout(resolve, 1350));
+  assert.equal(victim.player.hp, secondHit);
 });
 
 test("the first delivery container and balance survive real destruction and respawn", { timeout: 45_000 }, async () => {

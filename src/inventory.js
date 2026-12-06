@@ -7,7 +7,8 @@ import courierProfileUrl from "./courier-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
 import { resourceIcon } from "./resource-sprites.js";
 import {
-  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, SCOUT_HP, STARTER_HULL, STARTER_HP, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
+  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, STARTER_HP,
+  canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -34,6 +35,11 @@ export function itemIcon(item) {
   const resource = resourceIcon(item);
   if (resource) return resource;
   const icon = document.createElement("span");
+  if (item === REPAIR_DROID) {
+    icon.className = "inventory-icon repair-droid-icon";
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  }
   const model = ITEMS[item];
   const engineIcon = ENGINE_ICONS[`./engine-icons/${item}.webp`];
   const index = ICONS.indexOf(model?.icon ?? item);

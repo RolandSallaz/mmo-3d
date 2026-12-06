@@ -1,5 +1,5 @@
 import { paintResource } from "./resource-sprites.js";
-import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME } from "../shared/inventory.js";
+import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME, repairDroidDeployed } from "../shared/inventory.js";
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createStarLayers } from "./starfield.js";
 import { createSpaceBackdrop, paintPlanet } from "./space-backdrop.js";
@@ -9,12 +9,15 @@ import saffronBackdrop from "./saffron-backdrop.webp";
 import { setupChat } from "./chat.js";
 import { PARTY_COLOR, PARTY_RALLY, setupParty } from "./party.js";
 import { Client } from "@colyseus/sdk";
-import { engineModel, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { drawShieldShell } from "./shield-effect.js";
-import { PATROL_HULL, PATROL_NOZZLE, SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, twinExhaustOffsets } from "../shared/ship-geometry.js";
+import {
+  PATROL_HULL, SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, projectShipPoint,
+} from "../shared/ship-geometry.js";
 import { drawLaserShots, receiveLaserShots } from "./laser-effect.js";
 import { drawMissiles, syncMissiles } from "./missile-effect.js";
 import { interpolateMotion, MOTION_BUFFER_MS, sampleMotion } from "./motion.js";
+import { advanceRepairDroidFlight, resetRepairDroidFlight } from "./repair-droid-flight.js";
 import { drawMeteoriteBreakups, drawMeteoriteWake } from "./meteorite-effect.js";
 import { setupInventory } from "./inventory.js";
 import { setupPlanetMarket } from "./planet-market.js";
@@ -25,10 +28,6 @@ import { setupSettings } from "./settings.js";
 import { advanceFlight, estimateRouteSeconds, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { estimateMovingArrival, planFlight } from "../shared/solar-navigation.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
-import spaceshipUrl from "./spaceship.webp";
-import capsuleProfileUrl from "./capsule-profile.webp";
-import pirateAtlasUrl from "./pirate-directions.webp";
-import securityAtlasUrl from "./security-directions.webp";
 import {
   DESERT_ORBIT_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS,
   JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
@@ -37,11 +36,8 @@ import {
   remoteCelestials, remotePlanets, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
-import shipFrames from "./ship-frames.json";
 import planetUrl from "./spawn-planet.webp";
-import stationFallbackUrl from "./lumena-freight-station.webp";
 import pirateStationUrl from "./pirate-station.webp";
-import trainingAlienFallbackUrl from "./noctil-fallback.webp";
 import { createPlanetRenderer } from "./planet.js";
 import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
 import { drawLootPickup, LOOT_PICKUP_MS } from "./loot-pickup.js";
@@ -94,9 +90,6 @@ setupSettings(settingsDialog, document.querySelector("#settings-open"), gameAudi
   stopSteering();
   clearHover();
 });
-const SHIP_FRAME_SIZE = 112;
-const SHIP_FRAME_COLUMNS = 8;
-const SHIP_FRAME_STEP = 2 * Math.PI / shipFrames.length;
 const SHIP_HIT_RADIUS = 32;
 
 async function toggleFullscreen() {
@@ -150,13 +143,6 @@ planet.addEventListener("load", () => {
   if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
 });
 planet.src = planetUrl;
-const trainingAlienFallback = new Image();
-trainingAlienFallback.src = trainingAlienFallbackUrl;
-const stationFallback = new Image();
-stationFallback.addEventListener("load", () => {
-  if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
-});
-stationFallback.src = stationFallbackUrl;
 const pirateStationImage = new Image();
 pirateStationImage.addEventListener("load", () => {
   if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
@@ -178,40 +164,36 @@ const drawSpaceBackdrop = createSpaceBackdrop({
     if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
   },
 });
-const ship = new Image();
-ship.src = spaceshipUrl;
-const capsuleProfile = new Image();
-capsuleProfile.src = capsuleProfileUrl;
-const pirateAtlas = new Image();
-pirateAtlas.src = pirateAtlasUrl;
-const securityAtlas = new Image();
-securityAtlas.src = securityAtlasUrl;
 let activeRoom;
 let frame = 0;
 let renderPlanet;
 let renderDesertPlanet;
 let renderShipModels;
 
-function prepareWorldRenderers() {
-  if (starLayers) return;
+const WEBGL_LOST = "3D-рендеринг остановлен. Ожидаем восстановления WebGL.";
+
+async function prepareWorldRenderers() {
+  if (renderShipModels) return true;
+  const { createShipRenderer } = await import("./ship-model.js");
+  renderShipModels = await createShipRenderer(SHIP_SIZE, {
+    includeWorldModels: true,
+    onReady: () => {
+      if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+    },
+    onContextLost: () => {
+      if (activeRoom) status.textContent = WEBGL_LOST;
+    },
+    onContextRestored: () => {
+      if (status.textContent === WEBGL_LOST) status.textContent = "";
+    },
+  });
+  if (!renderShipModels) return false;
   starLayers = createStarLayers(context);
-
-  import("./ship-model.js")
-    .then(({ createShipRenderer }) => createShipRenderer(SHIP_SIZE, {
-      includeWorldModels: true,
-      onReady: () => {
-        if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
-      },
-    }))
-    .then((renderer) => {
-      renderShipModels = renderer;
-      if (renderer && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
-    }).catch(console.warn);
-
   createPlanetRenderer().then((renderer) => {
     renderPlanet = renderer;
     if (renderer && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
   }).catch(console.warn);
+  return true;
 }
 const visiblePlayers = new Map();
 let localSprite;
@@ -1248,29 +1230,6 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   }
   mapWindow.setMarkers(markers);
 }
-function drawEngineFlames(time, nozzles, heading, [outer, inner]) {
-  for (const [nozzleX, nozzleY] of nozzles) {
-    const length = 15 + 4 * Math.sin(time / 32 + nozzleX * SHIP_SIZE);
-    context.save();
-    context.translate(nozzleX * SHIP_SIZE, nozzleY * SHIP_SIZE);
-    context.rotate(heading);
-
-    context.fillStyle = outer;
-    context.beginPath();
-    context.moveTo(-2.8, 0);
-    context.quadraticCurveTo(-4, 7, 0, length);
-    context.quadraticCurveTo(4, 7, 2.8, 0);
-    context.fill();
-
-    context.fillStyle = inner;
-    context.beginPath();
-    context.moveTo(-1.6, 0);
-    context.quadraticCurveTo(-2.3, 4, 0, length * 0.6);
-    context.quadraticCurveTo(2.3, 4, 1.6, 0);
-    context.fill();
-    context.restore();
-  }
-}
 function interpolateShip(player, time, motionTime) {
   if (interpolateMotion(player, motionTime)) player.thrustUntil = time + 70;
   return time < (player.thrustUntil ?? 0);
@@ -1561,7 +1520,7 @@ function updatePortalView(context, exit, side, time) {
     const radius = rock.radius * scale;
     if (Math.hypot(rx, ry) > aperture + radius) continue;
     const rotation = !rock.vx && !rock.vy ? beltAsteroidRotation(id, time) : [0, 0, Number(id) * 1.9];
-    drawMeteoriteFallback({ x: rx, y: ry, radius, rotation }, time, context);
+    drawPortalAsteroid(context, { x: rx, y: ry, radius, rotation }, time);
   }
   for (const sprite of visiblePlayers.values()) {
     if (!sprite.hp || sprite.local) continue;
@@ -1570,25 +1529,14 @@ function updatePortalView(context, exit, side, time) {
     if (Math.hypot(sx, sy) > aperture + 4) continue;
     context.save();
     context.translate(sx, sy);
-    if (sprite.model === "capsule" && capsuleProfile.naturalWidth) {
-      context.rotate(sprite.heading);
-      context.drawImage(capsuleProfile, -4, -4, 8, 8);
-    } else if (ship.naturalWidth) {
-      const direction = Math.round(sprite.heading / SHIP_FRAME_STEP);
-      const index = ((direction % shipFrames.length) + shipFrames.length) % shipFrames.length;
-      const sourceX = index % SHIP_FRAME_COLUMNS * SHIP_FRAME_SIZE;
-      const sourceY = Math.floor(index / SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
-      context.drawImage(ship, sourceX, sourceY, SHIP_FRAME_SIZE, SHIP_FRAME_SIZE, -4, -4, 8, 8);
-    } else {
-      context.rotate(sprite.heading);
-      context.fillStyle = "#d6efff";
-      context.beginPath();
-      context.moveTo(0, -3.5);
-      context.lineTo(2.5, 2.5);
-      context.lineTo(-2.5, 2.5);
-      context.closePath();
-      context.fill();
-    }
+    context.rotate(sprite.heading);
+    context.fillStyle = "#d6efff";
+    context.beginPath();
+    context.moveTo(0, -3.5);
+    context.lineTo(2.5, 2.5);
+    context.lineTo(-2.5, 2.5);
+    context.closePath();
+    context.fill();
     context.restore();
   }
   for (const { x: mx, y: my } of missileSprites.values()) {
@@ -1831,7 +1779,10 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
     bottom = Math.max(bottom, y + radius);
   };
 
-  for (const ship of ships) include(ship, 64);
+  for (const ship of ships) {
+    include(ship, 64);
+    if (ship.droid) include(ship.droid, 24);
+  }
   for (const missile of missiles) include(missile, 36);
   for (const meteor of meteors) include(meteor, meteor.radius * 3);
   for (const station of stations) include(station, station.radius * 1.5);
@@ -1847,6 +1798,28 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
   return { left, right, top, bottom };
 }
 
+function drawRepairDroidThrust(droid, time) {
+  if (droid.thrust < .08) return;
+  const length = 5 + (6 + 1.8 * Math.sin(time / 32)) * droid.thrust;
+  context.save();
+  context.translate(droid.x, droid.drawY);
+  context.rotate(droid.heading);
+  const glow = context.createLinearGradient(0, 4, 0, length + 5);
+  glow.addColorStop(0, "rgba(157, 237, 255, .92)");
+  glow.addColorStop(.45, "rgba(66, 182, 255, .55)");
+  glow.addColorStop(1, "rgba(50, 139, 255, 0)");
+  context.globalAlpha = droid.thrust;
+  context.fillStyle = glow;
+  context.beginPath();
+  for (const x of [-4, 4]) {
+    context.moveTo(x - 1.4, 4);
+    context.quadraticCurveTo(x - 1.2, length, x, length + 5);
+    context.quadraticCurveTo(x + 1.2, length, x + 1.4, 4);
+  }
+  context.fill();
+  context.restore();
+}
+
 function drawShips(time, width, height, ratio, stations) {
   const entries = [];
   const firingAt = new Map();
@@ -1857,7 +1830,18 @@ function drawShips(time, width, height, ratio, stations) {
     if (!sprite.hp) return;
     const x = width / 2 + (sprite.x - localSprite.x);
     const y = height / 2 + (sprite.y - localSprite.y);
-    if (x >= -64 && y >= -64 && x <= width + 64 && y <= height + 64) {
+    const flight = sprite.repairDroid && advanceRepairDroidFlight(sprite, time);
+    let droid;
+    if (flight) {
+      const { heading, altitude, bank, pitch, thrust, welding } = flight;
+      const droidX = width / 2 + (flight.x - localSprite.x);
+      const droidY = height / 2 + (flight.y - localSprite.y);
+      const drawY = droidY + projectShipPoint(0, altitude, 0, 0).y;
+      if (droidX >= -24 && drawY >= -24 && droidX <= width + 24 && drawY <= height + 24) {
+        droid = { x: droidX, y: droidY, drawY, heading, altitude, bank, pitch, thrust, welding };
+      }
+    }
+    if (droid || (x >= -64 && y >= -64 && x <= width + 64 && y <= height + 64)) {
       const target = firingAt.get(sprite.id) ?? combatEntity(sprite.attackTarget);
       const aim = WEAPON_MOUNTS.map(({ field }, slot) => (
         Object.hasOwn(LASER_MODELS, sprite[field])
@@ -1865,7 +1849,7 @@ function drawShips(time, width, height, ratio, stations) {
             target && target.y - sprite.y, sprite.model)
           : undefined
       ));
-      entries.push({ sprite, x, y, aim });
+      entries.push({ sprite, x, y, aim, droid });
     }
   };
 
@@ -1898,11 +1882,8 @@ function drawShips(time, width, height, ratio, stations) {
     const y = height / 2 + station.y - localSprite.y;
     const padding = station.radius * 1.5;
     return x >= -padding && y >= -padding && x <= width + padding && y <= height + padding
-      ? [{ ...station, x, y, position: station }] : [];
+      ? [{ ...station, x, y }] : [];
   });
-  const pirateStation = visibleStations.find(({ id }) => id === PIRATE_STATION_ID);
-  if (pirateStation) drawPirateStation(context, pirateStation.position, localSprite, width, height);
-  const webglStations = visibleStations.filter(({ id }) => id !== PIRATE_STATION_ID);
   const aliens = [];
   for (const alien of wildNoctils.values()) {
     if (!alien?.hp) continue;
@@ -1914,81 +1895,25 @@ function drawShips(time, width, height, ratio, stations) {
         nickname: alien.nickname, charging: alien.charging });
     }
   }
-  const modelShips = [];
-  const fallbackShips = [];
-  for (const entry of entries) {
-    (renderShipModels?.shipReady(entry.sprite) ? modelShips : fallbackShips).push(entry);
-  }
-  const rocksReady = meteors.length > 0 && renderShipModels?.asteroidsReady();
-  const stationReady = webglStations.length > 0 && renderShipModels?.stationReady();
-  const modelMeteors = rocksReady ? meteors : [];
-  const modelStations = stationReady ? webglStations : [];
-  const region = renderShipModels && modelRegion(width, height, ratio, modelShips, projectiles, modelMeteors, modelStations, aliens);
-  const models = region && renderShipModels(modelShips, width, height, ratio, time, projectiles, modelMeteors, modelStations, region, aliens);
-  const fallbackAliens = (!models || !renderShipModels.hasTrainingAlien()) && trainingAlienFallback.naturalWidth;
-  for (const { x, y, radius, angle } of fallbackAliens ? aliens : []) {
-    const size = radius * 2.35;
-    context.save();
-    context.translate(x, y);
-    context.rotate(-angle);
-    context.drawImage(trainingAlienFallback, -size / 2, -size / 2, size, size);
-    context.restore();
-  }
+  const region = modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
+  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations, region, aliens);
   if (models) {
+    for (const { droid } of entries) {
+      if (droid) drawRepairDroidThrust(droid, time);
+    }
     context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   }
-  if (!models || !rocksReady) {
-    for (const meteor of meteors) drawMeteoriteFallback(meteor, time);
-  }
-  for (const { sprite, x, y, aim } of models ? fallbackShips : entries) {
-    const angle = Math.round(sprite.heading / SHIP_FRAME_STEP) % shipFrames.length;
-    const index = (angle + shipFrames.length) % shipFrames.length;
-    const capsule = sprite.model === "capsule";
-    const pirate = sprite.model === "pirate";
-    const patrol = sprite.model === PATROL_HULL;
-    const heading = capsule ? sprite.heading : index * SHIP_FRAME_STEP;
-    const thrusting = time < (sprite.thrustUntil ?? 0);
-
-    context.save();
-    context.translate(x, y);
-    if (pirate || patrol) {
-      drawEngineFlames(time, twinExhaustOffsets(heading, patrol ? PATROL_NOZZLE : undefined), heading,
-        patrol ? ["#5dbcff", "#d9f4ff"] : ["#ff9c32", "#fff0a3"]);
-    } else if (thrusting) {
-      const nozzles = capsule ? [[-Math.sin(heading) * .21, Math.cos(heading) * .21]] : shipFrames[index];
-      drawEngineFlames(time, nozzles, heading, engineModel(sprite.engineModel).exhaust);
-    }
-    if (capsule) {
-      context.rotate(sprite.heading);
-      if (capsuleProfile.naturalWidth) context.drawImage(capsuleProfile, -SHIP_SIZE / 2, -SHIP_SIZE / 2, SHIP_SIZE, SHIP_SIZE);
-    } else {
-      if (!pirate && !patrol && !thrusting) context.rotate(Math.sin(time / 700 + sprite.x * 0.012) * 0.025);
-      const frameX = (index % SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
-      const frameY = Math.floor(index / SHIP_FRAME_COLUMNS) * SHIP_FRAME_SIZE;
-      const atlas = patrol ? securityAtlas : pirate ? pirateAtlas : ship;
-      if (atlas.naturalWidth) context.drawImage(atlas, frameX, frameY, SHIP_FRAME_SIZE, SHIP_FRAME_SIZE,
-        -SHIP_SIZE / 2, -SHIP_SIZE / 2, SHIP_SIZE, SHIP_SIZE);
-    }
-    context.restore();
-
-    for (const [slot, weapon] of aim.entries()) {
-      if (!weapon) continue;
-      context.strokeStyle = "#253b53";
-      context.lineWidth = 4;
-      context.beginPath();
-      context.moveTo(x + weapon.base.x, y + weapon.base.y);
-      context.lineTo(x + weapon.muzzle.x, y + weapon.muzzle.y);
-      context.stroke();
-      context.fillStyle = LASER_MODELS[sprite[WEAPON_MOUNTS[slot].field]].color;
-      context.fillRect(x + weapon.muzzle.x - 1, y + weapon.muzzle.y - 1, 2, 2);
-    }
+  for (const { droid, x, y } of entries) {
+    if (!models || !droid?.welding) continue;
+    const phase = (time % 210) / 210;
+    const sparkX = droid.x + (x - droid.x) * (.30 + .19 * phase);
+    const sparkY = droid.drawY + (y - droid.drawY) * (.30 + .19 * phase);
+    context.fillStyle = phase < .45 ? "#ffe4a1" : "#e89750";
+    context.fillRect(sparkX, sparkY, 2, 2);
+    context.fillRect(sparkX + 3 * Math.sin(time / 31), sparkY - 3, 1.5, 1.5);
   }
   for (const station of visibleStations) {
-    const { x, y, radius, id, label } = station;
-    if ((!models || !stationReady) && id === "freight-station" && stationFallback.naturalWidth) {
-      const size = radius * 15.2 / 6.4;
-      context.drawImage(stationFallback, x - size / 2, y - size / 2, size, size);
-    }
+    const { x, y, radius, label } = station;
     context.fillStyle = station.color ?? "#a8ebff";
     context.fillText(label, x, y + radius + 15);
   }
@@ -2044,7 +1969,7 @@ function drawShips(time, width, height, ratio, stations) {
     }
   }
   const missilesVisible = drawMissiles(context, missileSprites, missileImpacts, width, height,
-    width / 2 - localSprite.x, height / 2 - localSprite.y, time, !models);
+    width / 2 - localSprite.x, height / 2 - localSprite.y, time);
   return visibleStations.length > 0 || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
     noctilBurstVisible || lootVisible || lasersVisible || missilesVisible ||
     entries.some(({ sprite }) => sprite.model !== "pirate");
@@ -2180,7 +2105,7 @@ function beltAsteroidRotation(id, time) {
   ];
 }
 
-function drawMeteoriteFallback({ x, y, radius, rotation }, time, paint = context) {
+function drawPortalAsteroid(paint, { x, y, radius, rotation }, time) {
   paint.save();
   paint.translate(x, y);
   paint.rotate(rotation?.[2] ?? time / 4600);
@@ -2275,14 +2200,18 @@ menu.addEventListener("submit", async (event) => {
 });
 
 async function connect(nickname, reconnectionToken) {
-  prepareWorldRenderers();
   const restoring = Boolean(reconnectionToken || nickname === sessionStorage.getItem(pilotKey));
   button.disabled = true;
   nicknameInput.disabled = true;
   status.textContent = restoring ? "Восстанавливаем сессию…" : "Подключение…";
 
   try {
-    await ship.decode();
+    if (!await prepareWorldRenderers()) {
+      status.textContent = "Для игры нужен WebGL 2.0. Включите аппаратное ускорение браузера и попробуйте снова.";
+      nicknameInput.disabled = false;
+      button.disabled = false;
+      return;
+    }
     const restored = await restoreRoom(reconnectionToken);
     const room = restored ?? (nickname && await joinCharacter(nickname));
     if (!room) throw new Error("No character to restore.");
@@ -2504,6 +2433,8 @@ async function connect(nickname, reconnectionToken) {
         };
         sprite.engineModel = player.engineModel;
         sprite.secondaryEngineModel = player.secondaryEngineModel;
+        sprite.online = player.online;
+        sprite.repairDroid = player.repairDroid;
         sprite.model = player.model;
         const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
         sprite.hostile = player.faction === PIRATE_FACTION;
@@ -2523,6 +2454,7 @@ async function connect(nickname, reconnectionToken) {
         sprite.attackTarget = player.attackTarget;
         sprite.landing = player.landing;
         sprite.dockTarget = player.dockTarget;
+        if (resetMotion || !repairDroidDeployed(sprite)) resetRepairDroidFlight(sprite);
       }
       if (!localPlayer.hp) {
         stopSteering();

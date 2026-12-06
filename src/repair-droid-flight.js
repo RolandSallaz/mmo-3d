@@ -1,0 +1,105 @@
+import { COURIER_HULL, STARTER_HULL, repairDroidDeployed } from "../shared/inventory.js";
+
+const flights = new WeakMap();
+const ESCORT_ANGLE = 2.35;
+const MAX_SPEED = 440;
+const RESET_DISTANCE = 225;
+const clamp = (value, limit) => Math.max(-limit, Math.min(limit, value));
+const ease = (rate, seconds) => -Math.expm1(-rate * seconds);
+
+function angleBetween(from, to) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+export function resetRepairDroidFlight(ship) {
+  flights.delete(ship);
+}
+
+export function advanceRepairDroidFlight(ship, time) {
+  if (!repairDroidDeployed(ship)) {
+    resetRepairDroidFlight(ship);
+    return;
+  }
+  const clearance = ship.model === STARTER_HULL ? 22 : ship.model === COURIER_HULL ? 29 : 34;
+  let droid = flights.get(ship);
+  const gap = droid ? time - droid.time : Infinity;
+  if (!droid || gap > 300 || gap < 0 || Math.hypot(ship.x - droid.shipX, ship.y - droid.shipY) > RESET_DISTANCE) {
+    const orbit = ship.heading + ESCORT_ANGLE;
+    droid = {
+      x: ship.x + Math.sin(orbit) * (clearance + 7),
+      y: ship.y - Math.cos(orbit) * (clearance + 7),
+      dx: 0, dy: 0, shipX: ship.x, shipY: ship.y, shipDx: 0, shipDy: 0, time,
+      heading: ship.heading, orbit, repairSide: 0, altitude: .3, bank: 0, pitch: 0, thrust: 0, welding: false,
+    };
+    flights.set(ship, droid);
+    return droid;
+  }
+  if (gap === 0) return droid;
+
+  const seconds = Math.min(gap / 1000, .08);
+  const velocityBlend = ease(11, seconds);
+  droid.shipDx += ((ship.x - droid.shipX) / (gap / 1000) - droid.shipDx) * velocityBlend;
+  droid.shipDy += ((ship.y - droid.shipY) / (gap / 1000) - droid.shipDy) * velocityBlend;
+  droid.shipX = ship.x;
+  droid.shipY = ship.y;
+  droid.time = time;
+
+  const speed = Math.hypot(droid.shipDx, droid.shipDy);
+  const offsetX = droid.x - ship.x;
+  const offsetY = droid.y - ship.y;
+  const azimuth = Math.atan2(offsetX, -offsetY);
+  const damaged = ship.hp < ship.maxHp;
+  if (damaged && !droid.repairSide) {
+    droid.repairSide = Math.sign(Math.sin(azimuth - ship.heading)) || 1;
+  } else if (!damaged) {
+    droid.repairSide = 0;
+  }
+
+  // Keep the idle orbit in motion but turn it into an escort position when the ship accelerates.
+  const traveling = Math.min(1, speed / 48);
+  droid.orbit += (.9 * (1 - traveling) +
+    clamp(angleBetween(droid.orbit, ship.heading + ESCORT_ANGLE) * 4.8, 5) * traveling) * seconds;
+  const destination = damaged ? ship.heading + droid.repairSide * Math.PI / 2 : droid.orbit;
+  const radius = clearance + (damaged ? 2 : 17 + Math.min(14, speed * .05));
+  // Step around the hull when the desired side changes, instead of taking a shortcut through it.
+  const turn = angleBetween(azimuth, destination);
+  const waypoint = azimuth + clamp(turn, .70);
+  const targetX = ship.x + Math.sin(waypoint) * radius;
+  const targetY = ship.y - Math.cos(waypoint) * radius;
+  const desiredDx = droid.shipDx + (targetX - droid.x) * 5.6;
+  const desiredDy = droid.shipDy + (targetY - droid.y) * 5.6;
+  const limit = Math.max(1, Math.hypot(desiredDx, desiredDy) / MAX_SPEED);
+  droid.dx += (desiredDx / limit - droid.dx) * ease(8, seconds);
+  droid.dy += (desiredDy / limit - droid.dy) * ease(8, seconds);
+  droid.x += droid.dx * seconds;
+  droid.y += droid.dy * seconds;
+
+  const distance = Math.hypot(droid.x - ship.x, droid.y - ship.y);
+  if (distance < clearance) {
+    const outward = distance ? Math.atan2(droid.x - ship.x, ship.y - droid.y) : azimuth;
+    const nx = Math.sin(outward);
+    const ny = -Math.cos(outward);
+    droid.x = ship.x + nx * clearance;
+    droid.y = ship.y + ny * clearance;
+    const inward = Math.min(0, (droid.dx - droid.shipDx) * nx + (droid.dy - droid.shipDy) * ny);
+    droid.dx -= nx * inward;
+    droid.dy -= ny * inward;
+  }
+
+  const relativeX = ship.x - droid.x;
+  const relativeY = ship.y - droid.y;
+  const weldHeading = Math.atan2(relativeX, -relativeY);
+  const approach = damaged && Math.hypot(relativeX, relativeY) <= clearance + 10 &&
+    Math.abs(angleBetween(weldHeading + Math.PI, destination)) < .65;
+  const flightSpeed = Math.hypot(droid.dx, droid.dy);
+  const heading = approach ? weldHeading : flightSpeed > 8 ? Math.atan2(droid.dx, -droid.dy) : ship.heading;
+  const steering = clamp(angleBetween(droid.heading, heading) * 8.5, 6.4);
+  droid.heading += steering * seconds;
+  droid.bank += (clamp(-steering * .058, .28) - droid.bank) * ease(7, seconds);
+  droid.pitch += ((approach ? 0 : Math.min(.19, flightSpeed / 850)) - droid.pitch) * ease(6, seconds);
+  const altitude = approach ? .12 : .60 + .12 * Math.sin(droid.orbit * 2);
+  droid.altitude += (altitude - droid.altitude) * ease(5, seconds);
+  droid.thrust += (Math.min(1, flightSpeed / 190) - droid.thrust) * ease(9, seconds);
+  droid.welding = approach && Math.abs(angleBetween(droid.heading, weldHeading)) < .40;
+  return droid;
+}
