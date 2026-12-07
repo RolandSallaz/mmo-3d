@@ -15,7 +15,11 @@ export function shipYaw(heading) {
 
 export const WEAPON_BARREL_HEIGHT = 0.34;
 export const WEAPON_BARREL_REACH = { starterLaser: 0.62, pulse: 0.78, ion: 0.91, missile: 0.84 };
-export const MISSILE_TUBES = [[-0.18, 0.27], [-0.09, 0.43], [0, 0.27], [0.09, 0.43], [0.18, 0.27]];
+export const MISSILE_TUBES = {
+  3: [[-0.15, 0.27], [0, 0.43], [0.15, 0.27]],
+  4: [[-0.18, 0.27], [-0.09, 0.43], [0.09, 0.43], [0.18, 0.27]],
+  5: [[-0.18, 0.27], [-0.09, 0.43], [0, 0.27], [0.09, 0.43], [0.18, 0.27]],
+};
 
 export function weaponMount(shipModel, slotIndex) {
   if (shipModel === "capsule" && slotIndex === 2) return { x: 0, y: SHIP_HULL_Y - 0.89, z: -1.01 };

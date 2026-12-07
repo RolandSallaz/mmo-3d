@@ -75,6 +75,7 @@ test("a new browser player accepts the first quest, sees the container and launc
     await page.getByRole("button", { name: "Принять задание" }).click();
     await first.getByText("В пути").waitFor();
     await page.getByRole("tab", { name: "Ангар" }).click();
+    await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
     await page.locator("#cargo-grid").getByRole("button", { name: /Груз Люмены/ }).waitFor();
     await page.getByRole("button", { name: "Взлететь", exact: true }).click();
     await page.locator("#inventory").waitFor({ state: "hidden" });
@@ -268,8 +269,11 @@ test("a browser player trades ore at a remote port with the balance and cargo pe
 });
 
 test("a browser player buys a repair droid and sees it fly around the ship", { timeout: 75_000 }, async () => {
+  const inventory = createInventory();
+  inventory.credits = REPAIR_DROID_PRICE;
+  inventory.equipment.module = null;
   const pilot = await createPilot(game, {
-    nickname: "Пилот с дроидом", inventory: { ...createInventory(), credits: REPAIR_DROID_PRICE },
+    nickname: "Пилот с дроидом", inventory,
   });
   await inBrowser("repair-droid", pilot, async (page) => {
     await page.getByRole("tab", { name: "Торговля" }).click();
@@ -324,12 +328,10 @@ test("a browser player buys a repair droid and sees it fly around the ship", { t
 
 test("a flying droid repairs damage on the server and stops after unequipping", { timeout: 30_000 }, async (t) => {
   const position = { x: WORLD_SIZE / 2 - 22_000, y: WORLD_SIZE / 2 - 10_000, heading: 0 };
-  const victimInventory = createInventory();
-  victimInventory.equipment.module = REPAIR_DROID;
   const attackerInventory = createInventory();
   attackerInventory.equipment["weapon-nose"] = "starterLaser";
   const victim = await connectPilot(game, await createPilot(game, {
-    nickname: "Испытатель ремонта", inventory: victimInventory, position,
+    nickname: "Испытатель ремонта", position,
   }));
   t.after(() => victim.room.leave());
   const attacker = await connectPilot(game, await createPilot(game, {

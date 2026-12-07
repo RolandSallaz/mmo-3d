@@ -1,4 +1,4 @@
-import { MISSILE_MODEL, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { MISSILE_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { MISSILE_TUBES, missileMuzzle } from "../shared/ship-geometry.js";
 
 const BOOST_SPEED = 112;
@@ -12,18 +12,19 @@ const HIT_RADIUS = 20;
 export function missileSalvos(player, target, readyAt, time, worldSize, budget = Infinity) {
   const salvos = [];
   for (const [slot, weapon] of WEAPON_MOUNTS.map(({ field }) => player[field]).entries()) {
-    if (weapon !== "missile" || time < readyAt[slot] || salvos.length + MISSILE_MODEL.salvo > budget) continue;
+    const model = Object.hasOwn(MISSILE_MODELS, weapon) && MISSILE_MODELS[weapon];
+    if (!model || time < readyAt[slot] || salvos.length + model.salvo > budget) continue;
     const offset = missileMuzzle(player.heading, slot, [0, 0.34], player.model);
     const x = Math.max(0, Math.min(worldSize, player.x + offset.x));
     const y = Math.max(0, Math.min(worldSize, player.y + offset.y));
-    if (Math.hypot(target.x - x, target.y - y) > MISSILE_MODEL.range) continue;
-    readyAt[slot] = time + MISSILE_MODEL.cooldown;
-    for (const [index, tube] of MISSILE_TUBES.entries()) {
+    if (Math.hypot(target.x - x, target.y - y) > model.range) continue;
+    readyAt[slot] = time + model.cooldown;
+    for (const [index, tube] of MISSILE_TUBES[model.salvo].entries()) {
       const muzzle = missileMuzzle(player.heading, slot, tube, player.model);
       salvos.push({
         x: Math.max(0, Math.min(worldSize, player.x + muzzle.x)),
         y: Math.max(0, Math.min(worldSize, player.y + muzzle.y)),
-        heading: player.heading + SPREAD * (index / (MISSILE_MODEL.salvo - 1) - 0.5),
+        heading: player.heading + SPREAD * (index / (model.salvo - 1) - 0.5),
       });
     }
   }

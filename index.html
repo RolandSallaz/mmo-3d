@@ -105,13 +105,22 @@
             </div>
           </div>
           <div id="market-goods" class="market-content" hidden>
-            <div id="market-categories" class="market-categories" aria-label="Тип предметов">
-              <button type="button" data-market-category="weapon" aria-pressed="true">Оружие</button>
-              <button type="button" data-market-category="engine" aria-pressed="false">Двигатели</button>
-              <button type="button" data-market-category="equipment" aria-pressed="false">Оборудование</button>
+            <div id="market-catalog-controls" hidden>
+              <div class="market-catalog-search">
+                <input id="market-search" type="search" aria-label="Поиск по каталогу" placeholder="Название или модель" autocomplete="off" spellcheck="false">
+                <label class="market-in-stock"><input id="market-in-stock" type="checkbox"> Только в продаже</label>
+              </div>
+              <div id="market-categories" class="market-categories" role="group" aria-label="Тип предметов">
+                <button type="button" data-market-category="all" aria-pressed="true">Всё</button>
+                <button type="button" data-market-category="laser" aria-pressed="false">Лазеры</button>
+                <button type="button" data-market-category="missile" aria-pressed="false">Ракетомёты</button>
+                <button type="button" data-market-category="engine" aria-pressed="false">Двигатели</button>
+                <button type="button" data-market-category="equipment" aria-pressed="false">Оборудование</button>
+              </div>
             </div>
             <p id="planet-market-status" role="status"></p>
-            <ul id="planet-market-items"></ul>
+            <p id="market-catalog-empty" role="status" hidden>Ничего не найдено. Измените запрос или фильтры.</p>
+            <ul id="planet-market-items" aria-label="Предметы"></ul>
           </div>
         </section>
         <section id="planet-quest-board" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-quests" hidden>

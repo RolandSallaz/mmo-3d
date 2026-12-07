@@ -8,12 +8,13 @@ import { createAsteroidNavigator, createFieldFlight, routeCrossesField } from ".
 import { ErrorCode, Room, ServerError, defineRoom, defineServer } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { schema } from "@colyseus/schema";
-import { engineModel, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { engineModel, MISSILE_MODEL, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import {
-  NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, REPAIR_DROID, SCOUT_HP, STARTER_HULL, STARTER_HP,
+  ITEMS, NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, REPAIR_DROID, SCOUT_HP, STARTER_HULL, STARTER_HP,
 } from "../shared/inventory.js";
 import { repairHull, resetHullRepair } from "./hull-repair.js";
 import { advanceNoctil, createNoctilBrain } from "./noctil-ai.js";
+import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH, NOCTIL_VARIANTS } from "../shared/noctils.js";
 import { TraderFleet } from "./trader-fleet.js";
 import { MiningFleet } from "./mining-fleet.js";
 import { Parties } from "./party.js";
@@ -25,7 +26,7 @@ import { SecurityFleet } from "./security-fleet.js";
 import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import {
-  ASTEROID_FIELD_RADIUS, closestSystem, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
+  ASTEROID_FIELD_RADIUS, closestSystem, DEEP_RIFT_ID, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
   desertPlanetPosition, freightStationPosition, jumpGateCapture, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS,
   isStationDock, meteoritePosition, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID, pirateStationPosition, pirateSystem, planetPosition,
   remotePlanets, solarSystems, sunPosition, systemRoute, travelSystems,
@@ -37,7 +38,7 @@ import {
 } from "./inventory-store.js";
 
 import {
-  buyRepairDroid, tradeOre, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  buyEquipment, tradeOre, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -75,13 +76,15 @@ const Player = schema({ nickname: "string", x: "float32", y: "float32", heading:
 const PirateShip = schema({ x: "float32", y: "float32", heading: "float32", shieldModel: "string", ...HULL, ...WEAPON_SLOTS, faction: "string" });
 const Missile = schema({ x: "float32", y: "float32", heading: "float32", hp: "uint8", owner: "string" });
 const Meteorite = schema({ x: "float32", y: "float32", radius: "float32", vx: "float32", vy: "float32", hp: "uint8", maxHp: "uint8" });
-const Noctil = schema({ x: "float32", y: "float32", heading: "float32", radius: "float32", hp: "uint8", maxHp: "uint8", charging: "boolean" });
+const Noctil = schema({ x: "float32", y: "float32", heading: "float32", radius: "float32", hp: "uint16", maxHp: "uint16",
+  charging: "boolean", kind: "string", summoning: "boolean", hatchedAt: "uint32" });
 const SlimeCharge = schema({ x: "float32", y: "float32", heading: "float32", originX: "float32", originY: "float32", launchedAt: "uint32" });
 const SpaceLoot = schema({ x: "float32", y: "float32", item: "string" });
 const TradeQuote = schema({ stock: "uint8", ask: "uint8", bid: "uint8", bought: "uint32", sold: "uint32" });
-const WorldState = schema({ size: "uint32", players: { map: Player }, pirate: PirateShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32", slimeCharges: { map: SlimeCharge }, spaceLoot: { map: SpaceLoot }, wildNoctils: { map: Noctil }, tradeMarkets: { map: TradeQuote }, partiesEnabled: "boolean" });
+const WorldState = schema({ size: "uint32", players: { map: Player }, pirate: PirateShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32", slimeCharges: { map: SlimeCharge }, spaceLoot: { map: SpaceLoot }, wildNoctils: { map: Noctil }, tradeMarkets: { map: TradeQuote }, partiesEnabled: "boolean", missileShopEnabled: "boolean" });
 const METEORITE_COUNT = 4;
 const ASTEROID_FIELDS = miningSystems(WORLD_SIZE);
+const DEEP_RIFT = ASTEROID_FIELDS.find(({ id }) => id === DEEP_RIFT_ID);
 const FIELD_ASTEROID_SPAWNS = ASTEROID_FIELDS.flatMap((field) => {
   const count = field.asteroids ?? FIELD_ASTEROID_COUNT;
   return Array.from({ length: count }, (_, index) => ({
@@ -177,6 +180,11 @@ function sendFlightRoute(client, flight) {
 
 const NOCTIL_HP = 10;
 const NOCTIL_RESPAWN_MS = 30_000;
+const MATRIARCH_RESPAWN_MS = 180_000;
+const BROOD_WINDUP_MS = 1_100;
+const BROOD_DISPERSE_MS = 12_000;
+const BROOD_SIZE = 3;
+const BROOD_LIMIT = 6;
 const METEORITE_RESPAWN_MS = 120_000;
 const SLIME_DAMAGE = 2;
 const SLIME_SPEED = 300;
@@ -228,6 +236,7 @@ class WorldRoom extends Room {
   state = new WorldState({
     size: WORLD_SIZE,
     partiesEnabled: true,
+    missileShopEnabled: true,
     pirate: ENABLE_PIRATE
       ? new PirateShip({ hp: PIRATE_HP, maxHp: PIRATE_HP, shield: 45, maxShield: 45, shieldModel: "shield", faction: PIRATE_FACTION })
       : undefined,
@@ -239,6 +248,8 @@ class WorldRoom extends Room {
   recentGateExits = new WeakMap();
   meteoriteRespawns = new Map();
   noctilBrains = new WeakMap();
+  noctilBrood = new Set();
+  noctilBroodSequence = 0;
   slimeTargets = new Map();
   slimeSequence = 0;
   lootSequence = 0;
@@ -269,6 +280,7 @@ class WorldRoom extends Room {
     this.raiders = new PirateFleet(this, (data) => new Player(data), nearestSystem);
     this.security = new SecurityFleet(this, (data) => new Player(data), nearestSystem);
     for (let index = 0; index < FIELD_NOCTIL_SPAWNS.length; index++) this.spawnWildNoctil(String(index));
+    this.spawnNoctilMatriarch();
     this.onMessage("chat:send", (client, message) => {
       const player = this.state.players.get(client.sessionId);
       if (!player?.online || typeof message !== "string" || message.length > CHAT_MESSAGE_LIMIT) return;
@@ -350,8 +362,9 @@ class WorldRoom extends Room {
         });
         return error;
       };
-      const action = order.item === REPAIR_DROID
-        ? commitTrade((state) => buyRepairDroid(state, order))
+      const sellsEquipment = Object.hasOwn(ITEMS, order.item) && ITEMS[order.item].price !== undefined;
+      const action = sellsEquipment
+        ? commitTrade((state) => buyEquipment(state, order))
         : this.traders.trade(player.dockTarget, order, (total) => commitTrade((state) => tradeOre(state, order, total)));
       loadout.dockAction = action;
       try {
@@ -534,7 +547,8 @@ class WorldRoom extends Room {
       for (const [id, readyAt] of this.wildRespawns) {
         if (now < readyAt) continue;
         this.wildRespawns.delete(id);
-        this.spawnWildNoctil(id);
+        if (id === NOCTIL_MATRIARCH) this.spawnNoctilMatriarch();
+        else this.spawnWildNoctil(id);
       }
       const rocks = [...this.state.meteorites.values()];
       this.updateSlimeCharges(seconds, now, rocks);
@@ -720,6 +734,76 @@ class WorldRoom extends Room {
     this.wildRespawns.set(id, performance.now() + 500);
   }
 
+  spawnNoctilMatriarch() {
+    const { radius, hp } = NOCTIL_VARIANTS[NOCTIL_MATRIARCH];
+    const obstacles = [...this.state.meteorites.values(), ...this.state.players.values()];
+    for (let i = 0; i <= 12; i++) {
+      const heading = i * Math.PI / 6;
+      const distance = i ? 170 : 0;
+      const x = DEEP_RIFT.x + Math.sin(heading) * distance;
+      const y = DEEP_RIFT.y - Math.cos(heading) * distance;
+      if (obstacles.some((other) => other.hp &&
+        Math.hypot(x - other.x, y - other.y) < radius + (other.radius ?? 21) + 22)) continue;
+      const matriarch = new Noctil({ x, y, heading, radius, hp, maxHp: hp, kind: NOCTIL_MATRIARCH });
+      this.state.wildNoctils.set(NOCTIL_MATRIARCH, matriarch);
+      this.noctilBrains.set(matriarch, createNoctilBrain(x, y, 0, NOCTIL_MATRIARCH));
+      return;
+    }
+    this.wildRespawns.set(NOCTIL_MATRIARCH, performance.now() + 1_000);
+  }
+
+  disperseNoctilBrood() {
+    for (const id of this.noctilBrood) this.state.wildNoctils.delete(id);
+    this.noctilBrood.clear();
+  }
+
+  updateNoctilBrood(matriarch, brain, pilots, rocks, now) {
+    if (!brain.target) {
+      brain.hatchAt = undefined;
+      matriarch.summoning = false;
+      if (this.noctilBrood.size && now - brain.broodEngagedAt >= BROOD_DISPERSE_MS) this.disperseNoctilBrood();
+      return;
+    }
+    brain.broodEngagedAt = now;
+    if (now < (brain.broodReadyAt ?? 0) || this.noctilBrood.size >= BROOD_LIMIT) return;
+    if (brain.hatchAt === undefined) {
+      matriarch.summoning = true;
+      brain.hatchAt = now + BROOD_WINDUP_MS;
+      return;
+    }
+    if (now < brain.hatchAt) return;
+    matriarch.summoning = false;
+    brain.hatchAt = undefined;
+    brain.broodReadyAt = now + (matriarch.hp <= matriarch.maxHp / 2 ? 5_000 : 8_000);
+    this.hatchNoctils(matriarch, pilots, rocks);
+  }
+
+  hatchNoctils(matriarch, pilots, rocks) {
+    const { radius, hp } = NOCTIL_VARIANTS[NOCTIL_HATCHLING];
+    const count = Math.min(BROOD_SIZE, BROOD_LIMIT - this.noctilBrood.size);
+    const obstacles = [...rocks, ...pilots.map(({ ship }) => ship),
+      ...[...this.noctilBrood].map((id) => this.state.wildNoctils.get(id))];
+    const distance = matriarch.radius + radius + 18;
+    // Spread the brood out around the parent, skipping exits blocked by a ship or rock.
+    let hatched = 0;
+    for (let i = 0; i < 12 && hatched < count; i++) {
+      const heading = matriarch.heading + i * Math.PI * 5 / 6;
+      const x = matriarch.x + Math.sin(heading) * distance;
+      const y = matriarch.y - Math.cos(heading) * distance;
+      if (obstacles.some((other) => Math.hypot(x - other.x, y - other.y) <
+        radius + (other.radius ?? 21) + 8)) continue;
+      const index = ++this.noctilBroodSequence;
+      const id = `brood:${index}`;
+      const hatchling = new Noctil({ x, y, heading, radius, hp, maxHp: hp, kind: NOCTIL_HATCHLING,
+        hatchedAt: this.state.simulationMs });
+      this.state.wildNoctils.set(id, hatchling);
+      this.noctilBrains.set(hatchling, createNoctilBrain(x, y, index, NOCTIL_HATCHLING));
+      this.noctilBrood.add(id);
+      obstacles.push(hatchling);
+      hatched++;
+    }
+  }
+
   updateNoctils(seconds, now, rocks) {
     const pilots = [];
     for (const client of this.clients) {
@@ -730,13 +814,15 @@ class WorldRoom extends Room {
     }
     for (const noctil of this.state.wildNoctils.values()) {
       if (!noctil.hp) continue;
-      const target = advanceNoctil(noctil, this.noctilBrains.get(noctil), pilots, rocks, seconds);
+      const brain = this.noctilBrains.get(noctil);
+      const target = advanceNoctil(noctil, brain, pilots, rocks, seconds);
       if (target) this.fireSlimeCharge(noctil, now, target);
+      if (noctil.kind === NOCTIL_MATRIARCH) this.updateNoctilBrood(noctil, brain, pilots, rocks, now);
     }
   }
 
   updateSlimeCharges(seconds, now, rocks) {
-    for (const [id, { targetId, expiresAt }] of this.slimeTargets) {
+    for (const [id, { targetId, expiresAt, damage }] of this.slimeTargets) {
       const charge = this.state.slimeCharges.get(id);
       const ship = this.state.players.get(targetId);
       if (ship?.online && ship.hp && (!ship.landing || ship.landing === "approach") && now < expiresAt) {
@@ -755,7 +841,7 @@ class WorldRoom extends Room {
           continue;
         }
         this.broadcast("slime:impact", { id, x: impact.x, y: impact.y, heading, simulationMs: this.state.simulationMs });
-        if (impact.target === pilot && this.damageShip({ ship, id: targetId }, SLIME_DAMAGE, now)) {
+        if (impact.target === pilot && this.damageShip({ ship, id: targetId }, damage, now)) {
           this.broadcast("ship:explosion", { x: ship.x, y: ship.y });
         }
       }
@@ -773,7 +859,8 @@ class WorldRoom extends Room {
       x: alien.x, y: alien.y, heading,
       originX: alien.x, originY: alien.y, launchedAt: this.state.simulationMs,
     }));
-    this.slimeTargets.set(id, { targetId, expiresAt: now + SLIME_LIFETIME_MS });
+    const damage = alien.kind === NOCTIL_MATRIARCH ? 4 : alien.kind === NOCTIL_HATCHLING ? 1 : SLIME_DAMAGE;
+    this.slimeTargets.set(id, { targetId, expiresAt: now + SLIME_LIFETIME_MS, damage });
   }
 
   spawnMeteorite(id, updateNavigation = true) {
@@ -1057,7 +1144,7 @@ class WorldRoom extends Room {
     }
 
     const canLaunch = target.missileId === undefined && !target.alien &&
-      WEAPON_MOUNTS.some(({ field }) => player[field] === "missile");
+      WEAPON_MOUNTS.some(({ field }) => Object.hasOwn(MISSILE_MODELS, player[field]));
     const readyAt = this.laserReadyAt.get(attackerId) ?? WEAPON_MOUNTS.map(() => 0);
     if (canLaunch) {
       const launches = missileSalvos(player, target.ship, readyAt, now, WORLD_SIZE,
@@ -1155,7 +1242,15 @@ class WorldRoom extends Room {
     if (ship.hp) return false;
 
     if (alien) {
-      this.wildRespawns.set(wildId, now + NOCTIL_RESPAWN_MS);
+      this.state.wildNoctils.delete(wildId);
+      if (ship.kind === NOCTIL_MATRIARCH) {
+        this.disperseNoctilBrood();
+        this.wildRespawns.set(wildId, now + MATRIARCH_RESPAWN_MS);
+        this.spawnSpaceLoot(ship.x - 37, ship.y, "iridiumOre", now);
+        this.spawnSpaceLoot(ship.x + 37, ship.y, "cobaltOre", now);
+      } else if (!this.noctilBrood.delete(wildId)) {
+        this.wildRespawns.set(wildId, now + NOCTIL_RESPAWN_MS);
+      }
       this.spawnSpaceLoot(ship.x, ship.y, NOCTIL_SLIME, now);
       this.creditCombatQuest(attackerId, ship, "needsNoctils", saveQuestNoctil);
       this.broadcast("noctil:death", { id: effectId, x: ship.x, y: ship.y, radius: ship.radius });

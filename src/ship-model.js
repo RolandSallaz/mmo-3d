@@ -166,6 +166,42 @@ function prepareTentacles(creature) {
   };
 }
 
+function createMatriarchModel(source) {
+  const model = source.clone();
+  const materials = new Map();
+  function redMaterial(original) {
+    if (materials.has(original)) return materials.get(original);
+    const material = original.clone();
+    material.onBeforeCompile = (shader) => {
+      // Recolor the sampled pigment and emission while keeping the GLB's details and membrane alpha.
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `
+          #include <common>
+          vec3 matriarchRed(vec3 pigment) {
+            float value = max(pigment.r, max(pigment.g, pigment.b));
+            float heat = smoothstep(0.32, 1.0, value);
+            return value * mix(vec3(1.30, 0.055, 0.031), vec3(1.15, 0.31, 0.15), heat);
+          }
+        `)
+        .replace("#include <map_fragment>", `
+          #include <map_fragment>
+          diffuseColor.rgb = matriarchRed(diffuseColor.rgb);
+        `)
+        .replace("#include <emissivemap_fragment>", `
+          #include <emissivemap_fragment>
+          totalEmissiveRadiance = matriarchRed(totalEmissiveRadiance);
+        `);
+    };
+    materials.set(original, material);
+    return material;
+  }
+  model.traverse((part) => {
+    if (!part.isMesh) return;
+    part.material = Array.isArray(part.material) ? part.material.map(redMaterial) : redMaterial(part.material);
+  });
+  return model;
+}
+
 export async function createShipRenderer(spriteSize, {
   includeWorldModels = false, cameraHeight = 9.87, onReady, onContextLost, onContextRestored,
 } = {}) {
@@ -182,6 +218,7 @@ export async function createShipRenderer(spriteSize, {
   renderer.setClearColor(0, 0);
   const scene = new Scene();
   const alienModels = [];
+  let matriarchModel;
   let animateTentacles;
   let requestedTrainingAlien = false;
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1500);
@@ -272,6 +309,18 @@ export async function createShipRenderer(spriteSize, {
     if (model === PATROL_HULL) return security.read();
     if (model === "pirate") return pirate.read();
     return (model === COURIER_HULL ? courier : civilian).read();
+  }
+
+  function updateAlienModel(model, alien, width, height) {
+    if (model.visible !== Boolean(alien)) dirty = true;
+    model.visible = Boolean(alien);
+    if (!alien) return;
+    model.position.set((alien.x - width / 2) * units, 0,
+      (alien.y - height / 2) * units / CAMERA_ELEVATION_SINE);
+    model.rotation.y = alien.angle;
+    const emergence = 1 - .56 * (1 - (alien.hatch ?? 1)) ** 3;
+    model.scale.setScalar(alien.radius * units / 2.3 * emergence);
+    dirty = true;
   }
 
   const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = []) => {
@@ -440,22 +489,21 @@ export async function createShipRenderer(spriteSize, {
       }).catch(console.warn);
     }
     if (alienModels.length) {
-      while (alienModels.length < aliens.length) {
+      const matriarch = aliens.find((alien) => alien.matriarch);
+      const brood = matriarch ? aliens.filter((alien) => !alien.matriarch) : aliens;
+      if (matriarch && !matriarchModel) {
+        matriarchModel = createMatriarchModel(alienModels[0]);
+        scene.add(matriarchModel);
+      }
+      if (matriarchModel) updateAlienModel(matriarchModel, matriarch, width, height);
+      while (alienModels.length < brood.length) {
         const clone = alienModels[0].clone();
         alienModels.push(clone);
         scene.add(clone);
       }
       if (aliens.length) animateTentacles(time);
       for (const [index, model] of alienModels.entries()) {
-        const alien = aliens[index];
-        if (model.visible !== Boolean(alien)) dirty = true;
-        model.visible = Boolean(alien);
-        if (!alien) continue;
-        model.position.set((alien.x - width / 2) * units, 0,
-          (alien.y - height / 2) * units / CAMERA_ELEVATION_SINE);
-        model.rotation.y = alien.angle;
-        model.scale.setScalar(alien.radius * units / 2.3);
-        dirty = true;
+        updateAlienModel(model, brood[index], width, height);
       }
     }
 

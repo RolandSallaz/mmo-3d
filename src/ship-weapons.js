@@ -37,7 +37,7 @@ export function createShipWeaponModels() {
   for (const [id, model] of Object.entries(WEAPON_MODELS)) {
     const turret = new Group();
     const glow = new MeshStandardMaterial({ color: model.color, emissive: model.color, emissiveIntensity: 0.85 });
-    const reach = WEAPON_BARREL_REACH[id];
+    const reach = WEAPON_BARREL_REACH[model.salvo ? "missile" : id];
     if (id === "starterLaser") {
       const profile = [
         [0, -0.16], [0.095, -0.16], [0.12, -0.11], [0.12, 0.10], [0.09, 0.15],
@@ -59,9 +59,9 @@ export function createShipWeaponModels() {
       continue;
     }
     box(turret, metal, [0.35, 0.19, 0.43], [0, 0.2, 0.025]);
-    if (id === "missile") {
+    if (model.salvo) {
       box(turret, casing, [0.56, 0.39, 0.63], [0, 0.34, -0.32]);
-      for (const [x, y] of MISSILE_TUBES) {
+      for (const [x, y] of MISSILE_TUBES[model.salvo]) {
         cylinder(turret, metal, 0.075, 0.53, reach, x, y);
         cylinder(turret, inset, 0.056, reach - 0.018, reach + 0.003, x, y);
         cylinder(turret, glow, 0.022, reach - 0.02, reach + 0.005, x, y);

@@ -1,4 +1,4 @@
-import { ENGINE_MODELS, LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MOUNTS } from "./equipment.js";
+import { ENGINE_MODELS, LASER_MODELS, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MOUNTS } from "./equipment.js";
 import { CONTRACT_CARGO } from "./delivery-contracts.js";
 
 export const CARGO_SIZE = 24;
@@ -20,7 +20,8 @@ export const REPAIR_DROID = "repairDroid";
 export const REPAIR_DROID_PRICE = 150;
 
 export function repairDroidDeployed({ repairDroid, online, hp, landing }) {
-  return repairDroid && online && hp > 0 && landing !== "landing" && landing !== "landed";
+  return repairDroid && online && hp > 0 &&
+    landing !== "launching" && landing !== "landing" && landing !== "landed";
 }
 
 export function strizhObjectivesComplete(inventory) {
@@ -45,7 +46,7 @@ export const ITEMS = {
   shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
   [REPAIR_DROID]: {
-    name: "Дроид-ремонтник", slot: "module",
+    name: "Дроид-ремонтник", slot: "module", price: REPAIR_DROID_PRICE,
     description: "Сопровождает корабль в полёте и восстанавливает 1 ед. прочности корпуса в секунду.",
   },
   ironOre: { name: "Железная руда", description: "Каменная порода с включениями железа.", oreColor: "#bf8065" },
@@ -65,7 +66,9 @@ export const ITEMS = {
   pulse: { ...LASER_MODELS.pulse, slot: "weapon", description: "Импульсная лазерная пушка." },
   starterLaser: { ...LASER_MODELS.starterLaser, slot: "weapon", description: "Лёгкий лазер для стартовой капсулы." },
   ion: { ...LASER_MODELS.ion, slot: "weapon", description: "Фиолетовый дальнобойный лазер." },
-  missile: { ...MISSILE_MODEL, slot: "weapon", description: "Пять ракет веером с наведением на выбранный корабль." },
+  ...Object.fromEntries(Object.entries(MISSILE_MODELS).map(([id, model]) => [id, {
+    ...model, slot: "weapon", description: `Ракет в залпе: ${model.salvo}. После запуска наводятся на выбранный корабль.`,
+  }])),
 };
 
 export function isStackableCargo(item) {

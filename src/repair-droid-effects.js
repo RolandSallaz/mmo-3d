@@ -109,7 +109,7 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
   function update(droid, entry, hull, width, height, time) {
     const { body, parts, material, emissive, jets, effects, halo, core, arc, ignition, sparks, positions, colors } = droid;
     const { x, y, flight } = entry.droid;
-    const { heading, altitude, pitch, bank, thrust, toolDeploy, beamPower, lastHeal } = flight;
+    const { heading, altitude, pitch, bank, thrust, toolDeploy, beamPower, seamZ, lastHeal } = flight;
     const work = toolDeploy * toolDeploy * (3 - 2 * toolDeploy);
     const clock = (time - flight.startedAt) / 1000;
     const hover = Math.sin(clock * 8) * (1 - work);
@@ -132,7 +132,7 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     if (work < .02) return;
     hull.updateWorldMatrix(true, true);
     // Sweep a short seam in the hull's frame so banking and heading changes carry the contact with them.
-    target.set(0, SHIP_HULL_Y, Math.sin(clock * 4) * .42).applyMatrix4(hull.matrixWorld);
+    target.set(0, SHIP_HULL_Y, seamZ + Math.sin(clock * 4) * .28).applyMatrix4(hull.matrixWorld);
     const wrist = parts.WeldWrist;
     tip.copy(target);
     wrist.parent.worldToLocal(tip).sub(wrist.position).normalize();

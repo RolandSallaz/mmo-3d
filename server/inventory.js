@@ -1,7 +1,7 @@
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
-  ITEMS, REPAIR_DROID, REPAIR_DROID_PRICE, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination,
+  ITEMS, REPAIR_DROID, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination,
   hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 import { CONTRACT_CARGO, FIRST_DELIVERY, deliveryFine } from "../shared/delivery-contracts.js";
@@ -10,7 +10,7 @@ const STARTING_CREDITS = 0;
 
 export function createInventory() {
   const cargo = Array(STARTER_CARGO_SIZE).fill(null);
-  const inventory = { cargo, equipment: {}, shipModel: STARTER_HULL };
+  const inventory = { cargo, equipment: { module: REPAIR_DROID }, shipModel: STARTER_HULL };
   upgradeInventory(inventory);
   return inventory;
 }
@@ -229,13 +229,14 @@ export function completeMaterialsQuest(inventory) {
   return true;
 }
 
-export function buyRepairDroid(inventory, { side, quantity, total }) {
-  if (side !== "buy" || quantity !== 1 || total !== REPAIR_DROID_PRICE) return "Проверьте количество и цену.";
-  if (inventory.credits < REPAIR_DROID_PRICE) return "Недостаточно кредитов.";
+export function buyEquipment(inventory, { item, side, quantity, total }) {
+  const price = Object.hasOwn(ITEMS, item) ? ITEMS[item].price : undefined;
+  if (price === undefined || side !== "buy" || quantity !== 1 || total !== price) return "Проверьте количество и цену.";
+  if (inventory.credits < price) return "Недостаточно кредитов.";
   const slot = inventory.cargo.indexOf(null);
   if (slot < 0) return "В трюме нет свободной ячейки.";
-  inventory.cargo[slot] = REPAIR_DROID;
-  inventory.credits -= REPAIR_DROID_PRICE;
+  inventory.cargo[slot] = item;
+  inventory.credits -= price;
 }
 
 export function tradeOre(inventory, { item, side, quantity }, total) {

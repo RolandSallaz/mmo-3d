@@ -67,12 +67,18 @@ export const LASER_MODELS = {
   },
 };
 
-export const MISSILE_MODEL = {
-  name: "Вихрь РК‑5", icon: "pulse", color: "#8cffa9",
-  range: 700, damage: 8, cooldown: 2300, salvo: 5, missileHp: 10,
+const MISSILE_STATS = {
+  icon: "pulse", color: "#8cffa9", range: 700, damage: 8, cooldown: 5000, missileHp: 10,
 };
 
-export const WEAPON_MODELS = { ...LASER_MODELS, missile: MISSILE_MODEL };
+export const MISSILE_MODELS = {
+  missile3: { ...MISSILE_STATS, name: "Вихрь РК‑3", salvo: 3, price: 120 },
+  missile4: { ...MISSILE_STATS, name: "Вихрь РК‑4", salvo: 4, price: 180 },
+  missile: { ...MISSILE_STATS, name: "Вихрь РК‑5", salvo: 5, price: 240 },
+};
+
+export const MISSILE_MODEL = MISSILE_MODELS.missile;
+export const WEAPON_MODELS = { ...LASER_MODELS, ...MISSILE_MODELS };
 
 export const WEAPON_MOUNTS = [
   { id: "weapon-left", field: "weaponLeft" },

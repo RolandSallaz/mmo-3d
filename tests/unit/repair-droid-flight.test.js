@@ -66,3 +66,33 @@ test("the droid approaches a damaged hull and resets its formation at a jump or 
   assert.notEqual(reequipped, arrived);
   assert.ok(range(ship, reequipped) < 35);
 });
+
+test("the droid welds for two seconds, then flies to the next quarter of the hull", () => {
+  const ship = pilot();
+  ship.hp = 8;
+  const panels = [];
+  for (let frame = 0; frame < 960; frame++) {
+    const time = frame * step;
+    const droid = advanceRepairDroidFlight(ship, time);
+    assert.ok(range(ship, droid) >= 22 - 1e-6);
+    const last = panels.at(-1);
+    if (droid.beamPower > .2) {
+      if (last && last.end === undefined) {
+        assert.equal(droid.repairSpot, last.spot);
+      } else {
+        panels.push({ spot: droid.repairSpot, start: time, x: droid.x, y: droid.y });
+      }
+    } else if (last && last.end === undefined) {
+      last.end = time;
+    }
+  }
+  assert.ok(panels.length >= 4);
+  for (let i = 0; i < 3; i++) {
+    const panel = panels[i];
+    const next = panels[i + 1];
+    assert.ok(Math.abs(panel.end - panel.start - 2000) <= step + 1e-6);
+    assert.ok(next.start - panel.end >= 300);
+    assert.equal(next.spot, (panel.spot + 1) % 4);
+    assert.ok(Math.hypot(next.x - panel.x, next.y - panel.y) > 22);
+  }
+});

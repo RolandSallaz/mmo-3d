@@ -1,4 +1,4 @@
-import { engineModel, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { engineModel, MISSILE_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import { isStationDock, PIRATE_STATION_ID, solarSystems, WORLD_SIZE } from "../shared/world.js";
@@ -43,7 +43,8 @@ export function itemIcon(item) {
   const model = ITEMS[item];
   const engineIcon = ENGINE_ICONS[`./engine-icons/${item}.webp`];
   const index = ICONS.indexOf(model?.icon ?? item);
-  icon.className = item === "missile" ? "inventory-icon missile-icon" : "inventory-icon";
+  const missile = Object.hasOwn(MISSILE_MODELS, item);
+  icon.className = missile ? "inventory-icon missile-icon" : "inventory-icon";
   if (engineIcon) {
     icon.classList.add("engine-icon");
     icon.style.backgroundImage = `url("${engineIcon}")`;
@@ -51,7 +52,7 @@ export function itemIcon(item) {
   if (item === "starterLaser") icon.classList.add("starter-laser-icon");
   if (model?.icon === "lumena-freight") icon.classList.add("lumena-freight-icon");
   icon.setAttribute("aria-hidden", "true");
-  if (!engineIcon && item !== "missile" && item !== "starterLaser") {
+  if (!engineIcon && !missile && item !== "starterLaser") {
     icon.style.backgroundPosition = `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%`;
   }
   return icon;

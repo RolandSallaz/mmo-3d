@@ -1,3 +1,5 @@
+import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH } from "../shared/noctils.js";
+
 const AGGRO_RANGE = 440;
 const PURSUIT_RANGE = 550;
 const LEASH = 600;
@@ -12,10 +14,14 @@ const PROFILES = [
   { distance: 150, strafe: .92, speed: 96, windup: .62, recovery: 1.65 },
   { distance: 183, strafe: .57, speed: 87, windup: .75, recovery: 1.45 },
 ];
+const MATRIARCH_PROFILE = { distance: 220, strafe: .4, speed: 73, windup: .95, recovery: 2.2 };
+const HATCHLING_PROFILE = { distance: 80, strafe: .6, speed: 130, windup: .55, recovery: 2.4 };
 
-export function createNoctilBrain(x, y, index) {
+export function createNoctilBrain(x, y, index, kind) {
+  const profile = kind === NOCTIL_MATRIARCH ? MATRIARCH_PROFILE
+    : kind === NOCTIL_HATCHLING ? HATCHLING_PROFILE : PROFILES[index % PROFILES.length];
   return { x, y, phase: index * 2.4, turn: index % 2 ? 1 : -1, target: undefined,
-    profile: PROFILES[index % PROFILES.length], windup: 0, recovery: 0 };
+    profile, windup: 0, recovery: 0 };
 }
 
 function hasLineOfSight(alien, ship, obstacles) {
@@ -36,18 +42,21 @@ function headingDelta(from, to) {
 }
 
 export function advanceNoctil(alien, brain, pilots, obstacles, seconds) {
+  const matriarch = alien.kind === NOCTIL_MATRIARCH;
+  const leash = matriarch ? 900 : LEASH;
+  const pursuitRange = matriarch ? 840 : PURSUIT_RANGE;
   let awake = false;
   let closest;
-  let nearest = AGGRO_RANGE;
+  let nearest = matriarch ? 700 : AGGRO_RANGE;
   let locked;
   for (const pilot of pilots) {
     const { ship } = pilot;
     const homeDistance = Math.hypot(ship.x - brain.x, ship.y - brain.y);
-    if (homeDistance > AWAKE_RANGE) continue;
+    if (homeDistance > Math.max(AWAKE_RANGE, leash + 120)) continue;
     awake = true;
-    if (homeDistance > LEASH) continue;
+    if (homeDistance > leash) continue;
     const distance = Math.hypot(ship.x - alien.x, ship.y - alien.y);
-    if (pilot.id === brain.target && distance < PURSUIT_RANGE) locked = pilot;
+    if (pilot.id === brain.target && distance < pursuitRange) locked = pilot;
     if (distance >= nearest) continue;
     closest = pilot;
     nearest = distance;
@@ -65,9 +74,9 @@ export function advanceNoctil(alien, brain, pilots, obstacles, seconds) {
     const dx = target.ship.x - alien.x;
     const dy = target.ship.y - alien.y;
     const distance = Math.hypot(dx, dy);
-    const clear = distance < SLIME_RANGE && hasLineOfSight(alien, target.ship, obstacles);
+    const clear = distance < (matriarch ? 290 : SLIME_RANGE) && hasLineOfSight(alien, target.ship, obstacles);
     const { profile } = brain;
-    if (clear && !brain.recovery) {
+    if (clear && !brain.recovery && !alien.summoning) {
       brain.windup += seconds;
       if (brain.windup >= profile.windup && Math.abs(headingDelta(alien.heading, Math.atan2(dx, -dy))) <= FIRE_ARC) {
         brain.windup = 0;
@@ -84,7 +93,7 @@ export function advanceNoctil(alien, brain, pilots, obstacles, seconds) {
         brain.windup = 0;
         brain.recovery = .35;
       }
-      const desired = alien.hp <= alien.maxHp * .3 ? 200 : profile.distance;
+      const desired = !alien.kind && alien.hp <= alien.maxHp * .3 ? 200 : profile.distance;
       const forward = distance ? Math.max(-.85, Math.min(1, (distance - desired) / 82)) / distance : 0;
       const strafe = distance ? brain.turn * (clear ? profile.strafe : distance < 235 ? 1 : .12) / distance : 0;
       x = alien.x + (dx * forward - dy * strafe) * 120;
@@ -100,13 +109,14 @@ export function advanceNoctil(alien, brain, pilots, obstacles, seconds) {
     }
   }
   const homeDistance = Math.hypot(x - brain.x, y - brain.y);
-  if (homeDistance > LEASH) {
-    x = brain.x + (x - brain.x) * LEASH / homeDistance;
-    y = brain.y + (y - brain.y) * LEASH / homeDistance;
+  if (homeDistance > leash) {
+    x = brain.x + (x - brain.x) * leash / homeDistance;
+    y = brain.y + (y - brain.y) * leash / homeDistance;
   }
   const distance = Math.hypot(x - alien.x, y - alien.y);
   if (distance < 1) return;
-  const nearby = obstacles.filter((rock) => Math.hypot(rock.x - alien.x, rock.y - alien.y) < rock.radius + 140);
+  const nearby = obstacles.filter((rock) => Math.hypot(rock.x - alien.x, rock.y - alien.y) <
+    rock.radius + Math.max(140, alien.radius + 89));
   const direction = Math.atan2(x - alien.x, alien.y - y);
   const turnLimit = TURN_SPEED * seconds;
   const wouldHit = (dx, dy, length) => nearby.some((rock) => {
@@ -131,7 +141,7 @@ export function advanceNoctil(alien, brain, pilots, obstacles, seconds) {
     if (wouldHit(dx, dy, step)) continue;
     const nextX = alien.x + dx * step;
     const nextY = alien.y + dy * step;
-    if (Math.hypot(nextX - brain.x, nextY - brain.y) > LEASH + 1) continue;
+    if (Math.hypot(nextX - brain.x, nextY - brain.y) > leash + 1) continue;
     alien.x = nextX;
     alien.y = nextY;
     alien.heading += steering;

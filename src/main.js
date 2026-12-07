@@ -1,5 +1,6 @@
 import { paintResource } from "./resource-sprites.js";
 import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME, repairDroidDeployed } from "../shared/inventory.js";
+import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH, NOCTIL_VARIANTS } from "../shared/noctils.js";
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createStarLayers } from "./starfield.js";
 import { createSpaceBackdrop, paintPlanet } from "./space-backdrop.js";
@@ -9,7 +10,7 @@ import saffronBackdrop from "./saffron-backdrop.webp";
 import { setupChat } from "./chat.js";
 import { PARTY_COLOR, PARTY_RALLY, setupParty } from "./party.js";
 import { Client, CloseCode } from "@colyseus/sdk";
-import { LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { LASER_MODELS, MISSILE_MODEL, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { drawShieldShell } from "./shield-effect.js";
 import {
   PATROL_HULL, SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, projectShipPoint,
@@ -43,6 +44,8 @@ import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
 import { drawLootPickup, LOOT_PICKUP_MS } from "./loot-pickup.js";
 
 const HOSTILE_NAME_COLOR = "#ff505f";
+const MATRIARCH_COLOR = "#ff7569";
+const NOCTIL_HATCH_MS = 620;
 const GATE_TILT = Math.PI / 3;
 const JUMP_TRANSITION_MS = 520;
 const PORTAL_VIEW_SIZE = 144;
@@ -1204,6 +1207,14 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     mapContext.fillRect(x - size / 2, y - size / 2, size, size);
     mark(player, 7, ally ? `${player.nickname} · группа` : player.hoverLabel ?? player.nickname);
   }
+  const matriarch = wildNoctils.get(`npc:noctil:${NOCTIL_MATRIARCH}`);
+  if (showContacts && matriarch?.hp) {
+    const x = (matriarch.x - left) * scale;
+    const y = (matriarch.y - top) * scale;
+    mapContext.strokeStyle = MATRIARCH_COLOR;
+    mapContext.strokeRect(x - 4, y - 4, 8, 8);
+    mark(matriarch, 9, matriarch.nickname);
+  }
   const selection = selectionId && markers.find(({ id }) => id === selectionId);
   if (selection) {
     mapContext.save();
@@ -1336,8 +1347,8 @@ function drawWorld(time) {
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
   const showRanges = isCombatTarget(target);
   updateCombatHud(target);
-  const missileRange = showRanges && !target.ship.missile &&
-    WEAPON_MOUNTS.some(({ field }) => localSprite[field] === "missile") ? MISSILE_MODEL.range : 0;
+  const missileRange = showRanges && !target.ship.missile && !target.ship.alien &&
+    WEAPON_MOUNTS.some(({ field }) => Object.hasOwn(MISSILE_MODELS, localSprite[field])) ? MISSILE_MODEL.range : 0;
   const route = displayedFlightRoute();
   for (const map of maps) drawMap(map, width, height, bodies, missileRange, time, route);
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
@@ -1604,7 +1615,7 @@ function drawWeaponRanges(centerX, centerY, missileRange) {
   context.setLineDash([8 / cameraZoom, 7 / cameraZoom]);
   for (const { field } of WEAPON_MOUNTS) {
     const weapon = WEAPON_MODELS[localSprite[field]];
-    if (weapon === MISSILE_MODEL && !missileRange) continue;
+    if (weapon?.salvo && !missileRange) continue;
     if (!weapon || weapon.range > edge || drawn.has(weapon.range)) continue;
     drawn.add(weapon.range);
     context.strokeStyle = weapon.color;
@@ -1863,14 +1874,19 @@ function drawShips(time, width, height, ratio, stations) {
       ? [{ ...station, x, y }] : [];
   });
   const aliens = [];
+  const simulationTime = time - (serverClockOffset ?? 0) - MOTION_BUFFER_MS;
   for (const alien of wildNoctils.values()) {
     if (!alien?.hp) continue;
     const x = width / 2 + alien.x - localSprite.x;
     const y = height / 2 + alien.y - localSprite.y;
     const radius = alien.radius;
-    if (x >= -radius && y >= -radius && x <= width + radius && y <= height + radius) {
+    const padding = radius * 1.5 + 18;
+    if (x >= -padding && y >= -padding && x <= width + padding && y <= height + padding) {
+      const hatch = alien.kind === NOCTIL_HATCHLING
+        ? Math.max(0, Math.min(1, (simulationTime - alien.hatchedAt) / NOCTIL_HATCH_MS)) : 1;
       aliens.push({ x, y, radius, angle: -alien.heading + .08 * Math.sin(time / 600),
-        nickname: alien.nickname, charging: alien.charging });
+        nickname: alien.nickname, charging: alien.charging, hatch, summoning: alien.summoning,
+        matriarch: alien.kind === NOCTIL_MATRIARCH, hp: alien.hp, maxHp: alien.maxHp });
     }
   }
   const region = modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
@@ -1895,8 +1911,7 @@ function drawShips(time, width, height, ratio, stations) {
       context.stroke();
       context.restore();
     }
-    context.fillStyle = HOSTILE_NAME_COLOR;
-    context.fillText(alien.nickname, alien.x, alien.y + alien.radius + 14);
+    drawNoctilStatus(alien, time);
   }
 
   const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time);
@@ -1937,6 +1952,33 @@ function drawShips(time, width, height, ratio, stations) {
   return visibleStations.length > 0 || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
     noctilBurstVisible || lootVisible || lasersVisible || missilesVisible ||
     entries.some(({ sprite }) => sprite.model !== "pirate");
+}
+
+function drawNoctilStatus(alien, time) {
+  const { x, y, radius, hatch, matriarch, summoning } = alien;
+  if (summoning || hatch < 1) {
+    const progress = summoning ? (time % 630) / 630 : hatch;
+    context.save();
+    context.strokeStyle = MATRIARCH_COLOR;
+    context.globalAlpha = (1 - progress) * .78;
+    context.lineWidth = summoning ? 2.5 : 1.5;
+    context.beginPath();
+    context.arc(x, y, radius * (summoning ? 1 : .55) + (radius * .42 + 8) * progress, 0, Math.PI * 2);
+    context.stroke();
+    context.restore();
+  }
+  const labelY = y + radius + 14;
+  context.fillStyle = matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
+  context.fillText(alien.nickname, x, labelY);
+  if (!matriarch) return;
+  context.fillStyle = "#231a2b";
+  context.fillRect(x - 49, labelY + 6, 98, 4);
+  context.fillStyle = MATRIARCH_COLOR;
+  context.fillRect(x - 49, labelY + 6, 98 * alien.hp / alien.maxHp, 4);
+  if (summoning) {
+    context.fillStyle = "#ffc2b2";
+    context.fillText("Призывает выводок", x, y - radius - 14);
+  }
 }
 
 function drawSpaceLoot(originX, originY, width, height, time) {
@@ -2340,7 +2382,7 @@ async function connect(nickname, reconnectionToken) {
         party.bind(partiesAvailable ? room : null);
       }
       party.updatePlayers(state.players);
-      market.setRepairAvailable(repairAvailable);
+      market.setEquipmentAvailability(repairAvailable, state.missileShopEnabled === true);
       if (jumpTransition && jumpTransition.startedAt === undefined &&
           Math.hypot(localPlayer.x - jumpTransition.x, localPlayer.y - jumpTransition.y) < 500) {
         jumpTransition.startedAt = performance.now();
@@ -2361,16 +2403,21 @@ async function connect(nickname, reconnectionToken) {
       if (state.meteorites) syncMeteorites(state.meteorites, sampleAt);
       if (state.slimeCharges) syncSlimeCharges(state.slimeCharges, sampleAt);
       spaceLoot = state.spaceLoot;
+      for (const id of wildNoctils.keys()) {
+        const key = id.slice("npc:noctil:".length);
+        if (!state.wildNoctils?.get(key)?.hp) wildNoctils.delete(id);
+      }
       for (const [key, wild] of state.wildNoctils ?? []) {
         const id = `npc:noctil:${key}`;
-        if (!wild.hp) {
-          wildNoctils.delete(id);
-          continue;
-        }
-        const noctil = wildNoctils.get(id) ?? { id, nickname: NOCTIL_NAME, alien: true, hostile: true };
+        if (!wild.hp) continue;
+        const noctil = wildNoctils.get(id) ?? {
+          id, nickname: NOCTIL_VARIANTS[wild.kind]?.name ?? NOCTIL_NAME, alien: true, hostile: true,
+          kind: wild.kind, hatchedAt: wild.hatchedAt ?? sampleAt,
+        };
         noctil.radius = wild.radius;
         noctil.hp = wild.hp;
         noctil.charging = wild.charging;
+        noctil.summoning = wild.summoning;
         noctil.maxHp = wild.maxHp;
         sampleMotion(noctil, wild, sampleAt);
         wildNoctils.set(id, noctil);

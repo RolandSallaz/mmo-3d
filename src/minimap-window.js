@@ -558,7 +558,7 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
   }
   context.font = `650 ${size < 240 ? 10 : 12}px system-ui`;
   context.textAlign = "center";
-  const markers = systems.map(({ id, label, fieldId, kind, description }) => {
+  const markers = systems.map(({ id, label, fieldId, kind }) => {
     const { x, y } = positions.get(id);
     const current = id === currentId;
     const destination = !current && id === destinationId;
@@ -568,7 +568,7 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     const captionWidth = visible ? context.measureText(label).width + 14 : 0;
     const captionX = clamp(x, captionWidth / 2 + 4, size - captionWidth / 2 - 4);
     const captionY = clamp(y + (paired && y >= paired.y ? 23 : -15), 16, size - 8);
-    if (!visible) return { x, y, radius: 14, id, name: label, current };
+    if (!visible) return { x, y, radius: 14, id, name: label, current, label };
 
     context.strokeStyle = color;
     context.lineWidth = 1.5;
@@ -611,12 +611,7 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     context.stroke();
     context.fillStyle = destination ? "#ffe486" : "#e2edf8";
     context.fillText(label, captionX, captionY);
-    const connections = systemRoute(currentId, id);
-    const stops = connections.slice(1, -1).map((stop) => names.get(stop));
-    const hint = current ? "Вы здесь" : !connections.length ? "Нет маршрута через врата"
-      : stops.length ? `Маршрут через ${stops.join(" → ")}` : "Прямой переход";
-    return { x, y, radius: 14, id, name: label, current, captionWidth, captionX, captionY,
-      label: [label, description, hint].filter(Boolean).join(" · ") };
+    return { x, y, radius: 14, id, name: label, current, captionWidth, captionX, captionY, label };
   });
   return { markers, currentId, route: route.map((id) => ({ id, name: names.get(id) })) };
 }

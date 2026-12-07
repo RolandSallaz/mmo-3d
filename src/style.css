@@ -965,6 +965,104 @@ main {
 #planet-market-items small { margin-top: .18rem; color: var(--console-muted); font-size: .73rem; }
 .market-item-count { color: var(--console-text); font-variant-numeric: tabular-nums; font-size: .83rem; }
 
+.market-catalog-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .7rem;
+  margin-bottom: .45rem;
+}
+
+#market-search {
+  flex: 1 1 10rem;
+  min-width: 0;
+  min-height: 36px;
+  padding: .3rem .6rem;
+  border: 1px solid var(--console-edge);
+  border-radius: 6px;
+  background: var(--console-control);
+  color: var(--console-text);
+  font: inherit;
+  font-size: .88rem;
+}
+
+#market-search::placeholder { color: var(--console-muted); }
+#market-search:focus-visible { outline: 2px solid var(--console-accent); outline-offset: 2px; }
+.market-in-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 36px;
+  color: var(--console-text);
+  font-size: .81rem;
+  cursor: pointer;
+}
+.market-in-stock input { accent-color: var(--console-accent); }
+#market-catalog-controls .market-categories { margin-bottom: .55rem; }
+#market-catalog-controls .market-categories button { min-height: 34px; padding: .25rem .53rem; }
+#market-catalog-empty { margin: .5rem 0; color: var(--console-muted); font-size: .87rem; }
+#market-goods[data-mode="buy"] #planet-market-status { margin: .3rem 0 .65rem; color: var(--console-accent); font-size: .84rem; }
+
+#market-goods[data-mode="buy"] #planet-market-items {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .3rem;
+  border: none;
+  background: none;
+}
+
+#market-goods[data-mode="buy"] #planet-market-items li {
+  grid-template: "icon name action" auto "icon stats action" auto / 36px minmax(0, 1fr) auto;
+  column-gap: .58rem;
+  row-gap: .12rem;
+  min-height: 54px;
+  padding: .36rem .55rem;
+  border: 1px solid var(--console-edge);
+  border-radius: 8px;
+}
+
+#market-goods[data-mode="buy"] .market-item-icon { grid-area: icon; width: 36px; }
+#market-goods[data-mode="buy"] .market-item-icon .inventory-icon { width: 31px; height: 31px; }
+#market-goods[data-mode="buy"] .market-item-details { grid-area: name; align-self: end; min-width: 0; }
+
+.market-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: stats;
+  align-self: start;
+  gap: .12rem .68rem;
+  margin: 0;
+}
+
+.market-card-stats div { display: inline-flex; gap: .28rem; align-items: baseline; }
+.market-card-stats dt, .market-item-availability { color: var(--console-muted); font-size: .73rem; }
+.market-card-stats dd { margin: 0; color: var(--console-text); font-size: .76rem; font-weight: 650; white-space: nowrap; }
+.market-card-action {
+  display: grid;
+  grid-area: action;
+  justify-items: end;
+  gap: .14rem;
+  text-align: right;
+}
+.market-item-availability:empty { display: none; }
+.market-buy-button {
+  min-height: 32px;
+  padding: .26rem .5rem;
+  border-color: var(--console-accent);
+  color: var(--console-accent);
+  font-size: .77rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  #market-goods[data-mode="buy"] #planet-market-items li {
+    grid-template: "icon name action" auto "stats stats stats" auto / 34px minmax(0, 1fr) auto;
+    row-gap: .22rem;
+    min-height: 50px;
+  }
+  #market-goods[data-mode="buy"] .market-item-icon { width: 34px; }
+  #market-goods[data-mode="buy"] .market-item-details { align-self: center; }
+}
 
 @media (max-height: 420px) {
   .planet-dock-header { margin-bottom: .75rem; }

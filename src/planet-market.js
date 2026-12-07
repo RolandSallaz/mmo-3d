@@ -1,18 +1,48 @@
-import { ITEMS, REPAIR_DROID, REPAIR_DROID_PRICE } from "../shared/inventory.js";
-import { ENGINE_MODELS } from "../shared/equipment.js";
+import { ITEMS, REPAIR_DROID } from "../shared/inventory.js";
+import { ENGINE_MODELS, MISSILE_MODELS } from "../shared/equipment.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import { ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 import { itemIcon } from "./inventory.js";
 
-const CATALOG = ["starterLaser", "pulse", "ion", "missile", "shield", "scanner", REPAIR_DROID, ...Object.keys(ENGINE_MODELS)];
+const CATALOG = ["starterLaser", "pulse", "ion", ...Object.keys(MISSILE_MODELS),
+  "shield", "scanner", REPAIR_DROID, ...Object.keys(ENGINE_MODELS)];
 const MARKET_PORTS = Object.keys(ORE_PRODUCTION);
 const ORES = Object.keys(ORE_VALUES);
+const seconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+
+function searchKey(text) {
+  return text.toLocaleLowerCase("ru-RU").replaceAll("ё", "е").replace(/[‐‑‒–—−\s-]+/g, "");
+}
+
+function itemCategory(item) {
+  if (item.slot === "weapon") return item.salvo ? "missile" : "laser";
+  return item.slot === "engine" ? "engine" : "equipment";
+}
 
 function itemDetail(item) {
   if (item.slot === "engine") return `+${item.speedBonus} ед/с · Двигатель`;
-  if (item.slot === "weapon") return `${item.salvo ? `${item.salvo} × ` : ""}${item.damage} урона · ${item.range} ед.`;
+  if (item.salvo) return `${item.salvo} × ${item.damage} урона · ${item.range} ед. · Перезарядка ${item.cooldown / 1000} с`;
+  if (item.slot === "weapon") return `${item.damage} урона · ${item.range} ед.`;
   if (item.slot === "shield") return `${item.capacity} ед. щита`;
   return item.slot === "module" ? "Бортовой модуль" : "Материал";
+}
+
+function catalogStats(id, item) {
+  if (item.salvo) return [
+    ["Ракет в залпе", item.salvo],
+    ["Урон за ракету", item.damage],
+    ["Дальность", `${item.range} ед.`],
+    ["Перезарядка", `${seconds.format(item.cooldown / 1000)} с`],
+  ];
+  if (item.slot === "weapon") return [
+    ["Урон", item.damage],
+    ["Дальность", `${item.range} ед.`],
+    ["Перезарядка", `${seconds.format(item.cooldown / 1000)} с`],
+  ];
+  if (item.slot === "engine") return [["Скорость", `+${item.speedBonus} ед/с`]];
+  if (item.slot === "shield") return [["Ёмкость щита", item.capacity]];
+  if (id === REPAIR_DROID) return [["Ремонт корпуса", "+1 HP/с"]];
+  return [];
 }
 
 export function setupPlanetMarket(requestInventory, trade) {
@@ -20,6 +50,10 @@ export function setupPlanetMarket(requestInventory, trade) {
   const buy = document.querySelector("#planet-buy");
   const sell = document.querySelector("#planet-sell");
   const goods = document.querySelector("#market-goods");
+  const catalogControls = document.querySelector("#market-catalog-controls");
+  const search = document.querySelector("#market-search");
+  const inStock = document.querySelector("#market-in-stock");
+  const catalogEmpty = document.querySelector("#market-catalog-empty");
   const status = document.querySelector("#planet-market-status");
   const list = document.querySelector("#planet-market-items");
   const categories = document.querySelector("#market-categories");
@@ -43,13 +77,14 @@ export function setupPlanetMarket(requestInventory, trade) {
   let port;
   let inventory;
   let pending;
-  let droidPurchase;
+  const purchaseButtons = [];
   let repairAvailable = false;
+  let missileShopAvailable = false;
   let mode;
   let selected = ORES[0];
   let side = "buy";
   let orderTotal;
-  let category = "weapon";
+  let category = "all";
 
   const ownedOre = (item) => (inventory?.cargo.filter(entry => entry === item).length ?? 0) +
     (inventory?.cargoExtras?.[item] ?? 0);
@@ -189,17 +224,33 @@ export function setupPlanetMarket(requestInventory, trade) {
     pending = "ore";
     tradeStatus.textContent = "Проводим сделку…";
     updateOrder();
-    updateDroidPurchase();
+    updatePurchases();
     trade({ item: selected, side, quantity: amount.valueAsNumber, total: orderTotal, revision: inventory.revision });
   });
   renderOreHeading();
 
-  function updateDroidPurchase() {
-    if (droidPurchase) droidPurchase.disabled = !inventory || !port || Boolean(pending);
+  function forSale(id) {
+    return ITEMS[id].price !== undefined && (id === REPAIR_DROID ? repairAvailable : missileShopAvailable);
+  }
+
+  function purchaseBlock(price) {
+    if (!port) return "Доступно после посадки";
+    if (!inventory) return "Загружаем трюм…";
+    if (inventory.credits < price) return `Не хватает ${price - inventory.credits} кр.`;
+    if (!inventory.cargo.includes(null)) return "Трюм заполнен";
+    return "";
+  }
+
+  function updatePurchases() {
+    for (const { button, availability, price } of purchaseButtons) {
+      const reason = purchaseBlock(price);
+      button.disabled = Boolean(reason || pending);
+      availability.textContent = reason;
+    }
   }
 
   function showItems(items) {
-    droidPurchase = undefined;
+    purchaseButtons.length = 0;
     list.replaceChildren(...items.map(([id, quantity]) => {
       const row = document.createElement("li");
       const item = ITEMS[id];
@@ -207,42 +258,78 @@ export function setupPlanetMarket(requestInventory, trade) {
       artwork.className = "market-item-icon";
       artwork.append(itemIcon(id));
       const details = document.createElement("span");
+      details.className = "market-item-details";
       const name = document.createElement("strong");
       name.textContent = item.name;
-      const spec = document.createElement("small");
-      spec.textContent = itemDetail(item);
-      if (id === REPAIR_DROID) spec.textContent = "Бортовой модуль · +1 ед. прочности/с";
-      details.append(name, spec);
+      details.append(name);
       row.append(artwork, details);
-      if (quantity) {
+      if (mode === "sell") {
+        const spec = document.createElement("small");
+        spec.textContent = itemDetail(item);
+        details.append(spec);
         const count = document.createElement("span");
         count.className = "market-item-count";
         count.textContent = `×${quantity}`;
         row.append(count);
-      } else if (mode === "buy" && id === REPAIR_DROID) {
-        droidPurchase = document.createElement("button");
-        droidPurchase.type = "button";
-        droidPurchase.className = "console-action";
-        droidPurchase.textContent = `Купить · ${REPAIR_DROID_PRICE} кр.`;
-        droidPurchase.setAttribute("aria-label", `Купить дроида-ремонтника за ${REPAIR_DROID_PRICE} кредитов`);
-        droidPurchase.addEventListener("click", () => {
-          if (pending || !inventory || !port) return;
-          pending = "droid";
-          status.textContent = "Проводим сделку…";
-          updateDroidPurchase();
-          updateOrder();
-          trade({ item: REPAIR_DROID, side: "buy", quantity: 1, total: REPAIR_DROID_PRICE, revision: inventory.revision });
-        });
-        row.append(droidPurchase);
+        return row;
       }
+      const stats = catalogStats(id, item);
+      if (stats.length) {
+        const statsList = document.createElement("dl");
+        statsList.className = "market-card-stats";
+        for (const [label, value] of stats) {
+          const pair = document.createElement("div");
+          const term = document.createElement("dt");
+          term.textContent = label;
+          const detail = document.createElement("dd");
+          detail.textContent = value;
+          pair.append(term, detail);
+          statsList.append(pair);
+        }
+        row.append(statsList);
+      } else {
+        const description = document.createElement("small");
+        description.textContent = item.description;
+        details.append(description);
+      }
+      const action = document.createElement("div");
+      action.className = "market-card-action";
+      const availability = document.createElement("span");
+      availability.className = "market-item-availability";
+      action.append(availability);
+      if (forSale(id)) {
+        const purchase = document.createElement("button");
+        purchase.type = "button";
+        purchase.className = "console-action market-buy-button";
+        purchase.textContent = `Купить · ${item.price} кр.`;
+        const purchaseName = id === REPAIR_DROID ? "дроида-ремонтника" : item.name;
+        purchase.setAttribute("aria-label", `Купить ${purchaseName} за ${item.price} кредитов`);
+        purchase.addEventListener("click", () => {
+          if (pending || purchaseBlock(item.price)) return;
+          pending = "equipment";
+          status.textContent = "Проводим сделку…";
+          updatePurchases();
+          updateOrder();
+          trade({ item: id, side: "buy", quantity: 1, total: item.price, revision: inventory.revision });
+        });
+        purchaseButtons.push({ button: purchase, availability, price: item.price });
+        action.append(purchase);
+      } else availability.textContent = "Нет в продаже";
+      row.append(action);
       return row;
     }));
-    updateDroidPurchase();
+    updatePurchases();
   }
 
   function showCatalog() {
+    const query = searchKey(search.value);
     const items = CATALOG.filter((id) => (id !== REPAIR_DROID || repairAvailable) &&
-      (ITEMS[id].slot === category || (category === "equipment" && ["shield", "module"].includes(ITEMS[id].slot))));
+      (missileShopAvailable || id === "missile" || !Object.hasOwn(MISSILE_MODELS, id)) &&
+      (category === "all" || itemCategory(ITEMS[id]) === category) &&
+      (!inStock.checked || forSale(id)) &&
+      searchKey(ITEMS[id].name).includes(query));
+    if (category === "all") items.sort((a, b) => Number(forSale(b)) - Number(forSale(a)));
+    catalogEmpty.hidden = items.length > 0;
     showItems(items.map((id) => [id]));
   }
 
@@ -253,11 +340,13 @@ export function setupPlanetMarket(requestInventory, trade) {
     sell.setAttribute("aria-pressed", String(mode === "sell"));
     oreMarket.hidden = mode !== "ore";
     goods.hidden = mode === "ore";
+    goods.dataset.mode = mode;
     goods.scrollTop = 0;
-    droidPurchase = undefined;
+    purchaseButtons.length = 0;
     list.replaceChildren();
     status.textContent = "";
-    categories.hidden = mode !== "buy";
+    catalogControls.hidden = mode !== "buy";
+    catalogEmpty.hidden = true;
     if (mode === "buy") {
       showCatalog();
     } else if (mode === "sell") {
@@ -273,15 +362,18 @@ export function setupPlanetMarket(requestInventory, trade) {
       showCatalog();
     });
   }
+  search.addEventListener("input", showCatalog);
+  inStock.addEventListener("change", showCatalog);
   ore.addEventListener("click", () => show("ore"));
   buy.addEventListener("click", () => show("buy"));
   sell.addEventListener("click", () => show("sell"));
   show("ore");
 
   return {
-    setRepairAvailable(available) {
-      if (repairAvailable === available) return;
-      repairAvailable = available;
+    setEquipmentAvailability(repair, missiles) {
+      if (repairAvailable === repair && missileShopAvailable === missiles) return;
+      repairAvailable = repair;
+      missileShopAvailable = missiles;
       if (mode === "buy") showCatalog();
     },
     updateQuotes(location, markets) {
@@ -289,7 +381,7 @@ export function setupPlanetMarket(requestInventory, trade) {
         port = location;
         quoteSignature = undefined;
         tradeStatus.textContent = "";
-        updateDroidPurchase();
+        updatePurchases();
       }
       const activeQuotes = port ? markets : undefined;
       const signature = [...activeQuotes ?? []].map(([key, { stock, ask, bid }]) => `${key}=${stock}/${ask}/${bid}`).join(";");
@@ -307,22 +399,22 @@ export function setupPlanetMarket(requestInventory, trade) {
       updateOrder(true);
     },
     tradeResult(error) {
-      const feedback = pending === "droid" ? status : tradeStatus;
+      const feedback = pending === "equipment" ? status : tradeStatus;
       pending = undefined;
       feedback.textContent = error ?? "Сделка проведена.";
       updateOrder(true);
-      updateDroidPurchase();
+      updatePurchases();
     },
     reset() {
       pending = undefined;
       inventory = undefined;
-      this.setRepairAvailable(false);
+      this.setEquipmentAvailability(false, false);
       this.updateQuotes(undefined);
-      updateDroidPurchase();
+      updatePurchases();
     },
     update(snapshot) {
       inventory = snapshot;
-      updateDroidPurchase();
+      updatePurchases();
       if (!exchange.hidden) {
         renderOreTable();
         updateOrder(true);

@@ -11,6 +11,7 @@ export const DESERT_PLANET_RADIUS = 111;
 export const DESERT_ORBIT_RADIUS = 2_400;
 const DESERT_ORBIT_MS = 27 * 60_000;
 export const ASTEROID_FIELD_RADIUS = 2_650;
+export const DEEP_RIFT_ID = "deep-field";
 export const JUMP_GATE_RADIUS = 112;
 export const JUMP_GATE_APERTURE_RADIUS = JUMP_GATE_RADIUS / 2;
 
@@ -56,10 +57,10 @@ const MINING_SYSTEMS = [
     loot: [["copperOre", 65], ["ironOre", 25], ["alloy", 10]],
   },
   {
-    id: "deep-field", fieldId: "frontier:deep", label: "Глубокий разлом",
+    id: DEEP_RIFT_ID, fieldId: "frontier:deep", label: "Глубокий разлом",
     offsetX: 0, offsetY: 188_000, color: "#d9aaee",
     radius: ASTEROID_FIELD_RADIUS, rich: true, asteroids: 22, noctils: 0,
-    description: "Крупные астероиды · 100–208 HP · 3–5 порций добычи",
+    description: "Матриарх Ноктилов · Крупные астероиды · 100–208 HP",
     loot: [["alloy", 28], ["ironOre", 16], ["copperOre", 16], ["cobaltOre", 22], ["iridiumOre", 18]],
   },
 ];
@@ -70,7 +71,7 @@ export const SYSTEM_CONNECTIONS = [
   [HOME_BELTS.lumena, HOME_BELTS.nival],
   [HOME_BELTS.nival, HOME_BELTS.saffron],
   [HOME_BELTS.saffron, HOME_BELTS.lumena],
-  ...Object.values(HOME_BELTS).map((belt) => [belt, "deep-field"]),
+  ...Object.values(HOME_BELTS).map((belt) => [belt, DEEP_RIFT_ID]),
 ];
 
 export function solarSystems(worldSize) {
