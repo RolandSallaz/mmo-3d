@@ -26,6 +26,7 @@ import { createMissileModels } from "./missile-model.js";
 import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
 import { createPirateStationModel } from "./pirate-station-model.js";
+import { createRepairDroidEffects } from "./repair-droid-effects.js";
 
 function createAsteroidBatches(scene, asteroidScene, units) {
   asteroidScene.updateMatrixWorld(true);
@@ -202,6 +203,7 @@ export async function createShipRenderer(spriteSize, {
   const weaponModels = createShipWeaponModels();
   const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
+  let droidEffects;
   const updateMissiles = createMissileModels(scene, units);
   const instances = [];
   let previousWidth = 0;
@@ -248,7 +250,10 @@ export async function createShipRenderer(spriteSize, {
   const pirate = loadOnDemand(pirateUrl);
   const security = loadOnDemand(securityUrl);
   const courier = loadOnDemand(courierUrl);
-  const repairDroid = loadOnDemand(repairDroidUrl);
+  const repairDroid = loadOnDemand(repairDroidUrl, (model) => {
+    droidEffects = createRepairDroidEffects(scene, units, engineEffects);
+    return model;
+  });
   const asteroids = loadOnDemand(fieldAsteroidsUrl, (model) => createAsteroidBatches(scene, model, units), meteoriteUrl);
   function addStation(model, yaw) {
     model.rotation.y = yaw;
@@ -272,6 +277,7 @@ export async function createShipRenderer(spriteSize, {
   const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = []) => {
     if (context.isContextLost()) return null;
     const droidSource = entries.some(({ droid }) => droid) && repairDroid.read();
+    droidEffects?.beginFrame();
     if (includeWorldModels && meteors.length) updateAsteroids ??= asteroids.read();
     const freight = stations.find(({ id }) => id === "freight-station");
     const pirateBase = stations.find(({ id }) => id === PIRATE_STATION_ID);
@@ -328,21 +334,8 @@ export async function createShipRenderer(spriteSize, {
         group.visible = Boolean(source);
         dirty = true;
       }
-      if (source && droidSource && entry.droid) {
-        if (!instance.droid) {
-          instance.droid = droidSource.clone();
-          instance.droid.scale.setScalar(1.48);
-          scene.add(instance.droid);
-        }
-        const { x, y, altitude, pitch, heading, bank } = entry.droid;
-        instance.droid.position.set((x - width / 2) * units, altitude, (y - height / 2) * units / CAMERA_ELEVATION_SINE);
-        instance.droid.rotation.set(pitch, shipYaw(heading) + Math.PI, bank, "YXZ");
-        instance.droid.visible = true;
-        dirty = true;
-      } else if (instance.droid?.visible) {
-        instance.droid.visible = false;
-        dirty = true;
-      }
+      const showDroid = source && droidSource && entry.droid;
+      if (!showDroid && droidEffects?.hide(instance.droid)) dirty = true;
       if (!source) continue;
       if (engineEffects.update(jets, entry.sprite, time)) dirty = true;
       if (time !== undefined) {
@@ -405,6 +398,11 @@ export async function createShipRenderer(spriteSize, {
       if (group.position.x !== x || group.position.z !== z || group.rotation.y !== yaw) {
         group.position.set(x, 0, z);
         group.rotation.y = yaw;
+        dirty = true;
+      }
+      if (showDroid) {
+        instance.droid ??= droidEffects.create(droidSource);
+        droidEffects.update(instance.droid, entry, hull, width, height, time);
         dirty = true;
       }
     }

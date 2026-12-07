@@ -1781,7 +1781,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
 
   for (const ship of ships) {
     include(ship, 64);
-    if (ship.droid) include(ship.droid, 24);
+    if (ship.droid) include(ship.droid, 30);
   }
   for (const missile of missiles) include(missile, 36);
   for (const meteor of meteors) include(meteor, meteor.radius * 3);
@@ -1798,28 +1798,6 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
   return { left, right, top, bottom };
 }
 
-function drawRepairDroidThrust(droid, time) {
-  if (droid.thrust < .08) return;
-  const length = 5 + (6 + 1.8 * Math.sin(time / 32)) * droid.thrust;
-  context.save();
-  context.translate(droid.x, droid.drawY);
-  context.rotate(droid.heading);
-  const glow = context.createLinearGradient(0, 4, 0, length + 5);
-  glow.addColorStop(0, "rgba(157, 237, 255, .92)");
-  glow.addColorStop(.45, "rgba(66, 182, 255, .55)");
-  glow.addColorStop(1, "rgba(50, 139, 255, 0)");
-  context.globalAlpha = droid.thrust;
-  context.fillStyle = glow;
-  context.beginPath();
-  for (const x of [-4, 4]) {
-    context.moveTo(x - 1.4, 4);
-    context.quadraticCurveTo(x - 1.2, length, x, length + 5);
-    context.quadraticCurveTo(x + 1.2, length, x + 1.4, 4);
-  }
-  context.fill();
-  context.restore();
-}
-
 function drawShips(time, width, height, ratio, stations) {
   const entries = [];
   const firingAt = new Map();
@@ -1833,12 +1811,12 @@ function drawShips(time, width, height, ratio, stations) {
     const flight = sprite.repairDroid && advanceRepairDroidFlight(sprite, time);
     let droid;
     if (flight) {
-      const { heading, altitude, bank, pitch, thrust, welding } = flight;
+      const { altitude } = flight;
       const droidX = width / 2 + (flight.x - localSprite.x);
       const droidY = height / 2 + (flight.y - localSprite.y);
       const drawY = droidY + projectShipPoint(0, altitude, 0, 0).y;
       if (droidX >= -24 && drawY >= -24 && droidX <= width + 24 && drawY <= height + 24) {
-        droid = { x: droidX, y: droidY, drawY, heading, altitude, bank, pitch, thrust, welding };
+        droid = { x: droidX, y: droidY, flight };
       }
     }
     if (droid || (x >= -64 && y >= -64 && x <= width + 64 && y <= height + 64)) {
@@ -1897,21 +1875,7 @@ function drawShips(time, width, height, ratio, stations) {
   }
   const region = modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations, region, aliens);
-  if (models) {
-    for (const { droid } of entries) {
-      if (droid) drawRepairDroidThrust(droid, time);
-    }
-    context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
-  }
-  for (const { droid, x, y } of entries) {
-    if (!models || !droid?.welding) continue;
-    const phase = (time % 210) / 210;
-    const sparkX = droid.x + (x - droid.x) * (.30 + .19 * phase);
-    const sparkY = droid.drawY + (y - droid.drawY) * (.30 + .19 * phase);
-    context.fillStyle = phase < .45 ? "#ffe4a1" : "#e89750";
-    context.fillRect(sparkX, sparkY, 2, 2);
-    context.fillRect(sparkX + 3 * Math.sin(time / 31), sparkY - 3, 1.5, 1.5);
-  }
+  if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   for (const station of visibleStations) {
     const { x, y, radius, label } = station;
     context.fillStyle = station.color ?? "#a8ebff";

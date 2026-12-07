@@ -86,5 +86,19 @@ export function createEngineEffects() {
     return true;
   }
 
-  return { create, update };
+  function updateDroid(jets, thrust, bank, time) {
+    clock.value = time / 1000;
+    jets.visible = true;
+    jets.children.forEach((jet, index) => {
+      const side = index === 0 ? -1 : 1;
+      const power = Math.max(0, Math.min(1, thrust + side * bank * 1.4));
+      jet.position.set(side * .34, -.045, -.33);
+      jet.rotation.x = -Math.PI / 2;
+      jet.rotation.z = side * .05;
+      const width = .48 + .10 * power;
+      jet.scale.set(width, .23 + power * (.62 + .1 * Math.sin(time / 23 + index)), width);
+    });
+  }
+
+  return { create, update, updateDroid };
 }

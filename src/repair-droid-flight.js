@@ -23,13 +23,15 @@ export function advanceRepairDroidFlight(ship, time) {
   const clearance = ship.model === STARTER_HULL ? 22 : ship.model === COURIER_HULL ? 29 : 34;
   let droid = flights.get(ship);
   const gap = droid ? time - droid.time : Infinity;
-  if (!droid || gap > 300 || gap < 0 || Math.hypot(ship.x - droid.shipX, ship.y - droid.shipY) > RESET_DISTANCE) {
+  if (!droid || gap > 300 || gap < 0 || droid.hullModel !== ship.model ||
+      Math.hypot(ship.x - droid.shipX, ship.y - droid.shipY) > RESET_DISTANCE) {
     const orbit = ship.heading + ESCORT_ANGLE;
     droid = {
       x: ship.x + Math.sin(orbit) * (clearance + 7),
       y: ship.y - Math.cos(orbit) * (clearance + 7),
       dx: 0, dy: 0, shipX: ship.x, shipY: ship.y, shipDx: 0, shipDy: 0, time,
       heading: ship.heading, orbit, repairSide: 0, altitude: .3, bank: 0, pitch: 0, thrust: 0, welding: false,
+      hullModel: ship.model, startedAt: time, toolDeploy: 0, beamPower: 0, lastHp: ship.hp, lastHeal: -Infinity,
     };
     flights.set(ship, droid);
     return droid;
@@ -89,17 +91,26 @@ export function advanceRepairDroidFlight(ship, time) {
   const relativeX = ship.x - droid.x;
   const relativeY = ship.y - droid.y;
   const weldHeading = Math.atan2(relativeX, -relativeY);
-  const approach = damaged && Math.hypot(relativeX, relativeY) <= clearance + 10 &&
-    Math.abs(angleBetween(weldHeading + Math.PI, destination)) < .65;
+  const approach = damaged && Math.hypot(relativeX, relativeY) <= clearance + (droid.welding ? 13 : 10) &&
+    Math.abs(angleBetween(weldHeading + Math.PI, destination)) < (droid.welding ? .8 : .65);
   const flightSpeed = Math.hypot(droid.dx, droid.dy);
   const heading = approach ? weldHeading : flightSpeed > 8 ? Math.atan2(droid.dx, -droid.dy) : ship.heading;
   const steering = clamp(angleBetween(droid.heading, heading) * 8.5, 6.4);
   droid.heading += steering * seconds;
-  droid.bank += (clamp(-steering * .058, .28) - droid.bank) * ease(7, seconds);
-  droid.pitch += ((approach ? 0 : Math.min(.19, flightSpeed / 850)) - droid.pitch) * ease(6, seconds);
+  const bank = clamp(-steering * .058, .28) * (1 - .75 * droid.toolDeploy);
+  droid.bank += (bank - droid.bank) * ease(7, seconds);
+  const pitch = Math.min(.19, flightSpeed / 850) * (1 - droid.toolDeploy) - .12 * droid.toolDeploy;
+  droid.pitch += (pitch - droid.pitch) * ease(6, seconds);
   const altitude = approach ? .12 : .60 + .12 * Math.sin(droid.orbit * 2);
   droid.altitude += (altitude - droid.altitude) * ease(5, seconds);
   droid.thrust += (Math.min(1, flightSpeed / 190) - droid.thrust) * ease(9, seconds);
-  droid.welding = approach && Math.abs(angleBetween(droid.heading, weldHeading)) < .40;
+  const alignment = Math.abs(angleBetween(droid.heading, weldHeading));
+  const wasWelding = droid.welding;
+  droid.welding = approach && alignment < (wasWelding ? .54 : .36);
+  droid.toolDeploy += (Number(approach) - droid.toolDeploy) * ease(6, seconds);
+  const power = droid.welding ? droid.toolDeploy : 0;
+  droid.beamPower += (power - droid.beamPower) * ease(power > droid.beamPower ? 13 : 18, seconds);
+  if ((wasWelding || droid.welding) && ship.hp > droid.lastHp) droid.lastHeal = time;
+  droid.lastHp = ship.hp;
   return droid;
 }
