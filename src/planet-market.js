@@ -44,6 +44,7 @@ export function setupPlanetMarket(requestInventory, trade) {
   let inventory;
   let pending;
   let droidPurchase;
+  let repairAvailable = false;
   let mode;
   let selected = ORES[0];
   let side = "buy";
@@ -240,8 +241,8 @@ export function setupPlanetMarket(requestInventory, trade) {
   }
 
   function showCatalog() {
-    const items = CATALOG.filter((id) => ITEMS[id].slot === category ||
-      (category === "equipment" && ["shield", "module"].includes(ITEMS[id].slot)));
+    const items = CATALOG.filter((id) => (id !== REPAIR_DROID || repairAvailable) &&
+      (ITEMS[id].slot === category || (category === "equipment" && ["shield", "module"].includes(ITEMS[id].slot))));
     showItems(items.map((id) => [id]));
   }
 
@@ -278,6 +279,11 @@ export function setupPlanetMarket(requestInventory, trade) {
   show("ore");
 
   return {
+    setRepairAvailable(available) {
+      if (repairAvailable === available) return;
+      repairAvailable = available;
+      if (mode === "buy") showCatalog();
+    },
     updateQuotes(location, markets) {
       if (location !== port) {
         port = location;
@@ -310,6 +316,7 @@ export function setupPlanetMarket(requestInventory, trade) {
     reset() {
       pending = undefined;
       inventory = undefined;
+      this.setRepairAvailable(false);
       this.updateQuotes(undefined);
       updateDroidPurchase();
     },

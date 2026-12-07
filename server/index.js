@@ -79,7 +79,7 @@ const Noctil = schema({ x: "float32", y: "float32", heading: "float32", radius: 
 const SlimeCharge = schema({ x: "float32", y: "float32", heading: "float32", originX: "float32", originY: "float32", launchedAt: "uint32" });
 const SpaceLoot = schema({ x: "float32", y: "float32", item: "string" });
 const TradeQuote = schema({ stock: "uint8", ask: "uint8", bid: "uint8", bought: "uint32", sold: "uint32" });
-const WorldState = schema({ size: "uint32", players: { map: Player }, pirate: PirateShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32", slimeCharges: { map: SlimeCharge }, spaceLoot: { map: SpaceLoot }, wildNoctils: { map: Noctil }, tradeMarkets: { map: TradeQuote } });
+const WorldState = schema({ size: "uint32", players: { map: Player }, pirate: PirateShip, missiles: { map: Missile }, orbitSeconds: "uint32", meteorites: { map: Meteorite }, simulationMs: "uint32", slimeCharges: { map: SlimeCharge }, spaceLoot: { map: SpaceLoot }, wildNoctils: { map: Noctil }, tradeMarkets: { map: TradeQuote }, partiesEnabled: "boolean" });
 const METEORITE_COUNT = 4;
 const ASTEROID_FIELDS = miningSystems(WORLD_SIZE);
 const FIELD_ASTEROID_SPAWNS = ASTEROID_FIELDS.flatMap((field) => {
@@ -227,6 +227,7 @@ class WorldRoom extends Room {
   maxClients = 32;
   state = new WorldState({
     size: WORLD_SIZE,
+    partiesEnabled: true,
     pirate: ENABLE_PIRATE
       ? new PirateShip({ hp: PIRATE_HP, maxHp: PIRATE_HP, shield: 45, maxShield: 45, shieldModel: "shield", faction: PIRATE_FACTION })
       : undefined,

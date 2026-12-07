@@ -164,6 +164,7 @@ export function setupParty(onChange, showRally) {
     bind(nextRoom) {
       room = nextRoom;
       connected = Boolean(room);
+      inventoryButton.hidden = !room;
       players = undefined;
       state = { members: [], invites: [] };
       members = new Set();

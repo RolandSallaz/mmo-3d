@@ -8,7 +8,7 @@ import nivalBackdrop from "./nival-backdrop.webp";
 import saffronBackdrop from "./saffron-backdrop.webp";
 import { setupChat } from "./chat.js";
 import { PARTY_COLOR, PARTY_RALLY, setupParty } from "./party.js";
-import { Client } from "@colyseus/sdk";
+import { Client, CloseCode } from "@colyseus/sdk";
 import { LASER_MODELS, MISSILE_MODEL, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { drawShieldShell } from "./shield-effect.js";
 import {
@@ -2322,17 +2322,25 @@ async function connect(nickname, reconnectionToken) {
     activeRoom = room;
     inventoryPanel.bind(room);
     chat.bind(room);
-    party.bind(room);
     menu.hidden = true;
     status.textContent = "";
     orbitSeconds = -1;
     serverClockOffset = undefined;
     previousFrame = undefined;
 
+    let partiesAvailable;
     room.onStateChange((state) => {
       const localPlayer = state.players.get(room.sessionId);
       if (!localPlayer) return;
+      const repairAvailable = typeof localPlayer.repairDroid === "boolean";
+      // The first repair-droid release already supported parties, before the server advertised them.
+      const supportsParties = state.partiesEnabled ?? repairAvailable;
+      if (supportsParties !== partiesAvailable) {
+        partiesAvailable = supportsParties;
+        party.bind(partiesAvailable ? room : null);
+      }
       party.updatePlayers(state.players);
+      market.setRepairAvailable(repairAvailable);
       if (jumpTransition && jumpTransition.startedAt === undefined &&
           Math.hypot(localPlayer.x - jumpTransition.x, localPlayer.y - jumpTransition.y) < 500) {
         jumpTransition.startedAt = performance.now();
@@ -2433,7 +2441,8 @@ async function connect(nickname, reconnectionToken) {
       gameAudio.setInGame(true);
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
     });
-    room.onLeave(() => {
+    room.onLeave((code, reason) => {
+      if (activeRoom !== room) return;
       jumpTransition = undefined;
       portalViews.clear();
       gameAudio.setInGame(false);
@@ -2444,7 +2453,9 @@ async function connect(nickname, reconnectionToken) {
       meteoriteSprites.clear();
       meteoriteImpacts.length = 0;
       sessionStorage.removeItem(sessionKey);
-      status.textContent = "Соединение закрыто.";
+      status.textContent = code === CloseCode.WITH_ERROR && reason?.includes("not registered")
+        ? "Клиент и сервер используют разные версии игры."
+        : "Соединение закрыто.";
       world.hidden = true;
       planetSurface.hidden = true;
       stationDock.hidden = true;
