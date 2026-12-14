@@ -10,8 +10,32 @@
   <body>
     <main>
       <form id="menu">
+        <h1>Профиль пилота</h1>
+        <div class="auth-tabs">
+          <button type="button" data-mode="login">Вход</button>
+          <button type="button" data-mode="register">Регистрация</button>
+          <button type="button" data-mode="guest">Гость</button>
+        </div>
         <label for="nickname">Ник</label>
-        <input id="nickname" name="nickname" type="text" autocomplete="nickname" required maxlength="24">
+        <input id="nickname" name="nickname" type="text" autocomplete="username" required maxlength="24">
+        <label id="pass-label" for="account-pass">Пароль</label>
+        <input id="account-pass" type="password" minlength="10" maxlength="128" required autocomplete="current-password">
+        <section id="signup" hidden>
+          <label for="confirm-pass">Повторите пароль</label>
+          <input id="confirm-pass" type="password" autocomplete="new-password" maxlength="128" required>
+          <fieldset><legend>Выберите фракцию</legend>
+            <label style="--tone:#8be4dd"><input type="radio" name="faction" value="dawn" required><span><b>Союз Рассвета</b>Система Люмена · Старт на Люмене</span></label>
+            <label style="--tone:#99caff"><input type="radio" name="faction" value="polar"><span><b>Полярный конкорд</b>Система Ниваль · Старт на Инее</span></label>
+            <label style="--tone:#ffbe7c"><input type="radio" name="faction" value="amber"><span><b>Янтарная лига</b>Система Шафран · Старт на Сурике</span></label>
+          </fieldset>
+          <small>Фракция определяет родную систему. После регистрации изменить выбор нельзя.</small>
+        </section>
+        <details id="guest-transfer">
+          <summary>Перенести пилота с другого устройства</summary>
+          <label for="transfer-code">Одноразовый код из настроек игры</label>
+          <input id="transfer-code" type="password" maxlength="32" autocomplete="off" spellcheck="false">
+          Используйте другой профиль браузера, если здесь уже есть пилот с тем же ником.
+        </details>
         <button id="join" type="submit">Начать игру</button>
       </form>
       <p id="status" role="status"></p>
@@ -44,6 +68,16 @@
           <span class="ship-tool-tooltip" aria-hidden="true">Группа</span>
         </button>
       </nav>
+      <dialog id="port-network" aria-labelledby="port-title">
+        <header><h2 id="port-title">Портовая сеть</h2><form method="dialog"><button>Закрыть</button></form></header>
+        <nav aria-label="Сеть пилотов">
+          <button type="button" data-page="orders" aria-pressed="true">Заказы пилотов</button>
+          <button type="button" data-page="corp" aria-pressed="false">Корпорация</button>
+          <button type="button" data-action="list">Обновить</button>
+        </nav>
+        <p id="port-result" role="status"></p>
+        <div id="port-body"></div>
+      </dialog>
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
           <div>
@@ -52,6 +86,7 @@
           </div>
           <div class="inventory-header-actions">
             <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
+            <button id="port-open" class="console-action" type="button" aria-haspopup="dialog" title="Заказы пилотов и корпорации">Сеть</button>
             <button id="inventory-party" class="console-action" type="button" hidden>Группа</button>
             <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
             <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
@@ -67,6 +102,7 @@
             <button id="planet-ore" type="button" aria-pressed="true">Биржа руды</button>
             <button id="planet-buy" type="button" aria-pressed="false">Каталог</button>
             <button id="planet-sell" type="button" aria-pressed="false">Трюм</button>
+            <button id="planet-workshop" type="button" aria-pressed="false" aria-controls="workshop">Мастерская</button>
           </div>
           <div id="ore-market" class="market-content">
             <p id="ore-market-empty">В этом порту нет биржи руды.</p>
@@ -97,6 +133,7 @@
               </section>
               <section class="ore-comparison" aria-labelledby="ore-comparison-title">
                 <h4 id="ore-comparison-title">Котировки в других портах</h4>
+                <p id="ore-route-hint"></p>
                 <table class="ore-table">
                   <thead><tr><th scope="col">Порт</th><th scope="col">Купить, кр.</th><th scope="col">Продать, кр.</th></tr></thead>
                   <tbody id="ore-comparison-quotes"></tbody>
@@ -104,6 +141,19 @@
               </section>
             </div>
           </div>
+          <section id="workshop" class="market-content" aria-labelledby="planet-workshop" hidden>
+            <p id="workshop-status" role="status"></p>
+            <h3 id="pilot-progress">Подготовка пилота</h3>
+            <p>За первую доставку +10 опыта, за контракт +20, за производство +5, за сбор руды +2, за продажу единицы руды +1. Каждый уровень даёт одно очко навыка.</p>
+            <p id="pilot-standing"></p>
+            <ul id="pilot-skills" aria-label="Навыки пилота"></ul>
+            <h3>Производство</h3>
+            <p>Материалы берутся из трюма. Числа рядом с ними показывают запас и расход на одно изделие.</p>
+            <ul id="workshop-recipes" aria-label="Чертежи"></ul>
+            <h3>Страхование руды</h3>
+            <p id="ore-policy"></p>
+            <button id="insure-ore" class="console-action" type="button" disabled>Застраховать</button>
+          </section>
           <div id="market-goods" class="market-content" hidden>
             <div id="market-catalog-controls" hidden>
               <div class="market-catalog-search">
@@ -287,6 +337,31 @@
             <input id="settings-effects" data-volume="effects" type="range" min="0" max="100" step="1">
           </div>
         </fieldset>
+        <fieldset class="sound-settings graphics-settings">
+          <legend>Графика</legend>
+          <label class="sound-enable">Качество
+            <select id="settings-quality">
+              <option value="auto">Автоматически</option>
+              <option value="low">Низкое</option>
+              <option value="medium">Среднее</option>
+              <option value="high">Высокое</option>
+              <option value="ultra">Ультра</option>
+            </select>
+          </label>
+          <label class="sound-enable"><input id="settings-space" type="checkbox"> Живой космос</label>
+          <label class="sound-enable"><input id="settings-metrics" type="checkbox"> FPS и сеть в полёте</label>
+          <p>В автоматическом режиме игра снижает разрешение и детализацию при падении FPS и восстанавливает их, когда нагрузка уменьшается.</p>
+        </fieldset>
+        <p id="account-info"></p>
+        <button id="logout" type="button" class="console-action">Выйти из игры</button>
+        <details id="transfer">
+          <summary>Перенос пилота на другое устройство</summary>
+          <p>Получите код в порту. Сохраните его в тайне. После переноса старое устройство потеряет доступ. Новый код отменяет предыдущий.</p>
+          <button class="console-action" id="transfer-generate" type="button">Получить код</button>
+          <p id="transfer-note" role="status"></p>
+          <input id="transfer-output" aria-label="Одноразовый код" readonly hidden>
+          <button class="console-action" id="transfer-exit" type="button" hidden>Код сохранён, выйти</button>
+        </details>
         <form method="dialog" class="settings-footer"><button class="console-action" type="submit">Готово</button></form>
       </dialog>
       <section id="combat-hud" aria-label="Боевые команды" hidden>
@@ -317,6 +392,10 @@
         </div>
       </section>
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>
+      <div id="flight-metrics" hidden>
+        <div id="frame-metrics"></div>
+        <div id="network-metrics"></div>
+      </div>
       <div id="landing-transition" hidden>
         <p role="status">Вход в атмосферу Люмены</p>
       </div>

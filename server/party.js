@@ -1,3 +1,4 @@
+import { sameFaction } from "../shared/factions.js";
 import { CHAT_COOLDOWN_MS, CHAT_MESSAGE_LIMIT } from "../shared/chat.js";
 
 const PARTY_LIMIT = 5;
@@ -98,6 +99,9 @@ export class Parties {
     const { action, target } = message;
     const fail = (text) => this.send(id, "party:notice", text);
     const party = this.members.get(id);
+    if ((action === "invite" || action === "accept") && !sameFaction(player.faction, this.player(target)?.faction)) {
+      return fail("В группу можно пригласить только пилотов своей фракции.");
+    }
     if (action === "state") return this.snapshot(id);
     if (action === "create" && !party) {
       const next = { leader: id, members: new Set([id]) };

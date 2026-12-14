@@ -1,10 +1,21 @@
 export const EXPLOSION_MS = 1550;
 
+const textures = new Map();
+const fragments = ["#cf9e7a", "#626d81", "#ad7255"];
+
 function cloud(context, x, y, size, stops) {
-  const gradient = context.createRadialGradient(x, y, 0, x, y, size);
-  for (const [offset, color] of stops) gradient.addColorStop(offset, color);
-  context.fillStyle = gradient;
-  context.fillRect(x - size, y - size, 2 * size, 2 * size);
+  let texture = textures.get(stops);
+  if (!texture) {
+    texture = document.createElement("canvas");
+    texture.width = texture.height = 192;
+    const brush = texture.getContext("2d");
+    const gradient = brush.createRadialGradient(96, 96, 0, 96, 96, 96);
+    for (const [offset, color] of stops) gradient.addColorStop(offset, color);
+    brush.fillStyle = gradient;
+    brush.fillRect(0, 0, 192, 192);
+    textures.set(stops, texture);
+  }
+  context.drawImage(texture, x - size, y - size, 2 * size, 2 * size);
 }
 
 const smoke = [[0, "rgba(69, 60, 68, .58)"], [0.52, "rgba(46, 40, 51, .4)"], [1, "rgba(30, 26, 38, 0)"]];
@@ -49,7 +60,7 @@ export function drawExplosion(context, x, y, age, seed) {
       context.save();
       context.translate(px, py);
       context.rotate(angle + progress * (i + 4));
-      context.fillStyle = ["#cf9e7a", "#626d81", "#ad7255"][i % 3];
+      context.fillStyle = fragments[i % 3];
       context.beginPath();
       context.moveTo(-2 - i % 3, -1);
       context.lineTo(2, -2);

@@ -1,13 +1,14 @@
 import surfaceUrl from "./planet-surface.webp";
 
 const PLANET_FRAME_MS = 1000 / 24;
+export const ATMOSPHERE_SCALE = 1.12;
 
 const vertexSource = `
   attribute vec2 position;
   varying vec2 point;
 
   void main() {
-    point = position;
+    point = position * ${ATMOSPHERE_SCALE};
     gl_Position = vec4(position, 0.0, 1.0);
   }
 `;
@@ -58,7 +59,19 @@ const fragmentSource = `
 
   void main() {
     float distanceFromCenter = length(point);
-    if (distanceFromCenter > 1.0) discard;
+    #ifdef DESERT
+    vec3 haze = vec3(1., .64, .37);
+    #else
+    vec3 haze = vec3(.38, .68, 1.);
+    #endif
+    if (distanceFromCenter > 1.0) {
+      float height = distanceFromCenter - 1.0;
+      float daylight = max(0., dot(normalize(point), sunDirection));
+      float scatter = .10 + .52 * daylight;
+      float alpha = scatter * (.68 * exp(-95. * height) + .32 * exp(-26. * height));
+      gl_FragColor = vec4(haze, alpha * (1. - smoothstep(.074, .12, height)));
+      return;
+    }
 
     vec3 normal = vec3(point, sqrt(max(0.0, 1.0 - dot(point, point))));
     vec3 axis = vec3(-0.23, 0.94, 0.25);
@@ -77,16 +90,14 @@ const fragmentSource = `
       (east * sin(longitude) + forward * cos(longitude)) * sin(latitude);
     vec3 lightAlongSurface = localEast * dot(sunlight, surfaceEast) + localNorth * dot(sunlight, surfaceNorth);
     vec3 albedo = desertSurface(longitude, latitude, lightAlongSurface);
-    vec3 haze = vec3(0.48, 0.33, 0.23);
     #else
     vec2 uv = vec2(longitude / 6.2831853 + 0.5 - rotation, 0.5 - latitude / 3.1415927);
     vec3 albedo = texture2D(surface, uv).rgb;
-    vec3 haze = vec3(0.29, 0.18, 0.50);
     #endif
     vec3 color = albedo * (0.29 + 0.92 * smoothstep(-0.35, 0.9, light));
     float atmosphere = pow(1.0 - normal.z, 3.5) * (0.12 + 0.6 * max(light, 0.0));
     color += haze * atmosphere;
-    gl_FragColor = vec4(color, 1.0 - smoothstep(0.992, 1.0, distanceFromCenter));
+    gl_FragColor = vec4(color, 1.0 - .38 * smoothstep(0.992, 1.0, distanceFromCenter));
   }
 `;
 
@@ -140,17 +151,16 @@ export async function createPlanetRenderer({ desert = false } = {}) {
   cached.height = canvas.height;
   const paint = cached.getContext("2d");
   let lastFrame = -Infinity;
-  return (time, lightX, lightY) => {
+  return (time, lightX, lightY, lowDetail = false) => {
     if (gl.isContextLost()) return null;
-    const frameTime = Math.floor(time / PLANET_FRAME_MS);
-    if (frameTime > lastFrame) {
+    if (time - lastFrame >= PLANET_FRAME_MS * (lowDetail ? 2 : 1) - 1) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(rotation, (time % 90_000) / 90_000);
       gl.uniform2f(sunDirection, lightX, lightY);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       paint.clearRect(0, 0, cached.width, cached.height);
       paint.drawImage(canvas, 0, 0);
-      lastFrame = frameTime;
+      lastFrame = time;
     }
     return cached;
   };

@@ -86,8 +86,12 @@ export function setupParty(onChange, showRally) {
       if (focused) [...roster.querySelectorAll("button")].find((button) => button.dataset.partyControl === focused)?.focus();
     }
     const candidates = [];
-    if (leader()) for (const [id, player] of players ?? []) {
-      if (player.online && !members.has(id) && !id.startsWith("npc:")) candidates.push([id, player.nickname]);
+    if (leader()) for (const [id, player] of room?.state?.roster ?? players ?? []) {
+      if (members.has(id) || id.startsWith("npc:")) continue;
+      const factions = room?.state?.rosterFactions;
+      if (factions && factions.get(id) !== factions.get(room.sessionId)) continue;
+      if (typeof player === "string") candidates.push([id, player]);
+      else if (player.online) candidates.push([id, player.nickname]);
     }
     const nextKey = JSON.stringify(candidates);
     if (nextKey !== inviteKey) {

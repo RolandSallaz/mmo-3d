@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createGraphics } from "../../src/graphics.js";
+
+function run(graphics, start, duration, interval) {
+  let last;
+  for (let elapsed = interval; elapsed <= duration; elapsed += interval) {
+    last = graphics.sample(start + elapsed) ?? last;
+  }
+  return last;
+}
+
+test("auto adjusts resolution after sustained load, recovers slowly and leaves ultra opt-in", () => {
+  const graphics = createGraphics("unknown");
+  assert.equal(graphics.mode, "auto");
+  graphics.sample(0);
+  assert.deepEqual(run(graphics, 0, 1000, 50), { fps: 20, frameMs: 50 });
+  assert.equal(graphics.preset.id, "high");
+  run(graphics, 1000, 3000, 50);
+  assert.equal(graphics.preset.id, "low");
+  run(graphics, 4000, 7000, 10);
+  assert.equal(graphics.preset.id, "low");
+  run(graphics, 11000, 1000, 10);
+  assert.equal(graphics.preset.id, "medium");
+  run(graphics, 12000, 20000, 10);
+  assert.equal(graphics.preset.id, "high");
+});
+
+test("dialogs, suspended tabs and manual quality choices bypass automatic changes", () => {
+  const graphics = createGraphics();
+  graphics.sample(0);
+  run(graphics, 0, 1500, 50);
+  graphics.sample(1550, true);
+  run(graphics, 1550, 1500, 50);
+  run(graphics, 8000, 1500, 50);
+  assert.equal(graphics.preset.id, "high");
+  graphics.select("ultra");
+  run(graphics, 9500, 5000, 50);
+  assert.equal(graphics.preset.id, "ultra");
+  graphics.select("low");
+  run(graphics, 14500, 10000, 10);
+  assert.equal(graphics.preset.id, "low");
+});

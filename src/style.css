@@ -250,6 +250,51 @@ main {
 .settings-footer button { min-width: 6.2rem; background: var(--console-accent); color: #0b252c; font-weight: 700; }
 .settings-footer button:hover:not(:disabled) { background: #b5f3f3; }
 
+#settings-quality {
+  margin-left: auto;
+  min-width: 0;
+  min-height: 36px;
+  font: inherit;
+  color: var(--console-accent);
+  background: var(--console-control);
+  border: none;
+  cursor: pointer;
+}
+#settings-quality:focus-visible { outline: 2px solid var(--console-accent); }
+.graphics-settings p {
+  margin: .25rem .7rem;
+  font-size: .79rem;
+  line-height: 1.45;
+  color: var(--console-muted);
+}
+#world[hidden] + #flight-metrics { display: none; }
+#flight-metrics {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  top: max(6px, env(safe-area-inset-top));
+  z-index: 3;
+  color: var(--console-muted);
+  background: #06121cd9;
+  border-radius: var(--console-radius);
+  font: .7rem/1.6 var(--console-type);
+  text-align: right;
+  pointer-events: none;
+}
+#flight-metrics > div:not(:empty) { padding-inline: .5rem; }
+#frame-metrics { color: var(--console-accent); }
+
+@media (max-height: 620px) and (min-width: 610px) {
+  #settings[open] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    width: min(42rem, calc(100% - 32px));
+  }
+  #settings header, #settings .settings-footer { grid-column: 1 / -1; }
+  .sound-settings { margin-right: .4rem; }
+  .graphics-settings { margin-inline: .4rem 1.2rem; }
+}
+
 @media (max-height: 430px) {
   #settings header { padding-block: .55rem; }
   .sound-settings { margin-block: .45rem .38rem; }

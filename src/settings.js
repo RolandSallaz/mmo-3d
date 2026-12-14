@@ -31,3 +31,35 @@ export function setupSettings(dialog, button, audio, onOpen) {
   });
   dialog.addEventListener("close", audio.savePreferences);
 }
+
+export function setupGraphicsSettings(dialog, graphics, refresh) {
+  const quality = dialog.querySelector("#settings-quality");
+  const space = dialog.querySelector("#settings-space");
+  space.checked = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const stats = dialog.querySelector("#settings-metrics");
+  const metrics = document.querySelector("#flight-metrics");
+  const storageKey = "mmo.graphics.v1";
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    graphics.select(saved?.quality);
+    space.checked = saved?.space ?? space.checked;
+    stats.checked = saved?.metrics === true;
+  } catch {
+    // Browsers can disable storage even when the game is playable.
+  }
+  quality.value = graphics.mode;
+  metrics.hidden = !stats.checked;
+  function save() {
+    metrics.hidden = !stats.checked;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ quality: graphics.mode, metrics: stats.checked, space: space.checked }));
+    } catch { /* Keep this session's values. */ }
+    refresh();
+  }
+  quality.addEventListener("change", () => {
+    graphics.select(quality.value);
+    save();
+  });
+  space.addEventListener("change", save);
+  stats.addEventListener("change", save);
+}

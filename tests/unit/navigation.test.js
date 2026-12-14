@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planFlight } from "../../shared/solar-navigation.js";
 import {
-  HOME_BELTS, JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, SYSTEM_CONNECTIONS, WORLD_SIZE, jumpGateCapture, jumpGateCrossing,
+  FRONTIERS, HOME_BELTS, JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, SYSTEM_CONNECTIONS, WORLD_SIZE, jumpGateCapture, jumpGateCrossing,
   jumpGates, miningSystems, pirateStationPosition, remoteCelestials, solarSystems, systemRoute, travelSystems,
 } from "../../shared/world.js";
 
@@ -20,23 +20,23 @@ test("the closest belt to each star is its own, and stellar coordinates are sect
   }
 });
 
-test("each star links to its own belt, and each belt links to its neighbors and the Deep Rift", () => {
+test("each belt has two connected frontier sectors, a border crossing and a path to the Rift", () => {
   const homes = { lumena: "belt", nival: "frost-belt", saffron: "copper-belt" };
   const systems = travelSystems(WORLD_SIZE);
   const gates = new Map(jumpGates(WORLD_SIZE).map((gate) => [gate.id, gate]));
-  assert.equal(SYSTEM_CONNECTIONS.length, 9);
-  assert.equal(gates.size, 18);
+  assert.equal(SYSTEM_CONNECTIONS.length, 18);
+  assert.equal(gates.size, 36);
   for (const [star, belt] of Object.entries(homes)) {
     const exits = (from) => [...gates.values()].filter((gate) => gate.from === from).map(({ to }) => to);
     assert.deepEqual(exits(star), [belt]);
-    const neighboringBelts = Object.values(homes).filter((id) => id !== belt);
-    assert.deepEqual(new Set(exits(belt)), new Set([star, ...neighboringBelts, "deep-field"]));
-    assert.deepEqual(systemRoute(belt, "deep-field"), [belt, "deep-field"]);
-    assert.deepEqual(systemRoute("deep-field", belt), ["deep-field", belt]);
-    assert.deepEqual(systemRoute(star, "deep-field"), [star, belt, "deep-field"]);
-    for (const [neighbor, neighborBelt] of Object.entries(homes)) {
-      if (neighbor !== star) assert.deepEqual(systemRoute(star, neighbor), [star, belt, neighborBelt, neighbor]);
-    }
+    const { inner, outer, neighbor } = FRONTIERS[star];
+    assert.deepEqual(new Set(exits(belt)), new Set([star, inner, outer]));
+    assert.deepEqual(new Set(exits(outer)), new Set([belt, inner, FRONTIERS[neighbor].inner]));
+    assert.ok(exits(inner).includes(outer));
+    assert.deepEqual(systemRoute(star, "deep-field"), [star, belt, inner, "deep-field"]);
+    assert.deepEqual(systemRoute("deep-field", belt), ["deep-field", inner, belt]);
+    assert.deepEqual(systemRoute(star, neighbor),
+      [star, belt, outer, FRONTIERS[neighbor].inner, homes[neighbor], neighbor]);
   }
   for (const origin of systems) {
     const localGates = [...gates.values()].filter(({ from }) => from === origin.id);
@@ -63,7 +63,7 @@ test("each star links to its own belt, and each belt links to its neighbors and 
       }
     }
   }
-  assert.deepEqual(systemRoute("frost-belt", "belt"), ["frost-belt", "belt"]);
+  assert.deepEqual(systemRoute("frost-belt", "belt"), ["frost-belt", "drift", "halo", "belt"]);
   const dock = pirateStationPosition(WORLD_SIZE);
   const nearest = [...systems].sort((a, b) => Math.hypot(a.x - dock.x, a.y - dock.y) - Math.hypot(b.x - dock.x, b.y - dock.y))[0];
   assert.equal(nearest.id, "quiet-harbor");

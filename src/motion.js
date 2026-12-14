@@ -1,32 +1,48 @@
 const snapshots = new WeakMap();
 export const MOTION_BUFFER_MS = 85;
 
+// A bounded ring keeps the network history allocation-free after warmup.
+const CAPACITY = 16;
 export function sampleMotion(sprite, state, time, reset = false) {
-  const sample = { time, x: state.x, y: state.y, heading: state.heading };
-  const history = snapshots.get(sprite);
-  const last = history?.at(-1);
-  if (reset || !last || time < last.time) {
-    snapshots.set(sprite, [sample]);
-    sprite.x = sample.x;
-    sprite.y = sample.y;
-    if (sample.heading !== undefined) sprite.heading = sample.heading;
-  } else if (time === last.time) {
-    history[history.length - 1] = sample;
-  } else {
-    history.push(sample);
-    if (history.length > 16) history.shift();
+  let history = snapshots.get(sprite);
+  if (!history) {
+    history = { head: 0, length: 0, samples: new Array(CAPACITY) };
+    snapshots.set(sprite, history);
   }
-  sprite.targetX = sample.x;
-  sprite.targetY = sample.y;
-  if (sample.heading !== undefined) sprite.targetHeading = sample.heading;
+  const { samples, head, length } = history;
+  const last = samples[(head + length - 1) % CAPACITY];
+  let slot;
+  if (reset || !length || time < last.time) {
+    history.head = slot = 0;
+    history.length = 1;
+    sprite.x = state.x;
+    sprite.y = state.y;
+    if (state.heading !== undefined) sprite.heading = state.heading;
+  } else if (time === last.time) {
+    slot = (head + length - 1) % CAPACITY;
+  } else {
+    slot = (head + length) % CAPACITY;
+    if (length === CAPACITY) history.head = (head + 1) % CAPACITY;
+    else history.length++;
+  }
+  const sample = samples[slot] ??= {};
+  sample.time = time;
+  sprite.targetX = sample.x = state.x;
+  sprite.targetY = sample.y = state.y;
+  sample.heading = state.heading;
+  if (state.heading !== undefined) sprite.targetHeading = state.heading;
 }
 
 export function interpolateMotion(sprite, time) {
   const history = snapshots.get(sprite);
   if (!history?.length) return false;
-  while (history.length > 2 && history[1].time <= time) history.shift();
-  const from = history[0];
-  const to = history[1] ?? from;
+  const { samples } = history;
+  while (history.length > 2 && samples[(history.head + 1) % CAPACITY].time <= time) {
+    history.head = (history.head + 1) % CAPACITY;
+    history.length--;
+  }
+  const from = samples[history.head];
+  const to = history.length > 1 ? samples[(history.head + 1) % CAPACITY] : from;
   const t = to.time > from.time ? Math.max(0, Math.min(1, (time - from.time) / (to.time - from.time))) : 0;
   const x = from.x + (to.x - from.x) * t;
   const y = from.y + (to.y - from.y) * t;

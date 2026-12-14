@@ -93,16 +93,23 @@ export function createAsteroidNavigator(asteroids) {
       const radius = rock.clearance * vertexScale;
       return { x: rock.x + radius * Math.cos(angle), y: rock.y + radius * Math.sin(angle) };
     })).filter((point) => rocks.every((rock) => (point.x - rock.x) ** 2 + (point.y - rock.y) ** 2 >= rock.clearanceSquared));
-    edges = nodes.map(() => []);
-    for (const [index, point] of nodes.entries()) {
-      for (let neighbor = index + 1; neighbor < nodes.length; neighbor++) {
-        const next = nodes[neighbor];
-        if (!segmentClear(point, next, rocks)) continue;
-        const distance = Math.hypot(next.x - point.x, next.y - point.y);
-        edges[index].push([neighbor, distance]);
-        edges[neighbor].push([index, distance]);
-      }
+    edges = new Array(nodes.length);
+  }
+
+  // Destroying or respawning a rock invalidates the field's graph. Only compute
+  // visibility for nodes A* actually visits, then reuse it on subsequent trips.
+  function neighbors(index) {
+    if (edges[index]) return edges[index];
+    const visible = [];
+    for (let neighbor = 0; neighbor < nodes.length; neighbor++) {
+      if (neighbor === index) continue;
+      const point = nodes[Math.min(index, neighbor)];
+      const next = nodes[Math.max(index, neighbor)];
+      if (!segmentClear(point, next, rocks)) continue;
+      visible.push([neighbor, Math.hypot(next.x - point.x, next.y - point.y)]);
     }
+    edges[index] = visible;
+    return visible;
   }
 
   function findPath(start, goal) {
@@ -137,7 +144,7 @@ export function createAsteroidNavigator(asteroids) {
         return path.reverse();
       }
       visited[nearest] = 1;
-      for (const [neighbor, length] of edges[nearest]) {
+      for (const [neighbor, length] of neighbors(nearest)) {
         const distance = distances[nearest] + length;
         if (distance >= distances[neighbor]) continue;
         distances[neighbor] = distance;

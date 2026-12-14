@@ -72,8 +72,34 @@ export class PirateFleet {
     return bestId;
   }
 
+  raidConvoy(room, now, safeZones) {
+    this.nextRaid ??= now + 180_000;
+    if (now < this.nextRaid) return;
+    this.nextRaid = now + 5000;
+    const raider = this.pilots.get(PIRATE_PREFIX + "2");
+    if (!raider.guardsHarbor || raider.mode !== "patrol" || !raider.ship.hp || raider.ship.landing) return;
+    const convoy = [...room.traders.pilots.values()].find(({ cargo, ship }) =>
+      cargo && this.canAttack(ship, ship, safeZones) && safeZones.every(point => distance(ship, point) > 950) &&
+      room.clients.some(client => {
+        const pilot = room.state.players.get(client.sessionId);
+        return canInterceptShip(pilot) && distance(pilot, ship) < 4000;
+      }));
+    if (!convoy) return;
+    this.nextRaid = now + 240_000;
+    const base = offset(convoy.ship, convoy.ship.heading - Math.PI / 2, 550);
+    Object.assign(raider.ship, base, { attackTarget: "", heading: convoy.ship.heading + Math.PI });
+    Object.assign(raider, { guardsHarbor: false, patrolCenter: () => base, nextScanAt: now, raidUntil: now + 45_000 });
+    for (const client of room.clients) {
+      const pilot = room.state.players.get(client.sessionId);
+      if (pilot && distance(pilot, base) < 5000) {
+        client.send("security:notice", `Сигнал бедствия · ${convoy.ship.nickname} просит защиты от пиратов.`);
+      }
+    }
+  }
+
   update(room, seconds, now, previousPositions) {
-    const safeZones = [room.planet, room.desertPlanet, room.dockPosition("freight-station"), HARBOR, ...GATES];
+    const safeZones = [room.planet, room.desertPlanet, room.dockPosition("freight-station"), ...(room.remotePlanets?.values() ?? []), HARBOR, ...GATES];
+    this.raidConvoy(room, now, safeZones);
     const intruders = [];
     for (const [id, ship] of room.state.players) {
       if (ship.faction !== PIRATE_FACTION && canInterceptShip(ship) && this.sectorAt(ship) === HARBOR_SECTOR) {
@@ -85,6 +111,11 @@ export class PirateFleet {
       if (!ship.hp || ship.landing === "launching") continue;
       if (ship.landing === "landed") {
         if (now >= pilot.launchAt) room.launchShip(ship, now);
+        continue;
+      }
+      if (pilot.raidUntil && now >= pilot.raidUntil) {
+        pilot.raidUntil = undefined;
+        this.respawn(id, room, now);
         continue;
       }
       const base = pilot.patrolCenter(room);
@@ -190,7 +221,7 @@ export class PirateFleet {
       landing: "landed", dockTarget: PIRATE_STATION_ID, attackTarget: "", hp: ship.maxHp, shield: ship.maxShield,
     });
     Object.assign(pilot, {
-      mode: "redeploy", guardsHarbor: true, launchAt: now + RELAUNCH_DELAY_MS,
+      mode: "redeploy", guardsHarbor: true, raidUntil: undefined, launchAt: now + RELAUNCH_DELAY_MS,
       attackerId: undefined, repairAt: undefined, chaseUntil: undefined,
     });
   }

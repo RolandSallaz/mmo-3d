@@ -1,5 +1,5 @@
 import { createToolbarFold } from "./toolbar-fold.js";
-import { HOME_BELTS, SYSTEM_CONNECTIONS, systemRoute } from "../shared/world.js";
+import { DEEP_RIFT_ID, FRONTIERS, HOME_BELTS, SYSTEM_CONNECTIONS, systemRoute } from "../shared/world.js";
 
 import { enableHudDrag, HUD_MARGIN as EDGE, positionHudWindow } from "./hud-window.js";
 const MIN_WIDTH = 156;
@@ -404,7 +404,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
       const currentName = markers.find(({ id }) => id === view.currentId)?.name ?? "—";
       if (galaxyCurrent.textContent !== currentName) galaxyCurrent.textContent = currentName;
       const jumps = view.route.length - 1;
-      const routeText = jumps > 0 ? `${jumps} ${jumps === 1 ? "прыжок" : "прыжка"} · ${view.route.map(({ name }) => name).join(" → ")}` : "";
+      const routeText = jumps > 0 ? `${jumps} ${jumps === 1 ? "прыжок" : jumps < 5 ? "прыжка" : "прыжков"} · ${view.route.map(({ name }) => name).join(" → ")}` : "";
       galaxyRoute.hidden = !routeText;
       if (galaxyRoute.textContent !== routeText) galaxyRoute.textContent = routeText;
     },
@@ -478,6 +478,23 @@ function drawJumpArrow(context, start, end) {
   context.fill();
 }
 
+// Schematic coordinates only. Flight times and gate bearings use world coordinates.
+const chart = new Map([
+  [DEEP_RIFT_ID, { x: 0, y: 0, side: "above" }],
+  ["quiet-harbor", { x: .365, y: -.38, side: "below" }],
+]);
+for (const [home, angle] of [["lumena", -90], ["nival", 150], ["saffron", 30]]) {
+  const { inner, outer } = FRONTIERS[home];
+  function place(id, radius, degrees, side) {
+    const a = degrees * Math.PI / 180;
+    chart.set(id, { x: radius * Math.cos(a), y: radius * Math.sin(a), home, side });
+  }
+  place(home, .418, angle, home === "lumena" ? "above" : "below");
+  place(HOME_BELTS[home], .29, angle, home === "lumena" ? "left" : home === "nival" ? "northWest" : "northEast");
+  place(inner, .145, angle, home === "lumena" ? "upperRight" : home === "nival" ? "southEast" : "southWest");
+  place(outer, .325, angle + 60, home === "saffron" ? "below" : "above");
+}
+
 export function drawGalaxyMap(context, size, systems, { range, offset, currentId, destinationId }) {
   const centerX = size * (.5 + offset.x);
   const centerY = size * (.5 + offset.y);
@@ -504,28 +521,29 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
   }
   drawGrid(context, size, extent / 7, centerX, centerY);
 
-  const columns = systems.map(({ mapX }) => mapX);
-  const rows = systems.map(({ mapY }) => mapY);
-  const minX = Math.min(...columns);
-  const minY = Math.min(...rows);
-  const width = Math.max(...columns) - minX;
-  const height = Math.max(...rows) - minY;
-  const padding = Math.min(54, size * .16);
-  const scale = (size - 2 * padding) / Math.max(width, height) / range;
-  const positions = new Map(systems.map(({ id, mapX, mapY }) => [id, {
-    x: centerX + (mapX - minX - width / 2) * scale,
-    y: centerY + (mapY - minY - height / 2) * scale,
-  }]));
+  const positions = new Map(systems.map(({ id, mapX, mapY }) => {
+    const point = chart.get(id) ?? { x: mapX, y: mapY };
+    return [id, { x: centerX + point.x * extent, y: centerY + point.y * extent }];
+  }));
   const names = new Map(systems.map(({ id, label }) => [id, label]));
   const colors = new Map(systems.map(({ id, color }) => [id, color]));
-  const homeByBelt = new Map(Object.entries(HOME_BELTS).map(([star, belt]) => [belt, star]));
-  for (const [belt, star] of homeByBelt) colors.set(belt, colors.get(star));
+  for (const [home, belt] of Object.entries(HOME_BELTS)) colors.set(belt, colors.get(home));
+  context.save();
+  context.strokeStyle = "#88bed921";
+  context.lineWidth = 1;
+  for (const radius of [.145, .29, .418]) {
+    context.beginPath();
+    context.arc(centerX, centerY, radius * extent, 0, Math.PI * 2);
+    context.stroke();
+  }
+  context.restore();
   context.save();
   for (const [from, to] of SYSTEM_CONNECTIONS) {
     const start = positions.get(from);
     const end = positions.get(to);
-    const home = HOME_BELTS[from] === to;
-    context.strokeStyle = home ? `${colors.get(from)}bb` : "#a7beda75";
+    const branch = chart.get(from)?.home;
+    const home = branch && branch === chart.get(to)?.home;
+    context.strokeStyle = home ? `${colors.get(branch)}aa` : "#a7beda75";
     context.lineWidth = home ? 1.8 : 1.3;
     context.setLineDash(home ? [] : [4, 5]);
     context.beginPath();
@@ -556,20 +574,44 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     }
     context.restore();
   }
-  context.font = `650 ${size < 240 ? 10 : 12}px system-ui`;
+  context.font = `600 ${clamp(Math.round(size / 43), 10, 12)}px system-ui`;
   context.textAlign = "center";
+  const captions = [];
+  const points = [...positions.values()];
+  function caption(x, y, width, preferred) {
+    const dx = width / 2 + 16;
+    const offsets = {
+      upperRight: [dx - 5, -23], northWest: [-width * .38, -23], northEast: [width * .38, -23],
+      southWest: [-width * .25, 23], southEast: [width * .25, 23],
+      above: [0, -23], below: [0, 23], left: [-dx, 0], right: [dx, 0],
+    };
+    for (const side of new Set([preferred, "above", "below", "left", "right"])) {
+      const [ox, oy] = offsets[side] ?? offsets.above;
+      const cx = clamp(x + ox, width / 2 + 4, size - width / 2 - 4);
+      const cy = clamp(y + oy, 13, size - 13);
+      if (captions.some(box => Math.abs(cx - box.cx) < (width + box.width) / 2 + 3 && Math.abs(cy - box.cy) < 21)) continue;
+      if (points.some(p => Math.hypot(Math.max(0, Math.abs(cx - p.x) - width / 2),
+        Math.max(0, Math.abs(cy - p.y) - 9)) < 13)) continue;
+      captions.push({ cx, cy, width });
+      return { captionWidth: width, captionX: cx, captionY: cy + 4 };
+    }
+    return { captionWidth: 0 };
+  }
   const markers = systems.map(({ id, label, fieldId, kind }) => {
     const { x, y } = positions.get(id);
     const current = id === currentId;
     const destination = !current && id === destinationId;
     const color = colors.get(id);
-    const paired = positions.get(fieldId ? homeByBelt.get(id) : HOME_BELTS[id]);
+    const side = id === "lumena" && y < 36 ? "right" : chart.get(id)?.side;
     const visible = x >= 0 && x <= size && y >= 0 && y <= size;
-    const captionWidth = visible ? context.measureText(label).width + 14 : 0;
-    const captionX = clamp(x, captionWidth / 2 + 4, size - captionWidth / 2 - 4);
-    const captionY = clamp(y + (paired && y >= paired.y ? 23 : -15), 16, size - 8);
     if (!visible) return { x, y, radius: 14, id, name: label, current, label };
 
+    const { captionWidth, captionX, captionY } = caption(x, y, context.measureText(label).width + 14, side);
+    const halo = context.createRadialGradient(x, y, 0, x, y, 29);
+    halo.addColorStop(0, color + "66");
+    halo.addColorStop(1, color + "00");
+    context.fillStyle = halo;
+    context.fillRect(x - 29, y - 29, 58, 58);
     context.strokeStyle = color;
     context.lineWidth = 1.5;
     context.beginPath();
@@ -602,6 +644,7 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     context.beginPath();
     context.arc(x, y, fieldId ? 2 : 3.2, 0, 2 * Math.PI);
     context.fill();
+    if (!captionWidth) return { x, y, radius: 14, id, name: label, current, label };
     context.beginPath();
     context.roundRect(captionX - captionWidth / 2, captionY - 13, captionWidth, 18, 4);
     context.fillStyle = "#0b1525ec";

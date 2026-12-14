@@ -27,7 +27,7 @@ export class TraderFleet {
         }));
       }
     }
-    const names = ["Вега", "Тихо", "Мира", "Рей", "Сона", "Касс"];
+    const names = ["Вега", "Тихо", "Мира", "Рей", "Сона", "Касс", "Лира", "Орби", "Нова"];
     names.forEach((nickname, index) => {
       const port = tradingPorts[index % tradingPorts.length];
       const id = `npc:trader:${index}`;

@@ -1,3 +1,4 @@
+import { factionOf } from "../shared/factions.js";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, ITEMS,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, hasMountedLaser,
@@ -9,58 +10,59 @@ import { itemIcon, courierReward } from "./inventory.js";
 import { createToolbarFold } from "./toolbar-fold.js";
 import { enableHudDrag, enableHudResize, HUD_MARGIN, positionHudWindow } from "./hud-window.js";
 
-const STATION = FIRST_DELIVERY.finish;
-const ARID = "arid";
-const FAR_FIELD = "frontier:field";
 const locationName = (id) => DELIVERY_PORTS[id].name;
-const targetName = (id) => id === FAR_FIELD ? "Дальний пояс" : locationName(id);
 const formatNumber = new Intl.NumberFormat("ru-RU");
-const QUESTS = {
-  firstDelivery: {
-    title: "Первая доставка",
-    description: "Заберите контейнер, взлетите с Люмены и сдайте груз на грузовой станции. За доставку вы получите двигатель.",
-    ...FIRST_DELIVERY,
-    item: DELIVERY_REWARD_ENGINE,
-    acceptMessage: "quest:accept",
-    submitMessage: "quest:deliver",
-    submitLabel: "Сдать груз",
-  },
-  aridFlight: {
-    title: "Курс на Арид",
-    description: "На грузовой станции установите двигатель и отправляйтесь на Арид. В космопорту вам выдадут лазер.",
-    item: ARID_REWARD_WEAPON,
-    start: STATION,
-    finish: ARID,
-    requires: "firstDelivery",
-    acceptMessage: "quest:arid:accept",
-    submitMessage: "quest:arid:complete",
-    submitLabel: "Получить лазер",
-  },
-  weaponFitment: {
-    title: "Испытание лазера",
-    description: "Установите лазер в ангаре Арида. Пройдите через космические врата в Дальний пояс, уничтожьте астероид в метеоритном поле и вернитесь на Арид за наградой.",
-    credits: WEAPON_FITMENT_REWARD,
-    start: ARID,
-    finish: ARID,
-    requires: "aridFlight",
-    acceptMessage: "quest:fitment:accept",
-    submitMessage: "quest:fitment:complete",
-    submitLabel: "Получить награду",
-  },
-  materialsQuest: {
-    title: "Испытание для «Стрижа»",
-    description: "Уничтожьте один астероид и двух Ноктилов в Дальнем поясе, затем вернитесь на Арид. Награда — корабль «Стриж С‑2» в ангаре.",
-    start: ARID,
-    finish: ARID,
-    requires: "weaponFitment",
-    item: courierReward.id,
-    acceptMessage: "quest:materials:accept",
-    submitMessage: "quest:materials:complete",
-    submitLabel: "Получить корабль",
-  },
-};
+function story({ home, station, second, destination, belt }) {
+  return {
+    firstDelivery: {
+      title: "Первая доставка",
+      description: "Заберите контейнер и доставьте его на орбитальную торговую станцию. Награда — двигатель.",
+      ...FIRST_DELIVERY, start: home, finish: station,
+      item: DELIVERY_REWARD_ENGINE,
+      acceptMessage: "quest:accept",
+      submitMessage: "quest:deliver",
+      submitLabel: "Сдать груз",
+    },
+    aridFlight: {
+      title: `Курс на ${destination}`,
+      description: `Установите двигатель и отправляйтесь на планету ${destination}. В космопорту вам выдадут лазер.`,
+      item: ARID_REWARD_WEAPON,
+      start: station,
+      finish: second,
+      requires: "firstDelivery",
+      acceptMessage: "quest:arid:accept",
+      submitMessage: "quest:arid:complete",
+      submitLabel: "Получить лазер",
+    },
+    weaponFitment: {
+      title: "Испытание лазера",
+      description: `Установите лазер. Через врата отправляйтесь в сектор «${belt}», уничтожьте астероид и вернитесь на планету ${destination}.`,
+      credits: WEAPON_FITMENT_REWARD,
+      start: second,
+      finish: second,
+      requires: "aridFlight",
+      acceptMessage: "quest:fitment:accept",
+      submitMessage: "quest:fitment:complete",
+      submitLabel: "Получить награду",
+    },
+    materialsQuest: {
+      title: "Испытание для «Стрижа»",
+      description: `Уничтожьте астероид и двух Ноктилов в секторе «${belt}». Вернитесь на планету ${destination} за кораблём «Стриж С‑2».`,
+      start: second,
+      finish: second,
+      requires: "weaponFitment",
+      item: courierReward.id,
+      acceptMessage: "quest:materials:accept",
+      submitMessage: "quest:materials:complete",
+      submitLabel: "Получить корабль",
+    },
+  };
+}
 
 export function setupQuests(send, inspectItem, { showTarget, targetChanged, showNotice }) {
+  let originFaction = factionOf();
+  let QUESTS = story(originFaction);
+  const targetName = id => id === originFaction.field ? originFaction.belt : locationName(id);
   const accept = document.querySelector("#delivery-accept");
   const submit = document.querySelector("#delivery-submit");
   const cancel = document.querySelector("#delivery-cancel");
@@ -233,26 +235,26 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
       const equipped = Boolean(snapshot.equipment.engine || snapshot.aridWeaponReplacement);
       return [
         ...(snapshot.aridWeaponReplacement ? [] : [{ label: "Установить двигатель в ангаре", done: equipped }]),
-        { label: "Сесть на планету", done: equipped && location === ARID, target: ARID },
-        { label: "Забрать лазер в космопорту", target: ARID },
+        { label: "Сесть на планету", done: equipped && location === originFaction.second, target: originFaction.second },
+        { label: "Забрать лазер в космопорту", target: originFaction.second },
       ];
     }
     if (id === "materialsQuest") {
       const noctils = Math.min(snapshot.materialsQuestNoctils ?? 0, QUEST_NOCTIL_COUNT);
       return [
-        { label: "Уничтожить астероид", done: snapshot.materialsQuestAsteroidDestroyed, target: FAR_FIELD },
-        { label: `Уничтожить Ноктилов · ${noctils}/${QUEST_NOCTIL_COUNT}`, done: noctils === QUEST_NOCTIL_COUNT, target: FAR_FIELD },
-        { label: "Вернуться за кораблём", done: strizhObjectivesComplete(snapshot) && location === ARID, target: ARID },
-        { label: "Получить корабль в космопорту", target: ARID },
+        { label: "Уничтожить астероид", done: snapshot.materialsQuestAsteroidDestroyed, target: originFaction.field },
+        { label: `Уничтожить Ноктилов · ${noctils}/${QUEST_NOCTIL_COUNT}`, done: noctils === QUEST_NOCTIL_COUNT, target: originFaction.field },
+        { label: "Вернуться за кораблём", done: strizhObjectivesComplete(snapshot) && location === originFaction.second, target: originFaction.second },
+        { label: "Получить корабль в космопорту", target: originFaction.second },
       ];
     }
     const equipped = hasMountedLaser(snapshot);
     const destroyed = snapshot.weaponFitmentAsteroidDestroyed;
     return [
       { label: "Установить лазер в ангаре", done: equipped },
-      { label: "Уничтожить астероид", done: destroyed, target: FAR_FIELD },
-      { label: "Вернуться за наградой", done: equipped && destroyed && location === ARID, target: ARID },
-      { label: "Получить награду в космопорту", target: ARID },
+      { label: "Уничтожить астероид", done: destroyed, target: originFaction.field },
+      { label: "Вернуться за наградой", done: equipped && destroyed && location === originFaction.second, target: originFaction.second },
+      { label: "Получить награду в космопорту", target: originFaction.second },
     ];
   }
 
@@ -445,6 +447,13 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
       failure?.id !== previous.id;
     const newActive = newContract ? `delivery:${contract.id}` :
       Object.keys(QUESTS).find(id => next?.[id] === "accepted" && snapshot?.[id] !== "accepted");
+    if (next && (!snapshot || next.faction !== snapshot.faction)) {
+      originFaction = factionOf(next);
+      QUESTS = story(originFaction);
+      buttons.get("aridFlight").querySelector("strong").textContent = QUESTS.aridFlight.title;
+      trackerEntries.get("aridFlight").button.firstChild.textContent = QUESTS.aridFlight.title;
+      trackerEntries.get("aridFlight").steps.setAttribute("aria-label", QUESTS.aridFlight.title);
+    }
     snapshot = next;
     syncDeliveryEntries();
     if (newActive && stateFor(newActive) === "accepted") {

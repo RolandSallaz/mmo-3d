@@ -1,7 +1,9 @@
+import { setupWorkshop } from "./workshop.js";
+import { catalogPrice } from "../shared/workshop.js";
 import { ITEMS, REPAIR_DROID } from "../shared/inventory.js";
 import { ENGINE_MODELS, MISSILE_MODELS } from "../shared/equipment.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
-import { ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
+import { bestResale, ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 import { itemIcon } from "./inventory.js";
 
 const CATALOG = ["starterLaser", "pulse", "ion", ...Object.keys(MISSILE_MODELS),
@@ -72,6 +74,8 @@ export function setupPlanetMarket(requestInventory, trade) {
   const hint = document.querySelector("#ore-order-hint");
   const tradeStatus = document.querySelector("#ore-trade-status");
   const comparison = document.querySelector("#ore-comparison-quotes");
+  const routeHint = document.querySelector("#ore-route-hint");
+  const workshopButton = document.querySelector("#planet-workshop");
   let quotes = new Map();
   let quoteSignature;
   let port;
@@ -85,6 +89,17 @@ export function setupPlanetMarket(requestInventory, trade) {
   let side = "buy";
   let orderTotal;
   let category = "all";
+
+  let workshopResult;
+  const workshop = setupWorkshop((side, item, total, result) => {
+    if (!port || !inventory || pending) return;
+    pending = "workshop";
+    workshopResult = result;
+    workshop.feedback("Выполняем заказ…");
+    updatePurchases();
+    updateOrder();
+    trade({ item, side, quantity: 1, total, revision: inventory.revision });
+  });
 
   const ownedOre = (item) => (inventory?.cargo.filter(entry => entry === item).length ?? 0) +
     (inventory?.cargoExtras?.[item] ?? 0);
@@ -118,6 +133,10 @@ export function setupPlanetMarket(requestInventory, trade) {
     if (valid) slider.value = units;
     const buying = side === "buy";
     orderTotal = valid ? oreOrderTotal(port, selected, quote.stock, side, units) : undefined;
+    const route = valid && buying && bestResale(quotes, port, selected, units);
+    routeHint.textContent = route
+      ? `Перепродажа ${units} ед. · ${DELIVERY_PORTS[route.port].name} · +${route.profit} кр. по текущим ценам`
+      : "";
     orderBuy.setAttribute("aria-pressed", String(buying));
     orderSell.setAttribute("aria-pressed", String(!buying));
     orderBuy.disabled = orderSell.disabled = Boolean(pending);
@@ -242,6 +261,7 @@ export function setupPlanetMarket(requestInventory, trade) {
   }
 
   function updatePurchases() {
+    workshop.update(inventory, !port || Boolean(pending));
     for (const { button, availability, price } of purchaseButtons) {
       const reason = purchaseBlock(price);
       button.disabled = Boolean(reason || pending);
@@ -298,21 +318,22 @@ export function setupPlanetMarket(requestInventory, trade) {
       availability.className = "market-item-availability";
       action.append(availability);
       if (forSale(id)) {
+        const price = catalogPrice(inventory, id);
         const purchase = document.createElement("button");
         purchase.type = "button";
         purchase.className = "console-action market-buy-button";
-        purchase.textContent = `Купить · ${item.price} кр.`;
+        purchase.textContent = `Купить · ${price} кр.`;
         const purchaseName = id === REPAIR_DROID ? "дроида-ремонтника" : item.name;
-        purchase.setAttribute("aria-label", `Купить ${purchaseName} за ${item.price} кредитов`);
+        purchase.setAttribute("aria-label", `Купить ${purchaseName} за ${price} кредитов`);
         purchase.addEventListener("click", () => {
-          if (pending || purchaseBlock(item.price)) return;
+          if (pending || purchaseBlock(price)) return;
           pending = "equipment";
           status.textContent = "Проводим сделку…";
           updatePurchases();
           updateOrder();
-          trade({ item: id, side: "buy", quantity: 1, total: item.price, revision: inventory.revision });
+          trade({ item: id, side: "buy", quantity: 1, total: price, revision: inventory.revision });
         });
-        purchaseButtons.push({ button: purchase, availability, price: item.price });
+        purchaseButtons.push({ button: purchase, availability, price });
         action.append(purchase);
       } else availability.textContent = "Нет в продаже";
       row.append(action);
@@ -339,7 +360,10 @@ export function setupPlanetMarket(requestInventory, trade) {
     buy.setAttribute("aria-pressed", String(mode === "buy"));
     sell.setAttribute("aria-pressed", String(mode === "sell"));
     oreMarket.hidden = mode !== "ore";
-    goods.hidden = mode === "ore";
+    workshopButton.setAttribute("aria-pressed", String(mode === "workshop"));
+    workshop.show(mode === "workshop");
+    goods.hidden = mode === "ore" || mode === "workshop";
+    document.querySelector("#planet-market").scrollTop = 0;
     goods.dataset.mode = mode;
     goods.scrollTop = 0;
     purchaseButtons.length = 0;
@@ -349,6 +373,9 @@ export function setupPlanetMarket(requestInventory, trade) {
     catalogEmpty.hidden = true;
     if (mode === "buy") {
       showCatalog();
+    } else if (mode === "workshop") {
+      updatePurchases();
+      if (!inventory) requestInventory();
     } else if (mode === "sell") {
       status.textContent = "Загружаем грузовой отсек…";
       requestInventory();
@@ -367,6 +394,7 @@ export function setupPlanetMarket(requestInventory, trade) {
   ore.addEventListener("click", () => show("ore"));
   buy.addEventListener("click", () => show("buy"));
   sell.addEventListener("click", () => show("sell"));
+  workshopButton.addEventListener("click", () => show("workshop"));
   show("ore");
 
   return {
@@ -399,21 +427,27 @@ export function setupPlanetMarket(requestInventory, trade) {
       updateOrder(true);
     },
     tradeResult(error) {
-      const feedback = pending === "equipment" ? status : tradeStatus;
+      if (pending === "workshop") workshop.feedback(error ?? workshopResult);
+      else {
+        const feedback = pending === "equipment" ? status : tradeStatus;
+        feedback.textContent = error ?? "Сделка проведена.";
+      }
       pending = undefined;
-      feedback.textContent = error ?? "Сделка проведена.";
       updateOrder(true);
       updatePurchases();
     },
     reset() {
       pending = undefined;
       inventory = undefined;
+      workshop.feedback("");
       this.setEquipmentAvailability(false, false);
       this.updateQuotes(undefined);
       updatePurchases();
     },
     update(snapshot) {
+      const discountChanged = inventory?.skills?.merchant !== snapshot.skills?.merchant;
       inventory = snapshot;
+      if (mode === "buy" && discountChanged) showCatalog();
       updatePurchases();
       if (!exchange.hidden) {
         renderOreTable();
@@ -433,6 +467,7 @@ export function setupPlanetMarket(requestInventory, trade) {
     },
     showError(message) {
       if (mode === "sell") status.textContent = message;
+      if (mode === "workshop") workshop.feedback(message);
     },
   };
 }

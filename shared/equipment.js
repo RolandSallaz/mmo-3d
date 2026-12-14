@@ -17,6 +17,10 @@ export const ENGINE_MODELS = Object.fromEntries(ENGINE_TIERS.map(([id, name, spe
 ]));
 
 export const SHIELD_MODELS = {
+  prism: {
+    name: "Призма СФ‑9", icon: "shield", radius: 46, capacity: 90,
+    color: "173, 129, 255", shimmerHues: [255, 305],
+  },
   shield: {
     name: "Аурион СФ‑7",
     icon: "shield",

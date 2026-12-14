@@ -1,0 +1,20 @@
+#menu details, #transfer {
+  color: var(--console-muted);
+  font-size: .82rem;
+  line-height: 1.4;
+}
+#menu summary, #transfer summary { cursor: pointer; }
+#transfer-code, #transfer-output {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: .45rem 0;
+  padding: .6rem;
+  border: 1px solid var(--console-edge);
+  border-radius: var(--console-radius);
+  background: var(--console-panel);
+  color: var(--console-text);
+  font: .85rem monospace;
+}
+#transfer-output[hidden], #transfer-note:empty { display: none; }
+#transfer button { font-size: .85rem; }

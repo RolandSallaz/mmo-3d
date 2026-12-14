@@ -16,7 +16,7 @@ before(async () => {
   game = await startGame();
   browser = await chromium.launch({
     channel: process.env.E2E_BROWSER_CHANNEL || undefined,
-    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    args: ["--disable-accelerated-2d-canvas", "--disable-gpu-compositing", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
 });
 
@@ -40,6 +40,7 @@ async function inBrowser(label, pilot, check, options) {
       });
     }
     await page.goto(game.baseURL);
+    await page.locator("[data-mode=guest]").click();
     await page.getByRole("textbox", { name: "Ник", exact: true }).fill(pilot.nickname);
     await page.getByRole("button", { name: "Начать игру" }).click();
     await check(page);
@@ -76,7 +77,7 @@ test("a new browser player accepts the first quest, sees the container and launc
     await first.getByText("В пути").waitFor();
     await page.getByRole("tab", { name: "Ангар" }).click();
     await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
-    await page.locator("#cargo-grid").getByRole("button", { name: /Груз Люмены/ }).waitFor();
+    await page.locator("#cargo-grid").getByRole("button", { name: /Стартовый груз/ }).waitFor();
     await page.getByRole("button", { name: "Взлететь", exact: true }).click();
     await page.locator("#inventory").waitFor({ state: "hidden" });
     await page.locator("#world").waitFor();
@@ -97,6 +98,7 @@ test("a browser without WebGL 2 stays at the menu with an explanation", { timeou
       };
     });
     await page.goto(game.baseURL);
+    await page.locator("[data-mode=guest]").click();
     await page.getByRole("textbox", { name: "Ник", exact: true }).fill("Без WebGL");
     await page.getByRole("button", { name: "Начать игру", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Для игры нужен WebGL 2.0" }).waitFor();
@@ -106,7 +108,7 @@ test("a browser without WebGL 2 stays at the menu with an explanation", { timeou
   }
 });
 
-test("sound settings are available at the port and in flight, and persist on reload", { timeout: 55_000 }, async () => {
+test("sound and graphics settings are available at the port and in flight, and persist on reload", { timeout: 55_000 }, async () => {
   await inBrowser("sound-settings", { nickname: "Пилот со своим звуком" }, async (page) => {
     const inventory = page.locator("#inventory");
     const openSettings = page.getByRole("button", { name: "Настройки", exact: true });
@@ -114,6 +116,14 @@ test("sound settings are available at the port and in flight, and persist on rel
     await inventory.getByRole("button", { name: "Настройки", exact: true }).click();
     const sliders = ["Общая громкость", "Музыка", "Эффекты"].map((name) => settings.getByRole("slider", { name, exact: true }));
     const enabled = settings.getByRole("checkbox", { name: "Включить звук" });
+    const quality = settings.getByRole("combobox", { name: "Качество" });
+    const metrics = settings.getByRole("checkbox", { name: "FPS и сеть в полёте" });
+    const space = settings.getByRole("checkbox", { name: "Живой космос" });
+    assert.equal(await space.isChecked(), false);
+    await space.check();
+    assert.equal(await quality.inputValue(), "auto");
+    await quality.selectOption("low");
+    await metrics.check();
     assert.equal(await enabled.isChecked(), true);
     assert.deepEqual(await Promise.all(sliders.map((slider) => slider.inputValue())), ["62", "28", "100"]);
     await sliders[0].fill("74");
@@ -127,10 +137,14 @@ test("sound settings are available at the port and in flight, and persist on rel
     await inventory.waitFor({ state: "hidden" });
     await openSettings.click();
     assert.equal(await enabled.isChecked(), false);
+    assert.equal(await quality.inputValue(), "low");
     await settings.getByRole("button", { name: "Готово", exact: true }).click();
 
     await page.reload();
     await openSettings.click();
+    assert.equal(await quality.inputValue(), "low");
+    assert.equal(await metrics.isChecked(), true);
+    assert.equal(await space.isChecked(), true);
     assert.deepEqual(await Promise.all(sliders.map((slider) => slider.inputValue())), ["74", "16", "43"]);
     assert.equal(await enabled.isChecked(), false);
     await enabled.check();
@@ -166,7 +180,7 @@ test("a delivery objective opens the destination map before starting a flight fr
     await waitFor(() => ship()?.landing === "approach" && ship()?.dockTarget === finish, "flight to the destination planet");
     await page.locator("#flight-eta").waitFor();
     await map.getByRole("button", { name: "Галактика" }).click();
-    assert.equal(await map.locator("#galaxy-route").innerText(), "3 прыжка · Люмена → Дальний пояс → Инейный пояс → Ниваль");
+    assert.equal(await map.locator("#galaxy-route").innerText(), "5 прыжков · Люмена → Дальний пояс → Ореол → Дрейф → Инейный пояс → Ниваль");
   });
 });
 
@@ -223,7 +237,7 @@ test("the galaxy map inspects a sector before a local point starts the flight", 
     await chart.click({ position: { x: localMap.width * .74, y: localMap.height * .24 } });
     await eta.waitFor();
     await galaxyTab.click();
-    assert.equal(await map.getByRole("status").innerText(), "3 прыжка · Люмена → Дальний пояс → Инейный пояс → Ниваль");
+    assert.equal(await map.getByRole("status").innerText(), "5 прыжков · Люмена → Дальний пояс → Ореол → Дрейф → Инейный пояс → Ниваль");
 
     await chart.click({ position: sectors.lumena });
     await map.getByText("Карта · Люмена", { exact: true }).waitFor();
@@ -259,7 +273,7 @@ test("a browser player trades ore at a remote port with the balance and cargo pe
     await page.getByText("Сделка проведена.", { exact: true }).waitFor();
     await waitFor(async () => (await owned.innerText()) === "1", "one unit in the hold");
     assert.equal(await page.locator("#inventory-credits").innerText(), String(300 - cost + revenue));
-    assert.equal(await page.locator("#ore-comparison-quotes tr").count(), 6);
+    assert.equal(await page.locator("#ore-comparison-quotes tr").count(), 8);
 
     const { rows: [{ inventory }] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE character_id = $1", [pilot.id]);
     assert.equal(inventory.credits, 300 - cost + revenue);
@@ -329,6 +343,7 @@ test("a browser player buys a repair droid and sees it fly around the ship", { t
 test("a flying droid repairs damage on the server and stops after unequipping", { timeout: 30_000 }, async (t) => {
   const position = { x: WORLD_SIZE / 2 - 22_000, y: WORLD_SIZE / 2 - 10_000, heading: 0 };
   const attackerInventory = createInventory();
+  attackerInventory.faction = "polar";
   attackerInventory.equipment["weapon-nose"] = "starterLaser";
   const victim = await connectPilot(game, await createPilot(game, {
     nickname: "Испытатель ремонта", position,
@@ -375,7 +390,7 @@ test("the first delivery container and balance survive real destruction and resp
     await page.locator("#quest-fine").waitFor({ state: "hidden" });
     assert.equal(await page.locator("#inventory-credits").innerText(), "0");
     await page.getByRole("tab", { name: "Ангар" }).click();
-    await page.locator("#cargo-grid").getByRole("button", { name: /Груз Люмены/ }).waitFor();
+    await page.locator("#cargo-grid").getByRole("button", { name: /Стартовый груз/ }).waitFor();
     const { rows: [saved] } = await game.pool.query("SELECT inventory, revision FROM player_inventory WHERE character_id = $1", [pilot.id]);
     assert.ok(saved.revision > 0, "A death committed an inventory update");
     assert.ok(saved.inventory.cargo.includes(DELIVERY_CARGO));
@@ -427,7 +442,7 @@ test("the game server launches, docks and pays the first delivery after a real f
   assert.equal(repeated.credits, completed.credits);
 });
 
-test("selecting the remote Nival gate plots a flight through both home belts", { timeout: 90_000 }, async (t) => {
+test("selecting the remote Nival gate plots a flight through the frontier sectors", { timeout: 150_000 }, async (t) => {
   const gates = jumpGates(WORLD_SIZE);
   const gate = gates.find(({ id }) => id === "gate:lumena:belt");
   const inventory = createInventory();
@@ -446,8 +461,8 @@ test("selecting the remote Nival gate plots a flight through both home belts", {
   const jumps = [];
   client.room.onMessage("gate:jump", (message) => jumps.push(message));
   client.room.send("gate:approach", "gate:frost-belt:nival");
-  await waitFor(() => jumps.length === 3, "three jumps through the belts to Nival", 80_000);
-  assert.deepEqual(jumps.map(({ sourceId }) => sourceId), [gate.id, "gate:belt:frost-belt", "gate:frost-belt:nival"]);
+  await waitFor(() => jumps.length === 5, "five jumps through the frontiers to Nival", 140_000);
+  assert.deepEqual(jumps.map(({ sourceId }) => sourceId), [gate.id, "gate:belt:halo", "gate:halo:drift", "gate:drift:frost-belt", "gate:frost-belt:nival"]);
   for (const jump of jumps) {
     const source = gates.find(({ id }) => id === jump.sourceId);
     const exit = gates.find(({ id }) => id === source.exitId);
@@ -459,20 +474,23 @@ test("selecting the remote Nival gate plots a flight through both home belts", {
 test("Lumena patrols destroy a raider, and the Black Dock guards defend their own sector", { timeout: 80_000 }, async (t) => {
   const pirateGame = await startGame();
   let observer;
-  let intruder;
+  let intruder, dockObserver;
   t.after(async () => {
-    await Promise.allSettled([observer?.room.leave(), intruder?.room.leave()]);
+    await Promise.allSettled([observer?.room.leave(), intruder?.room.leave(), dockObserver?.room.leave()]);
     await pirateGame.close();
   });
   observer = await connectPilot(pirateGame, await createPilot(pirateGame, { nickname: "Наблюдатель" }));
   const raiderId = "npc:raider:2";
-  const raider = () => observer.room.state?.players?.get(raiderId);
+  const raider = () => (dockObserver ?? observer).room.state?.players?.get(raiderId);
   await waitFor(() => observer.room.state?.players?.get("npc:patrol:0")?.attackTarget === raiderId,
     "the Lumena patrol intercepting the raider");
   assert.equal(raider().faction, PIRATE_FACTION);
   await waitFor(() => raider()?.hp === 0, "the Lumena raider destroyed by the patrol", 25_000);
 
   const base = pirateStationPosition(WORLD_SIZE);
+  dockObserver = await connectPilot(pirateGame, await createPilot(pirateGame, {
+    nickname: "Диспетчер дока", base: PIRATE_STATION_ID,
+  }));
   const docked = await waitFor(() => {
     const ship = raider();
     if (ship?.landing === "landed") return { ...ship };
@@ -493,15 +511,17 @@ test("Lumena patrols destroy a raider, and the Black Dock guards defend their ow
   intruder = await connectPilot(pirateGame, await createPilot(pirateGame, {
     nickname: "Чужак у Чёрного дока", position: { x: base.x, y: base.y + 3000, heading: 0 },
   }));
-  await waitFor(() => observer.room.state.players.get("npc:raider:0")?.attackTarget === intruder.room.sessionId,
+  await waitFor(() => dockObserver.room.state.players.get("npc:raider:0")?.attackTarget === intruder.room.sessionId,
     "the Black Dock guard intercepting an unarmed foreign pilot");
   await waitFor(() => intruder.player?.hp === 0, "the foreign pilot destroyed by the pirates", 25_000);
 });
 
 test("destroying a large asteroid in the Deep Rift scatters multiple loot piles", { timeout: 30_000 }, async (t) => {
-  const observer = await connectPilot(game, await createPilot(game, { nickname: "Геолог" }));
-  t.after(() => observer.room.leave());
   const field = miningSystems(WORLD_SIZE).find(({ rich }) => rich);
+  const observer = await connectPilot(game, await createPilot(game, {
+    nickname: "Геолог", position: { x: field.x + 6000, y: field.y, heading: 0 },
+  }));
+  t.after(() => observer.room.leave());
   const rocks = await waitFor(() => observer.room.state?.meteorites?.size && [...observer.room.state.meteorites], "asteroids loaded");
   const [id, rock] = rocks.filter(([, asteroid]) => Math.hypot(asteroid.x - field.x, asteroid.y - field.y) <= field.radius)
     .sort(([, a], [, b]) => b.x - a.x)[0];
@@ -519,4 +539,94 @@ test("destroying a large asteroid in the Deep Rift scatters multiple loot piles"
   await waitFor(() => !observer.room.state.meteorites.has(id), "the large asteroid destroyed");
   const drops = [...observer.room.state.spaceLoot.values()].filter((loot) => Math.hypot(loot.x - x, loot.y - y) < 55);
   assert.ok(drops.length >= 3 && drops.length <= 5);
+});
+
+test("a pilot creates a corporation and a reserved ore order in port", { timeout: 55_000 }, async () => {
+  const inventory = { ...createInventory(), credits: 40 };
+  const pilot = await createPilot(game, { nickname: "Глава корпорации", inventory });
+  await inBrowser("port-network", pilot, async page => {
+    await page.locator("#port-open").click();
+    const dialog = page.locator("#port-network");
+    await dialog.getByLabel("Сумма за лот, K").fill("25");
+    await dialog.getByRole("button", { name: "Заказать поставку" }).click();
+    await dialog.getByText(/Ваш заказ.*25 K/).waitFor();
+    assert.equal(await page.locator("#inventory-credits").innerText(), "15");
+    await dialog.getByRole("button", { name:"Отменить" }).click();
+    await dialog.getByText("Открытых заказов пока нет.").waitFor();
+    assert.equal(await page.locator("#inventory-credits").innerText(), "40");
+    await dialog.getByRole("button", { name: "Корпорация", exact: true }).click();
+    await dialog.getByLabel("Название").fill("Горизонт");
+    await dialog.getByRole("button", { name: "Создать" }).click();
+    await dialog.getByText(/Горизонт · №/).waitFor();
+    await dialog.getByRole("button", { name: "Закрыть" }).click();
+    await dialog.waitFor({ state:"hidden" });
+  }, { viewport:{ width:844,height:390 } });
+});
+
+test("a registered pilot signs out and returns to Nival by password", { timeout: 60000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(game.baseURL);
+    await page.click("[data-mode=register]");
+    await page.fill("#nickname", "НивальТест");
+    await page.fill("#account-pass", "UI-Test-pass-54");
+    await page.fill("#confirm-pass", "UI-Test-pass-54");
+    await page.check("[value=polar]");
+    await page.click("#join");
+    await page.waitForSelector("#dock-launch");
+    assert.equal(await page.innerText("#inventory-title"), "Иней");
+    await page.click("#dock-tab-quests");
+    assert.equal(await page.innerText("#delivery-destination"), "Торговая станция Нивали");
+    await page.click("#settings-open");
+    assert.match(await page.innerText("#account-info"), /Полярный конкорд/);
+    await page.click("#logout");
+    await page.waitForSelector("#menu");
+    await page.fill("#account-pass", "UI-Test-pass-54");
+    await page.click("#join");
+    await page.waitForSelector("#dock-launch");
+    assert.equal(await page.innerText("#inventory-title"), "Иней");
+  } finally { await page.close(); }
+});
+
+test("live space animates while stationary in all fourteen systems", { timeout: 90000 }, async () => {
+  await inBrowser("live-space", { nickname: "Звездочёт" }, async page => {
+    page.setDefaultTimeout(30000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", msg => { if (msg.text().startsWith("Nebula")) errors.push(msg.text()); });
+    await page.getByRole("button", { name: "Взлететь", exact: true }).click();
+    await page.locator("#inventory").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#settings-space").isChecked(), true);
+    await page.locator("#world").waitFor({ state: "visible" });
+    const animated = await page.evaluate(async () => {
+      const { createLiveSpace, drawTunnel } = await import("/src/live-space.js");
+      const layer = createLiveSpace();
+      const canvas = document.createElement("canvas");
+      const c = canvas.getContext("2d");
+      function render(system, time) {
+        c.clearRect(0, 0, 300, 150);
+        layer(c, 300, 150, 0, 0, time, system, "high");
+        return canvas.toDataURL();
+      }
+      const { drawSkyObject } = await import("/src/sky-objects.js");
+      const { travelSystems, WORLD_SIZE } = await import("/shared/world.js");
+      function object(id, time, low) {
+        c.clearRect(0, 0, 300, 150);
+        drawSkyObject(c, id, 150, 75, .5, time, low);
+        return canvas.toDataURL();
+      }
+      const result = travelSystems(WORLD_SIZE).map(({ id }, i) => {
+        const moving = render(id, i * 20000) !== render(id, i * 20000 + 3000);
+        // Isolate each landmark so moving dust cannot mask a missing or static object.
+        return moving && (id === "lumena" || [true, false].every(low =>
+          object(id, 1, low) !== object(id, 4, low)));
+      });
+      layer(c, 300, 150, 50, 0, 63100, "belt", "ultra");
+      drawTunnel(c, 150, 75, 300, 150, .5);
+      return result;
+    });
+    assert.equal(animated.length, 14);
+    assert.ok(animated.every(Boolean));
+    assert.deepEqual(errors, []);
+  }, { reducedMotion: "no-preference" });
 });

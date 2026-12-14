@@ -1,0 +1,18 @@
+#menu { width:min(100%,26rem); padding:22px; border-radius:14px; margin:clamp(0px,4vh,44px) auto 0; box-shadow:0 24px 70px #0008 }
+#menu h1 { font:600 1.3rem var(--console-type); margin:0 0 .45rem }
+#menu .auth-tabs { display:flex; background:#05121c; padding:4px; border-radius:8px; margin-bottom:5px }
+.auth-tabs button { flex:auto; padding:.7rem .4rem; border:none; background:none; color:var(--console-muted); border-radius:6px; cursor:pointer }
+.auth-tabs button[aria-pressed=true] { background:#20404a; color:var(--console-accent) }
+.auth-tabs button:hover { color:white }
+#menu input[type=password] { font:inherit; width:100%; box-sizing:border-box; padding:.7rem; border:1px solid var(--console-edge); border-radius:5px; background:var(--console-panel); color:inherit }
+#menu :focus-visible { outline:2px solid var(--console-accent); outline-offset:2px }
+#signup:not([hidden]) { display:grid; gap:10px }
+#signup fieldset { display:grid; gap:7px; padding:0; border:0; margin:.4rem 0 }
+#signup legend { padding:0 0 .55rem }
+#signup fieldset label { display:flex; gap:12px; align-items:center; background:#0b1725; padding:.55rem; border:1px solid var(--console-edge); border-left:3px solid var(--tone); border-radius:7px; cursor:pointer; font-size:.82rem; color:var(--console-muted) }
+#signup fieldset label:is(:hover,:has(:checked)) { background:#1b3142; border-color:var(--tone) }
+#signup b { display:block; font-size:.96rem; color:var(--tone); margin-bottom:.2rem }
+#signup input { accent-color:var(--tone) }
+#signup small { color:var(--console-muted) }
+#menu:not([hidden]) + #status { text-align:center; color:var(--console-credit) }
+body:has(#menu:not([hidden])) { overflow:auto }

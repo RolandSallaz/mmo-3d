@@ -79,8 +79,8 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
     return canvas;
   }
 
-  return (context, width, height, x, y, drawStars) => {
-    const region = illustrations.find((entry) => (entry.empty || entry.image.naturalWidth) &&
+  return (context, width, height, x, y, drawStars, live = false) => {
+    const region = illustrations.find((entry) => (live || entry.empty || entry.image.naturalWidth) &&
       Math.hypot(x - entry.x, y - entry.y) < ILLUSTRATION_RADIUS);
     const distance = region ? Math.hypot(x - region.x, y - region.y) : ILLUSTRATION_RADIUS;
     const opacity = smooth(Math.min(1, (ILLUSTRATION_RADIUS - distance) / ILLUSTRATION_FADE));
@@ -100,7 +100,7 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
     if (region && opacity > 0) {
       context.save();
       context.globalAlpha *= opacity;
-      if (region.empty) {
+      if (live || region.empty) {
         context.fillStyle = "#040711";
         context.fillRect(0, 0, width, height);
       } else {
@@ -115,7 +115,7 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
       }
       context.restore();
     }
-    drawStars(context, width, height, x, y, 1 - opacity * (region?.empty ? .23 : .5));
+    drawStars(context, width, height, x, y, 1 - opacity * (live || region?.empty ? .12 : .5));
     if (opacity === 1) return;
 
     context.save();

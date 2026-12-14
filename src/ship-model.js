@@ -1,5 +1,6 @@
+import { batchParts } from "./batch-parts.js";
 import {
-  Box3, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
+  Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
   Scene, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -27,6 +28,13 @@ import { createEngineEffects } from "./engine-effect.js";
 import { createShipWeaponModels } from "./ship-weapons.js";
 import { createPirateStationModel } from "./pirate-station-model.js";
 import { createRepairDroidEffects } from "./repair-droid-effects.js";
+
+const flightUrls = import.meta.glob("./lod/*.glb", { query: "?url", import: "default", eager: true });
+
+// Orthographic projection: zoom and render resolution determine the pixel footprint.
+function detailLevel(pixels) {
+  return pixels < 55 ? 2 : pixels < 140 ? 1 : 0;
+}
 
 function createAsteroidBatches(scene, asteroidScene, units) {
   asteroidScene.updateMatrixWorld(true);
@@ -78,7 +86,7 @@ function createAsteroidBatches(scene, asteroidScene, units) {
     batch.changed = true;
   }
 
-  return (meteors, width, height, ratio, time) => {
+  return (meteors, width, height, ratio, time, nearRadius = 38) => {
     for (const batch of batches) {
       batch.nextCount = 0;
       batch.changed = false;
@@ -86,7 +94,7 @@ function createAsteroidBatches(scene, asteroidScene, units) {
     for (const meteor of meteors) {
       const id = Math.abs(Number(meteor.id)) || 0;
       const variant = variants[id % variants.length];
-      const batch = meteor.radius * ratio >= 38 ? variant.near : variant.far;
+      const batch = meteor.radius * ratio >= nearRadius ? variant.near : variant.far;
       const slot = batch.nextCount++;
       reserve(batch, batch.nextCount);
       pose.position.set((meteor.x - width / 2) * units, 0, (meteor.y - height / 2) * units / CAMERA_ELEVATION_SINE);
@@ -145,7 +153,10 @@ function prepareTentacles(creature) {
       meshes.push({ position, rest, amplitudes, phases });
     });
   });
-  return (time) => {
+  let lastTime = -Infinity;
+  return (time, interval = 0) => {
+    if (time - lastTime < interval - 1) return;
+    lastTime = time;
     const waveClock = time / 430;
     for (const { position, rest, amplitudes, phases } of meshes) {
       for (let i = 0; i < position.count; i++) {
@@ -217,17 +228,16 @@ export async function createShipRenderer(spriteSize, {
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
   const scene = new Scene();
-  const alienModels = [];
-  let matriarchModel;
-  let animateTentacles;
-  let requestedTrainingAlien = false;
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1500);
   camera.position.set(0, cameraHeight * 60, 8 * 60);
   camera.lookAt(0, 0, 0);
   scene.add(new HemisphereLight(0xd7e5ff, 0x34415d, 1.8));
 
+  const sunlight = new DirectionalLight(0xe4efff, 2.4);
+  let litBy;
+  sunlight.position.set(-3, 7, 1);
+  scene.add(sunlight);
   for (const [color, intensity, x, y, z] of [
-    [0xe4efff, 2.4, -3, 7, 1],
     [0xffd6b4, 1.0, 4, 3, -3],
     [0x8abfff, 0.65, 0, 3, 5],
   ]) {
@@ -283,10 +293,31 @@ export async function createShipRenderer(spriteSize, {
     return { load, read };
   }
 
+  function levels(name, original, prepare) {
+    const full = loadOnDemand(original, prepare);
+    const assets = [full, ...[1, 2].map(level =>
+      loadOnDemand(flightUrls[`./lod/${name}-${level}.glb`], prepare, original))];
+    let last;
+    return {
+      load: full.load,
+      read(level) {
+        // Keep the previous mesh visible until the new level is decoded.
+        last = assets[level].read() ?? last;
+        return last;
+      },
+    };
+  }
+
   const civilian = loadOnDemand(modelUrl);
-  const pirate = loadOnDemand(pirateUrl);
-  const security = loadOnDemand(securityUrl);
-  const courier = loadOnDemand(courierUrl);
+  const pirate = levels("pirate-ship", pirateUrl);
+  const security = levels("security-ship", securityUrl);
+  const courier = levels("courier-02", courierUrl);
+  const alienPools = [];
+  const noctils = levels("abyssal-alien", trainingAlienUrl, source => {
+    const pool = { source, animate: prepareTentacles(source), models: [], count: 0 };
+    alienPools.push(pool);
+    return pool;
+  });
   const repairDroid = loadOnDemand(repairDroidUrl, (model) => {
     droidEffects = createRepairDroidEffects(scene, units, engineEffects);
     return model;
@@ -304,11 +335,46 @@ export async function createShipRenderer(spriteSize, {
   let updateAsteroids;
   if (!includeWorldModels) await Promise.all([civilian.load(), courier.load()]);
 
-  function shipSource({ model }) {
+  // Share the scout airframe and its sockets, but cache a separate source per variant.
+  const variants = new Map();
+  function variant(model) {
+    if (variants.has(model)) return variants.get(model);
+    const base = civilian.read();
+    if (!base) return;
+    const frame = new Group();
+    frame.add(base.clone());
+    const freighter = model === "atlasFreighter";
+    const accent = new MeshStandardMaterial({ color: freighter ? 0xf59935 : 0x4abde6, metalness: .36 });
+    const graphite = new MeshStandardMaterial({ color: 0x394659, metalness: .53 });
+    const box = new BoxGeometry();
+    function part(material, x, y, z, width, height, length, yaw = 0) {
+      const mesh = new Mesh(box, material);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(width, height, length);
+      mesh.rotation.y = yaw;
+      frame.add(mesh);
+    }
+    for (const side of [-1, 1]) {
+      if (freighter) {
+        part(graphite, side * 1.08, .28, .02, .87, .77, 2.67);
+        for (const z of [-.84, 0, .84]) part(accent, side * 1.08, .35, z, .91, .82, .67);
+      } else {
+        part(graphite, side * 1.04, .36, -.16, .43, .23, 2.68, side * .51);
+        part(accent, side * 1.04, .49, -.16, .16, .06, 2.61, side * .51);
+        part(accent, side * .71, .62, 1.32, .09, .79, .76, side * .22);
+      }
+    }
+    batchParts(frame);
+    variants.set(model, frame);
+    return frame;
+  }
+
+  function shipSource({ model }, level) {
+    if (model === "falcon" || model === "atlasFreighter") return variant(model);
     if (model === STARTER_HULL) return capsule;
-    if (model === PATROL_HULL) return security.read();
-    if (model === "pirate") return pirate.read();
-    return (model === COURIER_HULL ? courier : civilian).read();
+    if (model === PATROL_HULL) return security.read(level);
+    if (model === "pirate") return pirate.read(level);
+    return model === COURIER_HULL ? courier.read(level) : civilian.read();
   }
 
   function updateAlienModel(model, alien, width, height) {
@@ -323,12 +389,26 @@ export async function createShipRenderer(spriteSize, {
     dirty = true;
   }
 
-  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = []) => {
+  const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = [],
+    quality, star, observer) => {
     if (context.isContextLost()) return null;
+    if (star) {
+      // Keep some overhead light on the hull while the key light follows the nearest star.
+      const dx = star.x - observer.x;
+      const dz = (star.y - observer.y) / CAMERA_ELEVATION_SINE;
+      const scale = 5 / Math.max(1, Math.hypot(dx, dz));
+      if (litBy !== star.id || Math.abs(sunlight.position.x - dx * scale) > .005 ||
+          Math.abs(sunlight.position.z - dz * scale) > .005) {
+        sunlight.position.set(dx * scale, 6, dz * scale);
+        sunlight.color.setHex(star.id === "nival" ? 0xb9dbff : star.id === "saffron" ? 0xffcb93 : 0xfff2df);
+        litBy = star.id;
+        dirty = true;
+      }
+    }
     const droidSource = entries.some(({ droid }) => droid) && repairDroid.read();
     droidEffects?.beginFrame();
     if (includeWorldModels && meteors.length) updateAsteroids ??= asteroids.read();
-    const freight = stations.find(({ id }) => id === "freight-station");
+    const freight = stations.find(({ id }) => id === "freight-station" || id.startsWith("station:"));
     const pirateBase = stations.find(({ id }) => id === PIRATE_STATION_ID);
     if (includeWorldModels && freight) stationData ??= station.read();
     if (includeWorldModels && pirateBase) pirateStationData ??= addStation(createPirateStationModel().group, -.35);
@@ -362,6 +442,7 @@ export async function createShipRenderer(spriteSize, {
       dirty = true;
     }
 
+    const shipLevel = includeWorldModels ? detailLevel(spriteSize * ratio) : 0;
     while (instances.length < entries.length) {
       const group = new Group();
       const attitude = new Group();
@@ -378,7 +459,7 @@ export async function createShipRenderer(spriteSize, {
     for (const [index, instance] of instances.entries()) {
       const { group, attitude, hull, jets, mounts, mounted } = instance;
       const entry = entries[index];
-      const source = entry && shipSource(entry.sprite);
+      const source = entry && shipSource(entry.sprite, shipLevel);
       if (group.visible !== Boolean(source)) {
         group.visible = Boolean(source);
         dirty = true;
@@ -420,8 +501,8 @@ export async function createShipRenderer(spriteSize, {
         instance.source = source;
         dirty = true;
       }
-      const equipped = WEAPON_MOUNTS.map(({ field }) => entry.sprite[field]);
-      for (const [slotIndex, model] of equipped.entries()) {
+      for (let slotIndex = 0; slotIndex < WEAPON_MOUNTS.length; slotIndex++) {
+        const model = entry.sprite[WEAPON_MOUNTS[slotIndex].field];
         const next = Object.hasOwn(weaponModels.weapons, model) ? model : "";
         const mount = mounts[slotIndex];
         let weapon = mount.getObjectByName("weapon");
@@ -475,35 +556,37 @@ export async function createShipRenderer(spriteSize, {
         }
       }
     }
-    if (updateAsteroids?.(meteors, width, height, ratio, time)) dirty = true;
+    if (updateAsteroids?.(meteors, width, height, ratio, time, quality?.nearRadius)) dirty = true;
 
-    if (includeWorldModels && aliens.length && !requestedTrainingAlien) {
-      requestedTrainingAlien = true;
-      loader.loadAsync(trainingAlienUrl).then(({ scene: creature }) => {
-        animateTentacles = prepareTentacles(creature);
-        creature.visible = false;
-        alienModels.push(creature);
-        scene.add(creature);
-        dirty = true;
-        onReady?.();
-      }).catch(console.warn);
+    for (const pool of alienPools) {
+      pool.count = 0;
+      pool.boss = undefined;
     }
-    if (alienModels.length) {
-      const matriarch = aliens.find((alien) => alien.matriarch);
-      const brood = matriarch ? aliens.filter((alien) => !alien.matriarch) : aliens;
-      if (matriarch && !matriarchModel) {
-        matriarchModel = createMatriarchModel(alienModels[0]);
-        scene.add(matriarchModel);
+    if (includeWorldModels) {
+      for (const alien of aliens) {
+        const pool = noctils.read(detailLevel(2 * alien.radius * ratio));
+        if (!pool) continue;
+        if (alien.matriarch) {
+          pool.boss = alien;
+          if (!pool.matriarch) {
+            pool.matriarch = createMatriarchModel(pool.source);
+            scene.add(pool.matriarch);
+          }
+          continue;
+        }
+        if (pool.count === pool.models.length) {
+          const clone = pool.count ? pool.source.clone() : pool.source;
+          pool.models.push(clone);
+          scene.add(clone);
+        }
+        updateAlienModel(pool.models[pool.count++], alien, width, height);
       }
-      if (matriarchModel) updateAlienModel(matriarchModel, matriarch, width, height);
-      while (alienModels.length < brood.length) {
-        const clone = alienModels[0].clone();
-        alienModels.push(clone);
-        scene.add(clone);
-      }
-      if (aliens.length) animateTentacles(time);
-      for (const [index, model] of alienModels.entries()) {
-        updateAlienModel(model, brood[index], width, height);
+    }
+    for (const pool of alienPools) {
+      if (pool.matriarch) updateAlienModel(pool.matriarch, pool.boss, width, height);
+      if (pool.count || pool.boss) pool.animate(time, quality?.tentacleMs);
+      for (let i = pool.count; i < pool.models.length; i++) {
+        updateAlienModel(pool.models[i], undefined, width, height);
       }
     }
 

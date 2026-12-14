@@ -1,3 +1,5 @@
+import { catalogPrice, oreCompensation } from "../shared/workshop.js";
+import { awardExperience } from "./workshop.js";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
@@ -97,6 +99,12 @@ export function loseShipCargo(inventory, shipId) {
   const reserve = ship.storedCargo ?? [];
   const lost = new Set([...ship.cargo, ...reserve].filter((item) => item && !protectedCargo(item)));
   if (!lost.size) return false;
+  const payout = inventory.orePolicies?.includes(shipId) && oreCompensation(ship);
+  if (payout) {
+    inventory.lastOrePayout = payout;
+    inventory.credits += inventory.lastOrePayout;
+    inventory.orePolicies = inventory.orePolicies.filter((id) => id !== shipId);
+  }
   const contract = inventory.deliveryContract;
   if (contract && lost.has(CONTRACT_CARGO)) {
     const fine = deliveryFine(contract.credits);
@@ -159,6 +167,7 @@ export function completeFirstDelivery(inventory) {
   inventory.cargo[slot] = DELIVERY_REWARD_ENGINE;
   inventory.deliveryEngineGranted = true;
   inventory.credits += FIRST_DELIVERY.credits;
+  awardExperience(inventory, 10);
   inventory.firstDelivery = "completed";
   return true;
 }
@@ -230,7 +239,7 @@ export function completeMaterialsQuest(inventory) {
 }
 
 export function buyEquipment(inventory, { item, side, quantity, total }) {
-  const price = Object.hasOwn(ITEMS, item) ? ITEMS[item].price : undefined;
+  const price = catalogPrice(inventory, item);
   if (price === undefined || side !== "buy" || quantity !== 1 || total !== price) return "Проверьте количество и цену.";
   if (inventory.credits < price) return "Недостаточно кредитов.";
   const slot = inventory.cargo.indexOf(null);
@@ -239,7 +248,7 @@ export function buyEquipment(inventory, { item, side, quantity, total }) {
   inventory.credits -= price;
 }
 
-export function tradeOre(inventory, { item, side, quantity }, total) {
+export function tradeOre(inventory, { item, side, quantity }, total, grantExperience = true) {
   const { cargo } = inventory;
   const slots = cargo.flatMap((entry, slot) => entry === item ? [slot] : []);
   const extras = inventory.cargoExtras?.[item] ?? 0;
@@ -264,6 +273,7 @@ export function tradeOre(inventory, { item, side, quantity }, total) {
     }
     for (const slot of slots.slice(0, Math.max(0, quantity - extras))) cargo[slot] = null;
     inventory.credits += total;
+    if (grantExperience) awardExperience(inventory, quantity);
   }
 }
 

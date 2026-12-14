@@ -1,5 +1,5 @@
 import { engineModel } from "./equipment.js";
-import { COURIER_HULL, STARTER_HULL } from "./inventory.js";
+import { BUILDABLE_HULLS, COURIER_HULL, STARTER_HULL } from "./inventory.js";
 
 export const FLIGHT_TICK_MS = 1000 / 30;
 
@@ -7,7 +7,7 @@ export function getShipSpeed(model, engineSpeed, secondaryEngine) {
   if (model === COURIER_HULL) {
     return 80 + engineSpeed - engineModel().speed + (engineModel(secondaryEngine).speedBonus ?? 0);
   }
-  return model === STARTER_HULL ? engineSpeed - 160 : engineSpeed;
+  return model === STARTER_HULL ? engineSpeed - 160 : engineSpeed + (BUILDABLE_HULLS[model]?.speedDelta ?? 0);
 }
 
 function headingDifference(from, to) {

@@ -1,3 +1,4 @@
+import { FACTIONS, sameFaction } from "../shared/factions.js";
 import { LASER_MODELS } from "../shared/equipment.js";
 import { PATROL_HULL } from "../shared/ship-geometry.js";
 import { PIRATE_FACTION } from "../shared/world.js";
@@ -6,12 +7,13 @@ import { canInterceptShip, closestNpcTarget, flyNpc, interceptNpc } from "./npc-
 export const PATROL_PREFIX = "npc:patrol:";
 const WARRANT_MS = 90_000;
 const RESPONSE_RANGE = 3600;
-const SCAN_MS = 400;
 const GUN = "pulse";
 const PATROLS = [
   { port: "planet", name: "Люмена", radius: 750, phase: 0 },
   { port: "arid", name: "Арид", radius: 660, phase: Math.PI },
   { port: "planet:nival:0", name: "Ниваль", radius: 720, phase: Math.PI / 2 },
+  { port: "planet:nival:1", name: "Крион", radius: 660, phase: Math.PI },
+  { port: "planet:saffron:0", name: "Сурик", radius: 750, phase: 0 },
   { port: "planet:saffron:1", name: "Шафран", radius: 790, phase: Math.PI / 2 },
 ];
 
@@ -30,14 +32,16 @@ export class SecurityFleet {
     PATROLS.forEach(({ port, name, radius, phase }, index) => {
       const id = PATROL_PREFIX + index;
       const home = room.dockPosition(port);
+      const faction = Object.keys(FACTIONS).find(key => [FACTIONS[key].home, FACTIONS[key].second].includes(port));
       const ship = createShip({
+        faction,
         ...patrolPoint(home, { angle: phase, radius }), heading: phase + Math.PI,
         nickname: `Дозор · ${name}`, model: PATROL_HULL, engineModel: "engine100",
         online: true, hp: 140, maxHp: 140, shield: 45, maxShield: 45,
         shieldModel: "shield", weaponLeft: GUN,
       });
       room.state.players.set(id, ship);
-      this.pilots.set(id, { ship, port, sector: sectorAt(home), radius, phase, angle: phase, nextScanAt: 0 });
+      this.pilots.set(id, { ship, port, sector: sectorAt(home), radius, phase, angle: phase });
     });
   }
 
@@ -45,36 +49,58 @@ export class SecurityFleet {
     if (!attackerId || attackerId.startsWith("npc:") || !targetId) return;
     const attacker = room.state.players.get(attackerId);
     const target = room.state.players.get(targetId);
-    // A wanted pilot can be engaged by other players.
-    if (!attacker || !target || target.faction === PIRATE_FACTION || (this.warrants.get(targetId) ?? 0) > now) return;
-    if ((this.warrants.get(attackerId) ?? 0) <= now) {
-      room.clients.getById(attackerId)?.send("security:notice", "Дозор объявил вас в розыск на 90 секунд.");
+    if (!attacker || !target || target.faction === PIRATE_FACTION || sameFaction(attacker.faction, target.faction)) return;
+    // A faction only responds in its own system. Civilian traffic is protected locally.
+    const sector = this.sectorAt(target);
+    const guard = [...this.pilots.values()].find(pilot => pilot.sector === sector);
+    if (!guard || (target.faction && guard.ship.faction !== target.faction) ||
+        sameFaction(guard.ship.faction, attacker.faction)) return;
+    const warrants = this.warrants.get(attackerId) ?? new Map();
+    if ((warrants.get(sector) ?? 0) <= now) {
+      room.clients.getById(attackerId)?.send("security:notice",
+        `Дозор · ${FACTIONS[guard.ship.faction].name} · вы в розыске на 90 секунд.`);
     }
-    this.warrants.set(attackerId, now + WARRANT_MS);
+    warrants.set(sector, now + WARRANT_MS);
+    this.warrants.set(attackerId, warrants);
   }
 
-  wantedTarget(room, id, pilot, home, now) {
-    if (distance(pilot.ship, home) > RESPONSE_RANGE) return;
-    const current = pilot.ship.attackTarget;
-    const target = this.warrants.has(current) ? room.findAttackTarget(id, current)?.ship : undefined;
-    if (canInterceptShip(target) && distance(target, home) <= RESPONSE_RANGE) return [current, target];
-    if (now < pilot.nextScanAt) return;
-    pilot.nextScanAt = now + SCAN_MS;
-    let best = RESPONSE_RANGE;
-    let closest;
-    for (const suspectId of this.warrants.keys()) {
-      const suspect = room.findAttackTarget(id, suspectId)?.ship;
-      if (!canInterceptShip(suspect) || distance(suspect, home) > RESPONSE_RANGE) continue;
-      const range = distance(pilot.ship, suspect);
-      if (range >= best) continue;
-      best = range;
-      closest = [suspectId, suspect];
+  escortPoint(room, pilot, home, now) {
+    if (now >= (pilot.nextEscortScan ?? 0)) {
+      pilot.nextEscortScan = now + 1000;
+      pilot.escort = undefined;
+      let nearest = RESPONSE_RANGE;
+      for (const trader of room.traders?.pilots.values() ?? []) {
+        if (!trader.cargo || !canInterceptShip(trader.ship)) continue;
+        const range = distance(home, trader.ship);
+        if (range < nearest) {
+          pilot.escort = trader;
+          nearest = range;
+        }
+      }
     }
-    return closest;
+    const trader = pilot.escort;
+    if (!trader?.cargo || !canInterceptShip(trader.ship) || distance(home, trader.ship) > RESPONSE_RANGE) return;
+    return {
+      x: trader.ship.x + 120 * Math.cos(trader.ship.heading),
+      y: trader.ship.y + 120 * Math.sin(trader.ship.heading),
+    };
   }
 
   update(room, seconds, now, previousPositions) {
-    for (const [id, until] of this.warrants) if (now >= until) this.warrants.delete(id);
+    const threats = new Map();
+    for (const [id, warrants] of this.warrants) {
+      for (const [sector, until] of warrants) if (now >= until) warrants.delete(sector);
+      const attacker = room.state.players.get(id);
+      if (!warrants.size || !attacker?.hp) {
+        this.warrants.delete(id);
+        continue;
+      }
+      if (!canInterceptShip(attacker)) continue;
+      const sector = this.sectorAt(attacker);
+      if (!warrants.has(sector)) continue;
+      if (!threats.has(sector)) threats.set(sector, []);
+      threats.get(sector).push([id, attacker]);
+    }
     const piratesBySector = new Map();
     const addPirate = (id, ship) => {
       if (ship?.faction !== PIRATE_FACTION || !canInterceptShip(ship)) return;
@@ -91,7 +117,8 @@ export class SecurityFleet {
       if (!ship.hp) continue;
       const home = room.dockPosition(port);
       const pirates = piratesBySector.get(sector);
-      const contact = (pirates && closestNpcTarget(pirates, ship)) ?? this.wantedTarget(room, id, pilot, home, now);
+      const attackers = threats.get(sector);
+      const contact = (attackers && closestNpcTarget(attackers, ship)) ?? (pirates && closestNpcTarget(pirates, ship));
       if (contact) {
         const [targetId, target] = contact;
         ship.attackTarget = targetId;
@@ -99,8 +126,9 @@ export class SecurityFleet {
         room.updateAttack(id, ship, now);
       } else {
         ship.attackTarget = "";
-        if (distance(ship, patrolPoint(home, pilot)) < 45) pilot.angle += Math.PI / 3;
-        flyNpc(ship, patrolPoint(home, pilot), seconds);
+        const escort = this.escortPoint(room, pilot, home, now);
+        if (!escort && distance(ship, patrolPoint(home, pilot)) < 45) pilot.angle += Math.PI / 3;
+        flyNpc(ship, escort ?? patrolPoint(home, pilot), seconds);
       }
       room.applySolarDamage(ship, id, now);
     }
@@ -110,7 +138,6 @@ export class SecurityFleet {
     const pilot = this.pilots.get(id);
     const { ship, port, phase } = pilot;
     pilot.angle = phase;
-    pilot.nextScanAt = 0;
     Object.assign(ship, { ...patrolPoint(room.dockPosition(port), pilot),
       heading: phase + Math.PI, attackTarget: "", hp: ship.maxHp, shield: ship.maxShield });
   }

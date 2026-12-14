@@ -1,0 +1,43 @@
+#inventory:not(.dock-services) #port-open { display: none; }
+#port-network {
+  box-sizing: border-box;
+  width: min(48rem, 96vw);
+  max-height: 92dvh;
+  padding: clamp(14px, 2.4vw, 26px);
+  color: var(--console-text);
+  background: var(--console-surface);
+  border: 1px solid var(--console-edge);
+  border-radius: 12px;
+  font: .9rem/1.45 system-ui, sans-serif;
+}
+#port-network::backdrop { background: #020710bf; }
+#port-network :is(header,nav,form,.port-row) {
+  display:flex;
+  align-items:center;
+  gap:.65rem;
+  flex-wrap:wrap;
+}
+#port-network :is(header,.port-row) { justify-content:space-between; }
+#port-network nav { margin: 1rem 0; }
+#port-network form { align-items:end; }
+#port-network label { display:grid; gap:.3rem; font-size:.8rem; }
+#port-network h2, #port-network h3 { font: bold 1.1rem var(--console-type); margin:0; }
+#port-network h3 { margin:1.4rem 0 .7rem; font-size:.95rem; color:var(--console-accent); overflow-wrap:anywhere; }
+#port-network :is(p,label) { color:var(--console-muted); }
+#port-network #port-result { color:var(--console-credit); }
+#port-network :is(button,input,select) {
+  padding:.55rem .75rem;
+  min-height:38px;
+  background:var(--console-control);
+  border:1px solid var(--console-edge);
+  border-radius:6px;
+  color:inherit;
+  font:inherit;
+  box-sizing:border-box;
+}
+#port-network input[type=number] { width:8rem; }
+#port-network button:not(:disabled) { cursor:pointer; }
+#port-network button:hover:not(:disabled) { border-color:var(--console-accent); }
+#port-network button[aria-pressed=true] { color:#0a1c24; background:var(--console-accent); }
+#port-network button:disabled { opacity:.5; }
+#port-network .port-row { padding:.65rem 0; border-top:1px solid var(--console-edge); }

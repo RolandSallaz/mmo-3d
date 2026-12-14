@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buyEquipment, createInventory, loseShipCargo, switchInventoryShip } from "../../server/inventory.js";
+import { deliveryOffers } from "../../server/delivery-contracts.js";
+import { recordOrePickup, workshopOrder } from "../../server/workshop.js";
+import { CARGO_SIZE } from "../../shared/inventory.js";
+import { bestResale, oreOrderTotal } from "../../shared/ore-market.js";
+import { catalogPrice, pilotProgress, recipeQuote } from "../../shared/workshop.js";
+
+function order(state, side, item, total = 0) {
+  return workshopOrder(state, { side, item, quantity: 1, total });
+}
+
+test("production consumes stacks, uses released holds and refuses invalid orders without mutation", () => {
+  const pilot = { ...createInventory(), credits: 40,
+    cargo: ["ironOre", "cobaltOre", "shield", "shield"], cargoExtras: { ironOre: 2, cobaltOre: 1 } };
+  const unchanged = structuredClone(pilot);
+  for (const [id, price] of [["constructor", 0], ["alloy", 0], ["alloy", 5], ["shield", 35]]) {
+    assert.ok(order(pilot, "craft", id, price));
+    assert.deepEqual(pilot, unchanged);
+  }
+  delete pilot.cargoExtras.cobaltOre;
+  assert.equal(order(pilot, "craft", "alloy", 5), undefined);
+  assert.deepEqual(pilot.cargo, ["ironOre", "alloy", "shield", "shield"]);
+  assert.deepEqual(pilot.cargoExtras, {});
+  assert.equal(pilot.credits, 35);
+  assert.equal(pilot.pilotXp, 5);
+});
+
+test("construction grants one working scout and insurance follows the original ship", () => {
+  const pilot = { ...createInventory(), credits: 500,
+    cargo: ["alloy", "ironOre", "cobaltOre", "iridiumOre"], cargoExtras: { ironOre: 14, cobaltOre: 9, iridiumOre: 7 } };
+  assert.equal(order(pilot, "insure", pilot.activeShipId, 25), undefined);
+  assert.ok(order(pilot, "insure", pilot.activeShipId, 25));
+  assert.equal(order(pilot, "craft", "scout", 450), undefined);
+  assert.equal(recipeQuote(pilot, "scout").reason, "Уже в ангаре");
+  pilot.cargo[0] = "ironOre";
+  pilot.cargoExtras.ironOre = 99;
+  assert.ok(switchInventoryShip(pilot, "built-scout"));
+  assert.equal(pilot.cargo.length, CARGO_SIZE);
+  assert.equal(pilot.equipment.engine, null);
+  pilot.cargo[0] = "ironOre";
+  assert.ok(loseShipCargo(pilot, pilot.activeShipId));
+  assert.equal(pilot.credits, 25);
+  assert.ok(loseShipCargo(pilot, "initial"));
+  assert.equal(pilot.credits, 275);
+  assert.deepEqual(pilot.orePolicies, []);
+});
+
+test("experience and skill points gate mining yields, delivery rewards and shop discounts", () => {
+  const pilot = createInventory();
+  assert.ok(order(pilot, "train", "miner"));
+  pilot.pilotXp = 350;
+  assert.ok(order(pilot, "train", "toString"));
+  for (let i = 0; i < 3; i++) assert.equal(order(pilot, "train", "miner"), undefined);
+  assert.ok(order(pilot, "train", "miner"));
+  pilot.cargo[0] = "ironOre";
+  for (let i = 0; i < 10; i++) recordOrePickup(pilot, "ironOre");
+  assert.equal(pilot.cargoExtras.ironOre, 3);
+  assert.equal(pilot.pilotXp, 370);
+  const [base] = deliveryOffers(pilot, "test", "planet");
+  for (const skill of ["courier", "engineer", "merchant"]) assert.equal(order(pilot, "train", skill), undefined);
+  assert.equal(pilotProgress(pilot).points, 1);
+  assert.equal(deliveryOffers(pilot, "test", "planet")[0].credits, Math.floor(base.credits * 1.05));
+  assert.equal(recipeQuote(pilot, "engine30").total, 14);
+  assert.equal(catalogPrice(pilot, "repairDroid"), 143);
+  pilot.credits = 143;
+  assert.equal(buyEquipment(pilot, { item: "repairDroid", quantity: 1, total: 143, side: "buy" }), undefined);
+  assert.equal(pilot.credits, 0);
+});
+
+test("trade tips use the entire batch and skip ports without enough storage", () => {
+  const quotes = new Map([["arid:ironOre", { stock: 80 }], ["planet:ironOre", { stock: 0 }]]);
+  const profit = oreOrderTotal("planet", "ironOre", 0, "sell", 3) - oreOrderTotal("arid", "ironOre", 80, "buy", 3);
+  assert.deepEqual(bestResale(quotes, "arid", "ironOre", 3), { port: "planet", profit });
+  quotes.get("planet:ironOre").stock = 78;
+  assert.equal(bestResale(quotes, "arid", "ironOre", 3), undefined);
+});
+
+test("frontier hulls have independent holds and the separator adds one ore every five pickups", () => {
+  for (const [model, slots, cost] of [["falcon", 12, 520], ["atlasFreighter", 36, 650]]) {
+    const pilot = { ...createInventory(), credits: 800, cargo: ["alloy", "copperOre", "iridiumOre", model === "falcon" ? "cobaltOre" : "ironOre"],
+      cargoExtras: { copperOre: 17, iridiumOre: 14, [model === "falcon" ? "cobaltOre" : "ironOre"]: 25 } };
+    assert.equal(order(pilot, "craft", model, cost), undefined);
+    assert.equal(recipeQuote(pilot, model).reason, "Уже в ангаре");
+    assert.ok(switchInventoryShip(pilot, "built-" + model));
+    assert.equal(pilot.cargo.length, slots);
+    pilot.equipment.module = "separator";
+    pilot.cargo[0] = "ironOre";
+    for (let i = 0; i < 5; i++) recordOrePickup(pilot, "ironOre");
+    assert.equal(pilot.cargoExtras.ironOre, 1);
+    assert.ok(switchInventoryShip(pilot, "initial"));
+    assert.equal(pilot.cargo.length, 4);
+  }
+});

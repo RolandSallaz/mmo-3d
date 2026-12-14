@@ -1,3 +1,5 @@
+import { recordEncounter, recordSurvey } from "./career.js";
+import { recordOrePickup } from "./workshop.js";
 import { isStackableCargo } from "../shared/inventory.js";
 import { WORLD_SIZE } from "../shared/world.js";
 import { Pool } from "pg";
@@ -8,7 +10,7 @@ import {
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("Set DATABASE_URL before starting the game server.");
 
-const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });
+export const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });
 const pendingPositionSaves = new Map();
 const SECTOR_RELOCATIONS = [
   ["redistribute-galaxy-sectors", [
@@ -47,6 +49,7 @@ const SECTOR_RELOCATIONS = [
 pool.on("error", (error) => console.error("Inventory database connection:", error.message));
 
 export async function initializeInventoryStore() {
+  await pool.query("CREATE TABLE IF NOT EXISTS world_markets (id text PRIMARY KEY, quotes jsonb NOT NULL)");
   await pool.query(`
     CREATE TABLE IF NOT EXISTS player_inventory (
       character_id text PRIMARY KEY,
@@ -110,7 +113,7 @@ export async function loadCharacter(characterId, nickname) {
     "SELECT nickname, last_base, flight_position FROM player_inventory WHERE character_id = $1", [characterId],
   );
   const { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils } = state;
-  return { nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
+  return { faction: state.faction ?? "dawn", nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
 }
 
 function queuePositionSave(characterId, write) {
@@ -175,18 +178,23 @@ export function loseCargoOnDeath(characterId, shipId) {
   }, { authoritative: true });
 }
 
-export async function collectCargo(characterId, item) {
+export function saveEncounter(characterId, kind) {
+  return updateInventory(characterId, undefined, state => recordEncounter(state, kind), { authoritative: true });
+}
+
+export async function collectCargo(characterId, item, anomaly = false) {
   let collected = false;
   const inventory = await updateInventory(characterId, undefined, (state) => {
     if (isStackableCargo(item) && state.cargo.includes(item)) {
       state.cargoExtras ??= {};
       state.cargoExtras[item] = (state.cargoExtras[item] ?? 0) + 1;
-      collected = true;
-      return true;
+    } else {
+      const slot = state.cargo.indexOf(null);
+      if (slot < 0) return false;
+      state.cargo[slot] = item;
     }
-    const slot = state.cargo.indexOf(null);
-    if (slot < 0) return false;
-    state.cargo[slot] = item;
+    if (anomaly) recordSurvey(state);
+    recordOrePickup(state, item);
     collected = true;
     return true;
   }, { authoritative: true });

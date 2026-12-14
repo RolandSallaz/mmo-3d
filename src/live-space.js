@@ -1,0 +1,151 @@
+import { glow, streak, drawSkyObject } from "./sky-objects.js";
+import { createSpiral } from "./spiral.js";
+import { createNebula } from "./nebula-gl.js";
+import { hash } from "./space-textures.js";
+
+const zones = { veil: 1, drift: 1, crucible: 2, ochre: 2, nival: 1, "frost-belt": 1, saffron: 2, "copper-belt": 2, "quiet-harbor": 3, "deep-field": 4 };
+const accents = ["#ffd89c", "#81fff0", "#ffba62", "#ff6151", "#59ffc1"];
+const wrap = (n, size) => n - Math.floor(n / size) * size;
+const points = Array.from({ length: 180 }, (_, i) => ({
+  u: hash(i, 1, 23), v: hash(i, 2, 87), depth: hash(i, 3, 92), phase: hash(i, 4, 17) * 6.28,
+}));
+
+function event(c, w, h, t, zone) {
+  const index = Math.floor(t / 19);
+  const age = t % 19;
+  if (age > 8) return;
+  const x = (.15 + hash(index, zone, 4) * .7) * w;
+  const y = (.13 + hash(index, zone, 7) * .62) * h;
+  const color = accents[zone];
+  const kind = index % 5;
+  if (kind === 0 || kind === 2) {
+    // Comet or a loose meteor shower.
+    for (let i = 0; i < (kind ? 13 : 1); i++) {
+      const p = kind ? (age - points[i].u * 6) / 1.4 : age / 8;
+      if (p <= 0 || p >= 1) continue;
+      const a = Math.sin(p * Math.PI);
+      const px = x + (p - .5) * w * .6 + (kind ? (points[i].v - .5) * w : 0);
+      const py = y + (p - .5) * h * .35;
+      streak(c, px, py, w * .1, h * .058, "#aadfff", a * .55, kind ? 1 : 2);
+      glow(c, px, py, kind ? 4 : 11, "#ceeeff", a);
+    }
+  } else if (kind === 1 || zone === 3) {
+    // Sheet lightning in the clouds, or distant exchanges over the pirate port.
+    for (let i = 0; i < 4; i++) {
+      const a = Math.exp(-Math.abs(age - i * 1.3 - 1) * 4);
+      if (a < .01) continue;
+      const px = x + points[i].u * 130;
+      glow(c, px, y, zone === 3 ? 36 : 180, color, a * .4);
+      if (zone === 3) streak(c, px, y, i % 2 ? 80 : -80, 14, color, a * .7);
+      else {
+        c.beginPath();
+        c.moveTo(px, y);
+        for (let j = 1; j < 12; j++) c.lineTo(px + j * 5, y + j * 3 + points[j+i].v * 14);
+        c.strokeStyle = "#eceaff";
+        c.lineWidth = .8;
+        c.globalAlpha = a * .42;
+        c.stroke();
+      }
+    }
+  } else if (kind === 3) {
+    const a = Math.sin(Math.PI * age / 8) ** 6;
+    glow(c, x, y, 95, color, a * .5);
+    glow(c, x, y, 15, "#ffffff", a);
+    for (const sign of [-1, 1]) streak(c, x, y, sign * 88, 0, color, a);
+  } else if (age < 5) {
+    const p = age / 5;
+    const px = x + 120 * p + 600 * p ** 22;
+    const a = Math.sin(p * Math.PI) ** .4;
+    streak(c, px, y, 9 + 340 * p ** 20, 0, "#9cdfff", a, 2);
+    glow(c, px, y, 5 + 23 * p ** 9, "#dcefff", a);
+  }
+}
+
+export function createLiveSpace() {
+  let galaxy;
+  let nebula, lastX, lastY, lastTime, vx = 0, vy = 0;
+  return (c, w, h, x, y, time, system, quality) => {
+    const zone = zones[system] ?? 0;
+    const low = quality === "low";
+    const t = time / 1000;
+    const dt = t - lastTime;
+    if (dt > 0 && dt < .25 && Math.hypot(x - lastX, y - lastY) < 400) {
+      const blend = 1 - Math.exp(-dt * 9);
+      vx += ((x - lastX) / dt - vx) * blend;
+      vy += ((y - lastY) / dt - vy) * blend;
+    } else vx = vy = 0;
+    lastTime = t;
+    lastX = x;
+    lastY = y;
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    const px = w * (.215 - Math.sin(x / 16000) * .035);
+    const py = h * (.255 - Math.sin(y / 16000) * .055);
+    const scale = Math.min(w / 680, h / 425);
+    if (!low) nebula ??= createNebula() ?? (() => null);
+    const field = !low && nebula(w, h, x, y, t, zone, quality, px, py, scale);
+    if (field) {
+      c.globalAlpha = zone === 3 ? .95 : .86;
+      c.drawImage(field, 0, 0, w, h);
+    } else {
+      glow(c, w * (.5 + .3 * Math.sin(t * .04)), h * .35, h * .6, accents[zone], .13);
+    }
+    if (system === "lumena" || (!low && system === "belt")) {
+      galaxy ??= createSpiral();
+      const home = system === "lumena";
+      const galaxyX = w * ((home ? .19 : .72) - Math.sin(x / 16000) * .035);
+      const galaxyY = h * (.23 - Math.sin(y / 16000) * .055);
+      galaxy(c, galaxyX, galaxyY, Math.min(w * .34, h * .53) * (home ? 1 : .35), t, low);
+    }
+    drawSkyObject(c, system, px, py, scale, t, low);
+    const speed = Math.hypot(vx, vy);
+    const stretch = Math.min(24, speed * .038) / Math.max(1, speed);
+    for (let i = 0; i < (low ? 52 : points.length); i++) {
+      const { u, v, depth, phase } = points[i];
+      const dust = i % 3 !== 0;
+      const z = dust ? .35 + depth * .58 : .09;
+      const px = wrap(u * w - x * z + (dust ? t * (depth * 10 - 4) : 0), w + 40) - 20;
+      const py = wrap(v * h - y * z + (dust ? t * 3 : 0), h + 40) - 20;
+      const a = .5 + .44 * Math.sin(phase + t * (.45 + depth));
+      if (!dust) glow(c, px, py, 2 + depth * 4, i % 2 ? accents[zone] : "#cbeaff", a * .8);
+      c.fillStyle = dust ? accents[zone] : "#ffffff";
+      c.globalAlpha = dust ? .11 + .26 * depth : a;
+      const size = .6 + depth;
+      c.fillRect(px, py, size, size);
+      if (speed > 45) streak(c, px, py, -vx * stretch * z, -vy * stretch * z,
+        dust ? accents[zone] : "#dfedff", Math.min(.38, (speed - 45) / 690), size);
+      if (dust && i % 23 === 1) {
+        c.save();
+        c.translate(px, py);
+        c.rotate(phase + t * .24);
+        c.fillStyle = zone === 3 ? "#935f59" : "#8997bc";
+        const r = zone === 3 ? 9 : 3;
+        c.fillRect(-r, -1, r * 2, 2);
+        c.fillRect(-r * .5, -r * .6, r * .4, r);
+        c.restore();
+      }
+    }
+    event(c, w, h, t, zone);
+    c.restore();
+  };
+}
+
+export function drawTunnel(c, x, y, width, height, progress) {
+  const extent = Math.hypot(width, height);
+  c.save();
+  c.translate(x, y);
+  c.globalCompositeOperation = "lighter";
+  c.globalAlpha = Math.sin(progress * Math.PI) * .68;
+  c.strokeStyle = "#96ddff";
+  for (const { u, depth, phase } of points) {
+    const d = wrap(u + progress * 1.35, 1);
+    const radius = extent * (.025 + .66 * d ** 3);
+    const dx = Math.cos(phase) * radius, dy = Math.sin(phase) * radius;
+    c.lineWidth = .45 + depth * d * 2;
+    c.beginPath();
+    c.moveTo(dx, dy);
+    c.lineTo(dx * .64, dy * .64);
+    c.stroke();
+  }
+  c.restore();
+}

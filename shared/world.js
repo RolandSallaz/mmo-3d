@@ -63,15 +63,62 @@ const MINING_SYSTEMS = [
     description: "Матриарх Ноктилов · Крупные астероиды · 100–208 HP",
     loot: [["alloy", 28], ["ironOre", 16], ["copperOre", 16], ["cobaltOre", 22], ["iridiumOre", 18]],
   },
+  {
+    id: "halo", fieldId: "frontier:halo", label: "Ореол",
+    offsetX: 0, offsetY: 128_000, color: "#bc9aff",
+    radius: 1500, asteroids: 20, noctils: 7,
+    description: "Иридий · Выход в Глубокий разлом",
+    loot: [["iridiumOre", 45], ["ironOre", 35], ["alloy", 20]],
+  },
+  {
+    id: "zenith", fieldId: "frontier:zenith", label: "Зенит",
+    offsetX: 90_000, offsetY: 100_000, color: "#9bbfff",
+    radius: 1350, asteroids: 18, noctils: 4,
+    description: "Железо · Переход к Шафрану",
+    loot: [["ironOre", 55], ["cobaltOre", 25], ["copperOre", 20]],
+  },
+  {
+    id: "veil", fieldId: "frontier:veil", label: "Вуаль",
+    offsetX: -52_000, offsetY: 218_000, color: "#86f5df",
+    radius: 1500, asteroids: 20, noctils: 7,
+    description: "Иридий · Выход в Глубокий разлом",
+    loot: [["iridiumOre", 45], ["cobaltOre", 35], ["alloy", 20]],
+  },
+  {
+    id: "drift", fieldId: "frontier:drift", label: "Дрейф",
+    offsetX: -121_000, offsetY: 160_000, color: "#74baff",
+    radius: 1350, asteroids: 18, noctils: 4,
+    description: "Железо · Переход к Люмене",
+    loot: [["ironOre", 55], ["copperOre", 25], ["cobaltOre", 20]],
+  },
+  {
+    id: "crucible", fieldId: "frontier:crucible", label: "Горнило",
+    offsetX: 52_000, offsetY: 218_000, color: "#ff9563",
+    radius: 1500, asteroids: 20, noctils: 7,
+    description: "Иридий · Выход в Глубокий разлом",
+    loot: [["iridiumOre", 45], ["copperOre", 35], ["alloy", 20]],
+  },
+  {
+    id: "ochre", fieldId: "frontier:ochre", label: "Охра",
+    offsetX: 0, offsetY: 294_000, color: "#ffd584",
+    radius: 1350, asteroids: 18, noctils: 4,
+    description: "Железо · Переход к Нивали",
+    loot: [["ironOre", 55], ["alloy", 25], ["cobaltOre", 20]],
+  },
 ];
 const PIRATE_SYSTEM_ID = "quiet-harbor";
 export const HOME_BELTS = { lumena: "belt", nival: "frost-belt", saffron: "copper-belt" };
+export const FRONTIERS = {
+  lumena: { inner: "halo", outer: "zenith", neighbor: "saffron" },
+  nival: { inner: "veil", outer: "drift", neighbor: "lumena" },
+  saffron: { inner: "crucible", outer: "ochre", neighbor: "nival" },
+};
 export const SYSTEM_CONNECTIONS = [
   ...Object.entries(HOME_BELTS),
-  [HOME_BELTS.lumena, HOME_BELTS.nival],
-  [HOME_BELTS.nival, HOME_BELTS.saffron],
-  [HOME_BELTS.saffron, HOME_BELTS.lumena],
-  ...Object.values(HOME_BELTS).map((belt) => [belt, DEEP_RIFT_ID]),
+  ...Object.entries(FRONTIERS).flatMap(([home, { inner, outer, neighbor }]) => [
+    [HOME_BELTS[home], inner], [HOME_BELTS[home], outer], [inner, outer],
+    [inner, DEEP_RIFT_ID], [outer, FRONTIERS[neighbor].inner],
+  ]),
 ];
 
 export function solarSystems(worldSize) {
@@ -108,7 +155,7 @@ export function pirateStationPosition(worldSize) {
 }
 
 export function isStationDock(id) {
-  return id === "freight-station" || id === PIRATE_STATION_ID;
+  return id === "station:nival" || id === "station:saffron" || id === "freight-station" || id === PIRATE_STATION_ID;
 }
 
 export function travelSystems(worldSize) {
@@ -239,9 +286,17 @@ export function desertPlanetPosition(worldSize, elapsedMs) {
 }
 
 export function freightStationPosition(planet, sun) {
-  const offset = 460 / PLANET_ORBIT_RADIUS;
+  const offset = 460 / (planet.orbit ?? PLANET_ORBIT_RADIUS);
   return {
     x: planet.x + (planet.x - sun.x) * offset,
     y: planet.y + (planet.y - sun.y) * offset,
   };
+}
+
+export function remoteStations(size, elapsed) {
+  return remotePlanets(size, elapsed).filter(body => body.id.endsWith(":0")).map(body => ({
+    ...freightStationPosition(body,body.system), system:body.system, id:"station:" + body.system.id,
+    label:body.system.id === "nival" ? "Торговая станция Нивали" : "Торговая станция Шафрана",
+    radius:FREIGHT_STATION_RADIUS, color:"#91e9ef", station:true,
+  }));
 }

@@ -1,11 +1,12 @@
 import {
   WORLD_SIZE, desertPlanetPosition, freightStationPosition, jumpGates, planetPosition,
-  remotePlanets, sunPosition, systemRoute,
+  remotePlanets, remoteStations, sunPosition, systemRoute,
 } from "./world.js";
 
 export const CONTRACT_CARGO = "deliveryContainer";
 
 export const DELIVERY_PORTS = {
+  ...Object.fromEntries(remoteStations(WORLD_SIZE,0).map(body => [body.id,{ system:body.system.id, name:body.label }])),
   planet: { system: "lumena", name: "Космопорт Люмены" },
   "freight-station": { system: "lumena", name: "Грузовая станция Люмены" },
   arid: { system: "lumena", name: "Космопорт Арида" },
@@ -30,7 +31,7 @@ const portPositions = {
   planet: lumena,
   arid: desertPlanetPosition(WORLD_SIZE, 0),
   "freight-station": freightStationPosition(lumena, sunPosition(WORLD_SIZE)),
-  ...Object.fromEntries(remotePlanets(WORLD_SIZE, 0).map((port) => [port.id, port])),
+  ...Object.fromEntries([...remotePlanets(WORLD_SIZE, 0), ...remoteStations(WORLD_SIZE, 0)].map((port) => [port.id, port])),
 };
 const gates = new Map(jumpGates(WORLD_SIZE).map((gate) => [gate.id, gate]));
 const distanceBetween = (from, to) => Math.hypot(to.x - from.x, to.y - from.y);

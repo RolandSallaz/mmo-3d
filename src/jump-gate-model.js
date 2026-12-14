@@ -1,6 +1,7 @@
 import { DirectionalLight, HemisphereLight, OrthographicCamera, Scene, WebGLRenderer } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import gateUrl from "../assets/arid-jump-gate.glb?url";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import gateUrl from "./jump-gate.glb?url";
 
 export async function renderJumpGateModels(tilt, gates) {
   const canvas = document.createElement("canvas");
@@ -11,7 +12,7 @@ export async function renderJumpGateModels(tilt, gates) {
     renderer.setSize(512, 512, false);
     renderer.setClearColor(0, 0);
     const scene = new Scene();
-    const { scene: gate } = await new GLTFLoader().loadAsync(gateUrl);
+    const { scene: gate } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(gateUrl);
     scene.add(gate);
     scene.add(new HemisphereLight(0xe4efff, 0x39455a, 1.8));
     const key = new DirectionalLight(0xffe1b7, 3.1);

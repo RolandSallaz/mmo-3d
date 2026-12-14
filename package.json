@@ -8,7 +8,9 @@
     "preview": "vite preview",
     "server": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test \"tests/unit/*.test.js\"",
-    "test:e2e": "node --test \"tests/e2e/*.test.js\""
+    "bench:room": "node tests/bench/room.js",
+    "bench:navigation": "node tests/bench/asteroid-navigation.js",
+    "test:e2e": "node --test --test-concurrency=1 \"tests/e2e/*.test.js\""
   },
   "devDependencies": {
     "playwright-core": "1.65.1",

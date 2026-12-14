@@ -6,6 +6,16 @@ export const STARTER_CARGO_SIZE = 4;
 export const STARTER_HULL = "capsule";
 export const STARTER_HP = 20;
 export const SCOUT_HP = 100;
+export const BUILDABLE_HULLS = {
+  scout: { name: "Лёгкий разведчик", hp: SCOUT_HP, cargo: CARGO_SIZE, speedDelta: 0 },
+  falcon: { name: "Сапсан Р‑4", hp: 80, cargo: 12, speedDelta: 55 },
+  atlasFreighter: { name: "Атлант Т‑6", hp: 145, cargo: 36, speedDelta: -55 },
+};
+
+export function hullHp(model) {
+  return model === STARTER_HULL ? STARTER_HP : BUILDABLE_HULLS[model]?.hp ?? SCOUT_HP;
+}
+
 export const DELIVERY_CARGO = "lumenaFreight";
 export const DELIVERY_REWARD_ENGINE = "engine20";
 export const ARID_REWARD_WEAPON = "starterLaser";
@@ -43,7 +53,10 @@ export const ITEMS = {
   ...Object.fromEntries(Object.entries(ENGINE_MODELS).map(([id, model]) => [id, {
     ...model, slot: "engine", description: `+${model.speedBonus} ед/с к максимальной скорости корабля.`,
   }])),
+  prism: { ...SHIELD_MODELS.prism, slot: "shield", description: "Редкий щит из иридия. Ёмкость 90 ед. Изучается по образцам из аномалий." },
   shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
+  separator: { name: "Сепаратор руды", slot: "module", icon: "scanner", description: "+20% к сбору руды в космосе. Бонус накапливается и складывается с навыком шахтёра." },
+  capacitor: { name: "Буфер поля", slot: "module", icon: "shield", description: "+30 к максимальной ёмкости установленного щита. Без щита не действует." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
   [REPAIR_DROID]: {
     name: "Дроид-ремонтник", slot: "module", price: REPAIR_DROID_PRICE,
@@ -56,8 +69,8 @@ export const ITEMS = {
   alloy: { name: "Титановый сплав", description: "Материал для ремонта и производства." },
   [NOCTIL_SLIME]: { name: "Сгусток слизи Ноктила", description: "Вязкий бирюзовый сгусток, оставшийся после гибели Ноктила." },
   [DELIVERY_CARGO]: {
-    name: "Груз Люмены", icon: "lumena-freight", questItem: true,
-    description: "Квестовый контейнер сохраняется при гибели. Сдаётся на грузовой станции Люмены.",
+    name: "Стартовый груз", icon: "lumena-freight", questItem: true,
+    description: "Квестовый контейнер сохраняется при гибели. Сдаётся на торговой станции родной системы.",
   },
   [CONTRACT_CARGO]: {
     name: "Опломбированный контейнер", icon: "lumena-freight", questItem: true,

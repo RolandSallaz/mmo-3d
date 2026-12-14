@@ -1,7 +1,14 @@
+import { FACTIONS, sameFaction, rivalFaction } from "../shared/factions.js";
+import { bindNetwork } from "./port-network.js";
+import { joinAccount, showAccount, accountError } from "./accounts.js";
+import { bindTransfer } from "./transfer.js";
+import { monitorConnection } from "./network-stats.js";
 import { paintResource } from "./resource-sprites.js";
+import { drawAnomalySignal } from "./anomaly-effect.js";
 import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME, repairDroidDeployed } from "../shared/inventory.js";
 import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH, NOCTIL_VARIANTS } from "../shared/noctils.js";
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
+import { createLiveSpace, drawTunnel } from "./live-space.js";
 import { createStarLayers } from "./starfield.js";
 import { createSpaceBackdrop, paintPlanet } from "./space-backdrop.js";
 import lumenaBackdrop from "./lumena-backdrop.webp";
@@ -25,7 +32,9 @@ import { setupPlanetMarket } from "./planet-market.js";
 import { setupQuests } from "./quests.js";
 import { addDamageNumber, drawDamageNumbers } from "./damage-numbers.js";
 import { createGameAudio } from "./game-audio.js";
-import { setupSettings } from "./settings.js";
+import { setupGraphicsSettings, setupSettings } from "./settings.js";
+import { createGraphics } from "./graphics.js";
+import { createEngineTrails } from "./engine-trails.js";
 import { advanceFlight, estimateRouteSeconds, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { estimateMovingArrival, planFlight } from "../shared/solar-navigation.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
@@ -34,12 +43,12 @@ import {
   JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
   closestSystem, desertPlanetPosition, freightStationPosition, isStationDock, jumpGates, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID,
   pirateStationPosition, pirateSystem, planetPosition,
-  remoteCelestials, remotePlanets, sunPosition, systemRoute, travelSystems,
+  remoteCelestials, remotePlanets, remoteStations, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import planetUrl from "./spawn-planet.webp";
 import pirateStationUrl from "./pirate-station.webp";
-import { createPlanetRenderer } from "./planet.js";
+import { ATMOSPHERE_SCALE, createPlanetRenderer } from "./planet.js";
 import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
 import { drawLootPickup, LOOT_PICKUP_MS } from "./loot-pickup.js";
 
@@ -89,6 +98,14 @@ const mobilePortrait = matchMedia("(pointer: coarse) and (orientation: portrait)
 const settingsDialog = document.querySelector("#settings");
 const displayControls = document.querySelector("#display-controls");
 const gameAudio = createGameAudio();
+const graphics = createGraphics();
+const frameMetrics = document.querySelector("#frame-metrics");
+const engineTrails = createEngineTrails();
+setupGraphicsSettings(settingsDialog, graphics, () => {
+  for (const map of maps) map.cache.lastDraw = -Infinity;
+  if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
+});
+document.addEventListener("visibilitychange", graphics.reset);
 setupSettings(settingsDialog, document.querySelector("#settings-open"), gameAudio, () => {
   stopSteering();
   clearHover();
@@ -151,6 +168,8 @@ pirateStationImage.addEventListener("load", () => {
   if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
 });
 pirateStationImage.src = pirateStationUrl;
+const liveSpace = createLiveSpace();
+const liveSpaceToggle = document.querySelector("#settings-space");
 let starLayers;
 const illustratedSystems = { nival: nivalBackdrop, saffron: saffronBackdrop };
 const initialGates = jumpGates(WORLD_SIZE);
@@ -329,10 +348,12 @@ function worldTopology() {
   const gates = jumpGates(worldSize).map((gate) => ({
     ...gate, radius: JUMP_GATE_RADIUS, description: "Пролетите сквозь проём или нажмите ЛКМ",
   }));
+  const systems = travelSystems(worldSize);
   topology = {
     gates,
     gateById: new Map(gates.map((gate) => [gate.id, gate])),
-    systems: travelSystems(worldSize),
+    systems,
+    stars: systems.filter((system) => system.heatRadius),
     zones: miningSystems(worldSize).map((system) => ({ ...system, id: system.fieldId })),
     pirateStation: { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" },
   };
@@ -358,6 +379,7 @@ function celestialTargets(time) {
     ...remoteCelestials(worldSize, orbitTime(time)).map((body) => body.system
       ? { ...body, description: "Космопорт · Нажмите для посадки" }
       : body),
+    ...remoteStations(worldSize, orbitTime(time)),
     worldTopology().pirateStation,
   ];
 }
@@ -424,8 +446,12 @@ function targetAt(x, y, bodies) {
   });
 }
 
-function spaceLootTarget(id, { x, y, item }) {
-  return { id: `loot:${id}`, lootId: id, x, y, radius: NOCTIL_LOOT_RADIUS, label: ITEMS[item].name };
+function spaceLootTarget(id, { x, y, item, anomalyUntil }) {
+  const name = ITEMS[item].name;
+  const label = anomalyUntil
+    ? `${name} · Аномалия · ${Math.max(0, Math.ceil((anomalyUntil - orbitTime(performance.now())) / 1000))} с`
+    : name;
+  return { id: `loot:${id}`, lootId: id, x, y, radius: NOCTIL_LOOT_RADIUS, label };
 }
 
 function shipTarget(ship) {
@@ -459,9 +485,13 @@ function combatEntity(id) {
     : visiblePlayers.get(id);
 }
 
+function friendlyContact(id) {
+  return party.isAlly(id) || visiblePlayers.get(id)?.friendly;
+}
+
 function isCombatTarget(target) {
   return Boolean(target?.ship && !target.ship.local && target.ship.owner !== activeRoom?.sessionId &&
-    !party.isAlly(target.id) && !party.isAlly(target.ship.owner));
+    !friendlyContact(target.id) && !friendlyContact(target.ship.owner));
 }
 
 function showDockPhase(phase, destination) {
@@ -470,7 +500,7 @@ function showDockPhase(phase, destination) {
   const launching = phase === "launching";
   const atStation = isStationDock(destination);
   const atPirateStation = destination === PIRATE_STATION_ID;
-  const stationName = atPirateStation ? pirateStationPosition(worldSize).label : undefined;
+  const stationName = atPirateStation ? pirateStationPosition(worldSize).label : atStation ? DELIVERY_PORTS[destination]?.name : undefined;
   const atArid = destination === "arid";
   const remoteName = remotePlanetNames.get(destination);
   const planetName = remoteName ?? (atArid ? "Арид" : "Люмена");
@@ -654,7 +684,7 @@ function updateCombatHud(selected) {
   const firing = Boolean(localSprite.attackTarget);
   const target = selected?.ship ? selected : undefined;
   const ship = target?.ship;
-  const ally = target && (party.isAlly(target.id) || party.isAlly(ship.owner));
+  const ally = target && (friendlyContact(target.id) || friendlyContact(ship.owner));
   const armed = hasCombatWeapon();
   const state = firing ? "Автоогонь" : ally ? "Союзник" :
     !armed ? "Оружие не установлено" : ship?.hostile ? "Противник" :
@@ -995,11 +1025,12 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   const currentSystem = closestSystem(systems, localSprite);
   if (galaxy) {
     if (cache.lastDraw !== -Infinity && cache.systemId === currentSystem.id && cache.galaxyDestination === galaxyDestination) return;
-  } else if (cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange && time - cache.lastDraw < 33) return;
+  } else if (cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange &&
+      time - cache.lastDraw < graphics.preset.mapMs) return;
   const size = canvas.clientWidth;
   if (!size) return;
   cache.lastDraw = time;
-  const pixels = Math.max(1, Math.round(size * Math.min(devicePixelRatio, 2)));
+  const pixels = Math.max(1, Math.round(size * Math.min(devicePixelRatio, Math.max(1, graphics.preset.pixelRatio))));
   if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
   mapContext.setTransform(pixels / size, 0, 0, pixels / size, 0, 0);
   if (galaxy) {
@@ -1078,12 +1109,12 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   mapContext.fill();
   mark(desert, desert.radius * scale);
   for (const body of extras) {
-    if (body.id === PIRATE_STATION_ID) {
+    if (body.id === PIRATE_STATION_ID || body.station) {
       const x = (body.x - left) * scale;
       const y = (body.y - top) * scale;
       mapContext.fillStyle = body.color;
       mapContext.fillRect(x - 4, y - 4, 8, 8);
-      mark(body, Math.max(8, body.radius * scale), `${body.label} · Пиратская станция`);
+      mark(body, Math.max(8, body.radius * scale), body.station ? body.label : `${body.label} · Пиратская станция`);
       continue;
     }
     if (!body.exitId) {
@@ -1139,7 +1170,8 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   for (const [id, loot] of spaceLoot ?? []) {
     const target = spaceLootTarget(id, loot);
     mapContext.fillStyle = loot.item === NOCTIL_SLIME ? "#9be8e1" : ITEMS[loot.item]?.oreColor ?? "#e5ba8f";
-    mapContext.fillRect((loot.x - left) * scale - 2, (loot.y - top) * scale - 2, 4, 4);
+    if (loot.anomalyUntil) drawAnomalySignal(mapContext, (loot.x - left) * scale, (loot.y - top) * scale, time, true);
+    else mapContext.fillRect((loot.x - left) * scale - 2, (loot.y - top) * scale - 2, 4, 4);
     mark(target, 7);
   }
 
@@ -1246,13 +1278,15 @@ function interpolateShip(player, time, motionTime) {
   return time < (player.thrustUntil ?? 0);
 }
 
+const starTransform = new DOMMatrix();
 function drawStarLayers(target, width, height, x, y, opacity = 1) {
   target.save();
   target.globalAlpha = opacity;
-  for (const { pattern, speed, size } of starLayers) {
-    const offsetX = (width / 2 - x * speed) % size;
-    const offsetY = (height / 2 - y * speed) % size;
-    pattern.setTransform(new DOMMatrix().translateSelf(offsetX, offsetY));
+  for (let i = 0; i < graphics.preset.stars; i++) {
+    const { pattern, speed, size } = starLayers[i];
+    starTransform.e = (width / 2 - x * speed) % size;
+    starTransform.f = (height / 2 - y * speed) % size;
+    pattern.setTransform(starTransform);
     target.fillStyle = pattern;
     target.fillRect(0, 0, width, height);
   }
@@ -1276,7 +1310,11 @@ function drawWorld(time) {
   const viewHeight = world.clientHeight;
   const width = viewWidth / cameraZoom;
   const height = viewHeight / cameraZoom;
-  const deviceRatio = Math.min(devicePixelRatio, 1.5);
+  const stats = graphics.sample(time, inventoryDialog.open || settingsDialog.open || document.hidden);
+  if (stats && !frameMetrics.parentElement.hidden) {
+    frameMetrics.textContent = `${stats.fps} FPS · ${stats.frameMs.toFixed(1)} мс · ${graphics.preset.label}`;
+  }
+  const deviceRatio = Math.min(devicePixelRatio, graphics.preset.pixelRatio);
   const ratio = deviceRatio * cameraZoom;
   const pixelWidth = Math.round(viewWidth * deviceRatio);
   const pixelHeight = Math.round(viewHeight * deviceRatio);
@@ -1311,8 +1349,13 @@ function drawWorld(time) {
   gameAudio.setThrust(Boolean(localSprite.hp && time < (localSprite.thrustUntil ?? 0)));
   const centerX = width / 2;
   const centerY = height / 2;
-  drawSpaceBackdrop(context, width, height, localSprite.x, localSprite.y, drawStarLayers);
+  drawSpaceBackdrop(context, width, height, localSprite.x, localSprite.y, drawStarLayers, liveSpaceToggle.checked);
 
+  if (liveSpaceToggle.checked) {
+    const sector = closestSystem(worldTopology().systems, localSprite);
+    liveSpace(context, width, height, localSprite.x, localSprite.y, time, sector.id, graphics.preset.id);
+    animating = true;
+  }
   const bodies = celestialTargets(time);
   const [planetTarget, sun, station, desert] = bodies;
   const sunX = centerX + sun.x - localSprite.x;
@@ -1322,7 +1365,7 @@ function drawWorld(time) {
     sunY + glowRadius > 0 && sunY - glowRadius < height;
   if (sunVisible) {
     renderSun ??= createSunRenderer();
-    renderSun(context, sunX, sunY, SUN_RADIUS, time);
+    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.preset.id === "low");
     animating = true;
   }
 
@@ -1330,18 +1373,21 @@ function drawWorld(time) {
   const planetLeft = centerX + planetX - localSprite.x - PLANET_RADIUS;
   const planetTop = centerY + planetY - localSprite.y - PLANET_RADIUS;
   const diameter = PLANET_RADIUS * 2;
-  if (planetLeft < width && planetTop < height &&
-      planetLeft + diameter > 0 && planetTop + diameter > 0) {
+  const halo = PLANET_RADIUS * (ATMOSPHERE_SCALE - 1);
+  if (planetLeft - halo < width && planetTop - halo < height &&
+      planetLeft + diameter + halo > 0 && planetTop + diameter + halo > 0) {
     const rotatingPlanet = renderPlanet?.(time, (sun.x - planetX) / PLANET_ORBIT_RADIUS,
-      (planetY - sun.y) / PLANET_ORBIT_RADIUS);
+      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.preset.id === "low");
     if (rotatingPlanet || planet.naturalWidth) {
-      context.drawImage(rotatingPlanet ?? planet, planetLeft, planetTop, diameter, diameter);
+      const padding = rotatingPlanet ? halo : 0;
+      context.drawImage(rotatingPlanet ?? planet, planetLeft - padding, planetTop - padding,
+        diameter + padding * 2, diameter + padding * 2);
       animating = true;
     }
   }
   if (drawDesertPlanet(desert, sun, centerX, centerY, width, height, time)) animating = true;
   const { gates, pirateStation } = worldTopology();
-  const remoteBodies = bodies.slice(4 + gates.length, -1);
+  const remoteBodies = bodies.slice(4 + gates.length, -1).filter(body => !body.station);
   if (drawRemoteBodies(context, remoteBodies, localSprite, width, height, 1, time)) animating = true;
   if (drawJumpGates(gates, centerX, centerY, width, height, time)) animating = true;
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
@@ -1354,7 +1400,7 @@ function drawWorld(time) {
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
   context.font = "13px system-ui";
   context.textAlign = "center";
-  if (drawShips(time, width, height, ratio, [station, pirateStation])) animating = true;
+  if (drawShips(time, width, height, ratio, [station, ...bodies.filter(body => body.station), pirateStation])) animating = true;
   drawFlightPath(centerX, centerY, route);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
@@ -1366,7 +1412,7 @@ function drawWorld(time) {
     if (!target.description) drawSelection(target, centerX, centerY, attacking);
   }
   drawObjectHover(centerX, centerY, bodies);
-  if (drawSolarHeat(time, width, height, [sun, ...remoteBodies.filter((body) => body.heatRadius)])) animating = true;
+  if (drawSolarHeat(time, width, height, worldTopology().stars)) animating = true;
   if (drawDamageNumbers(context, damageNumbers, centerX - localSprite.x, centerY - localSprite.y,
     width, height, time)) animating = true;
   if (drawJumpTransition(width, height, time)) animating = true;
@@ -1397,6 +1443,7 @@ function drawJumpTransition(width, height, time) {
   context.clip("evenodd");
   context.drawImage(image, 0, 0, width, height);
   context.restore();
+  if (liveSpaceToggle.checked) drawTunnel(context, x, y, width, height, progress);
   return true;
 }
 
@@ -1425,7 +1472,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
     if (body.heatRadius) {
       renderSun ??= createSunRenderer();
       if (body.id === "star:nival") target.filter = "hue-rotate(175deg)";
-      renderSun(target, x, y, radius, time);
+      renderSun(target, x, y, radius, time, graphics.preset.id === "low");
     } else {
       if (!remotePlanetImages.has(body.id)) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
@@ -1579,7 +1626,8 @@ function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
   const { radius } = desert;
   const x = centerX + desert.x - localSprite.x;
   const y = centerY + desert.y - localSprite.y;
-  if (x + radius < 0 || y + radius < 0 || x - radius > width || y - radius > height) return false;
+  const extent = radius * ATMOSPHERE_SCALE;
+  if (x + extent < 0 || y + extent < 0 || x - extent > width || y - extent > height) return false;
   if (renderDesertPlanet === undefined) {
     renderDesertPlanet = null;
     createPlanetRenderer({ desert: true }).then((renderer) => {
@@ -1589,9 +1637,9 @@ function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
   }
   const lightX = (sun.x - desert.x) / DESERT_ORBIT_RADIUS;
   const lightY = (desert.y - sun.y) / DESERT_ORBIT_RADIUS;
-  const image = renderDesertPlanet?.(time, lightX, lightY);
+  const image = renderDesertPlanet?.(time, lightX, lightY, graphics.preset.id === "low");
   if (image) {
-    context.drawImage(image, x - radius, y - radius, radius * 2, radius * 2);
+    context.drawImage(image, x - extent, y - extent, extent * 2, extent * 2);
     return true;
   }
   const light = context.createRadialGradient(x + lightX * radius * .5, y - lightY * radius * .5, 0,
@@ -1677,6 +1725,7 @@ function updateFlightEta(time) {
     ? estimateMovingArrival(localSprite, (offset) => {
       const arrival = elapsed + offset * 1000;
       if (dockTarget === PIRATE_STATION_ID) return pirateStationPosition(worldSize);
+      if (dockTarget.startsWith("station:")) return remoteStations(worldSize, arrival).find(({id}) => id === dockTarget);
       if (remotePlanetNames.has(dockTarget)) return remotePlanets(worldSize, arrival).find(({ id }) => id === dockTarget);
       if (dockTarget === "arid") return desertPlanetPosition(worldSize, arrival);
       const planet = planetPosition(worldSize, arrival);
@@ -1747,7 +1796,7 @@ function drawObjectHover(centerX, centerY, bodies) {
   objectTooltip.hidden = !target;
   if (!target) return;
   if (objectName.textContent !== target.label) objectName.textContent = target.label;
-  objectName.style.color = target.ship?.hostile ? HOSTILE_NAME_COLOR : "";
+  objectName.style.color = target.ship?.hostile ? HOSTILE_NAME_COLOR : target.ship?.labelColor ?? "";
   objectHealth.hidden = !target.ship && !target.description;
   if (target.description) objectHealth.textContent = target.description;
   if (target.ship) {
@@ -1890,7 +1939,10 @@ function drawShips(time, width, height, ratio, stations) {
     }
   }
   const region = modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
-  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations, region, aliens);
+  if (graphics.preset.trails) engineTrails(context, entries, localSprite, width, height, time);
+  const star = closestSystem(worldTopology().stars, localSprite);
+  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations,
+    region, aliens, graphics.preset, star, localSprite);
   if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   for (const station of visibleStations) {
     const { x, y, radius, label } = station;
@@ -1983,13 +2035,14 @@ function drawNoctilStatus(alien, time) {
 
 function drawSpaceLoot(originX, originY, width, height, time) {
   let visible = false;
-  for (const [id, { x, y, item }] of spaceLoot ?? []) {
+  for (const [id, { x, y, item, anomalyUntil }] of spaceLoot ?? []) {
     if (lootPickups.has(id)) continue;
     const screenX = originX + x;
     const screenY = originY + y;
     if (screenX < -22 || screenY < -22 || screenX > width + 22 || screenY > height + 22) continue;
     visible = true;
     const phase = time / 950 + x;
+    if (anomalyUntil) drawAnomalySignal(context, screenX, screenY, time);
     context.save();
     context.translate(screenX, screenY + .45 * Math.sin(phase));
     paintResource(item, context, phase);
@@ -2158,17 +2211,6 @@ const endpoint = import.meta.env.VITE_COLYSEUS_URL ||
 const sessionKey = `mmo-session:${endpoint}`;
 const pilotKey = `mmo-pilot:${endpoint}`;
 
-function joinCharacter(nickname) {
-  const key = `mmo-character:${endpoint}:${nickname.normalize("NFC").toLowerCase()}`;
-  let inventoryToken = localStorage.getItem(key);
-  if (!inventoryToken) {
-    inventoryToken = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-      (byte) => byte.toString(16).padStart(2, "0")).join("");
-    localStorage.setItem(key, inventoryToken);
-  }
-  return client.joinOrCreate("world", { nickname, inventoryToken });
-}
-
 async function restoreRoom(token) {
   if (!token) return null;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -2219,7 +2261,7 @@ async function connect(nickname, reconnectionToken) {
       return;
     }
     const restored = await restoreRoom(reconnectionToken);
-    const room = restored ?? (nickname && await joinCharacter(nickname));
+    const room = restored ?? (!reconnectionToken && nickname && await joinAccount(client, endpoint, nickname));
     if (!room) throw new Error("No character to restore.");
     if (nickname) sessionStorage.setItem(pilotKey, nickname);
     const saveToken = () => sessionStorage.setItem(sessionKey, room.reconnectionToken);
@@ -2362,6 +2404,10 @@ async function connect(nickname, reconnectionToken) {
       selectionId = undefined;
     });
     activeRoom = room;
+    bindTransfer(room);
+    showAccount(room);
+    monitorConnection(room);
+    bindNetwork(room);
     inventoryPanel.bind(room);
     chat.bind(room);
     menu.hidden = true;
@@ -2456,9 +2502,12 @@ async function connect(nickname, reconnectionToken) {
         sprite.repairDroid = player.repairDroid;
         sprite.model = player.model;
         const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
-        sprite.hostile = player.faction === PIRATE_FACTION;
-        sprite.hoverLabel = sprite.hostile ? `Пират · ${player.nickname}` : undefined;
-        if (patrol) sprite.labelColor = "#7ee8ff";
+        sprite.friendly = !sprite.local && sameFaction(localPlayer.faction, player.faction);
+        sprite.hostile = player.faction === PIRATE_FACTION || rivalFaction(localPlayer.faction, player.faction);
+        const faction = FACTIONS[player.faction];
+        sprite.hoverLabel = faction ? `${player.nickname} · ${faction.name} · ${sprite.local ? "Вы" : sprite.friendly ? "Союзник" : "Противник"}`
+          : sprite.hostile ? `Пират · ${player.nickname}` : undefined;
+        sprite.labelColor = sprite.friendly ? "#82e5a5" : patrol ? "#7ee8ff" : undefined;
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
           Math.hypot(player.x - sprite.x, player.y - sprite.y) > 1000;
@@ -2500,6 +2549,7 @@ async function connect(nickname, reconnectionToken) {
       meteoriteSprites.clear();
       meteoriteImpacts.length = 0;
       sessionStorage.removeItem(sessionKey);
+      sessionStorage.removeItem(pilotKey);
       status.textContent = code === CloseCode.WITH_ERROR && reason?.includes("not registered")
         ? "Клиент и сервер используют разные версии игры."
         : "Соединение закрыто.";
@@ -2548,10 +2598,16 @@ async function connect(nickname, reconnectionToken) {
     });
   } catch (error) {
     if (restoring) sessionStorage.removeItem(sessionKey);
-    else console.error(error);
-    status.textContent = restoring
-      ? "Сессия завершилась. Введите ник, чтобы начать игру."
-      : "Не удалось подключиться. Попробуйте ещё раз.";
+    if (accountError(error)) status.textContent = accountError(error);
+    else if (document.querySelector("#transfer-code").value.trim()) {
+      status.textContent = "Проверьте ник, срок действия кода и выход на старом устройстве.";
+    } else if (error.message?.includes("Invalid or expired character transfer")) {
+      status.textContent = "Пилот перенесён. Для возврата получите новый код на другом устройстве.";
+    } else {
+      status.textContent = restoring
+        ? "Сессия завершилась. Введите ник, чтобы начать игру."
+        : "Не удалось подключиться. Попробуйте ещё раз.";
+    }
     nicknameInput.disabled = false;
     button.disabled = false;
   }
@@ -2559,4 +2615,4 @@ async function connect(nickname, reconnectionToken) {
 
 const savedToken = client && sessionStorage.getItem(sessionKey);
 const savedPilot = client && sessionStorage.getItem(pilotKey);
-if (savedToken || savedPilot) void connect(savedPilot, savedToken);
+if (savedToken) void connect(savedPilot, savedToken);

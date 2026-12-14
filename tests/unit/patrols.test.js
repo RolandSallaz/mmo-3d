@@ -15,6 +15,8 @@ function createRoom() {
     planet: { x: home.x + 4100, y: home.y },
     arid: { x: home.x + 2400, y: home.y },
     "planet:nival:0": systemById.get("nival"),
+    "planet:nival:1": systemById.get("nival"),
+    "planet:saffron:0": systemById.get("saffron"),
     "planet:saffron:1": systemById.get("saffron"),
   };
   return {
@@ -30,13 +32,9 @@ test("solar patrols prioritize an unprovoked pirate on the first tick after a ga
   const room = createRoom();
   const fleet = new SecurityFleet(room, createShip, sectorAt);
   const pirate = createShip({ ...systemById.get("belt"), faction: PIRATE_FACTION });
-  const wanted = createShip(room.planet);
   room.state.players.set("pirate", pirate);
-  room.state.players.set("wanted", wanted);
-  fleet.warrants.set("wanted", 2000);
   fleet.update(room, 1 / 30, 1000, new Map());
   const patrols = [...fleet.pilots.values()];
-  assert.ok(patrols.some(({ ship }) => ship.attackTarget === "wanted"));
 
   const gates = jumpGates(WORLD_SIZE);
   for (const [sector, belt] of Object.entries(HOME_BELTS)) {
@@ -70,4 +68,53 @@ test("Black Dock guards engage a foreign patrol on entry and stand down when it 
   Object.assign(intruder, outside);
   fleet.update(room, 1 / 30, 1066, new Map());
   assert.ok(guards.every(({ ship }) => !ship.attackTarget));
+});
+
+test("patrol escorts cargo and a nearby convoy can trigger a time-limited distress signal", () => {
+  const room = createRoom();
+  const patrols = new SecurityFleet(room, createShip, sectorAt);
+  const pirates = new PirateFleet(room, createShip, sectorAt);
+  const trader = createShip({ x: room.planet.x + 1500, y: room.planet.y, heading: 0, nickname: "Мира" });
+  room.traders.pilots.set("trader", { ship: trader, cargo: { item: "ironOre", quantity: 3 } });
+  const point = patrols.escortPoint(room, [...patrols.pilots.values()][0], room.planet, 1000);
+  assert.equal(point.x, trader.x + 120);
+  const raider = pirates.pilots.get("npc:raider:2");
+  raider.guardsHarbor = true;
+  const messages = [];
+  room.clients = [{ sessionId: "pilot", send: (_, text) => messages.push(text) }];
+  room.state.players.set("pilot", createShip(trader));
+  pirates.raidConvoy(room, 0, [room.planet]);
+  pirates.raidConvoy(room, 180000, [room.planet]);
+  assert.match(messages[0], /Мира/);
+  assert.equal(raider.raidUntil, 225000);
+  assert.equal(raider.guardsHarbor, false);
+  pirates.raidConvoy(room, 180001, [room.planet]);
+  assert.equal(messages.length, 1);
+});
+
+test("faction patrols defend local allies and release the attacker after 90 seconds", () => {
+  for (const [sector, faction] of Object.entries({ lumena: "dawn", nival: "polar", saffron: "amber" })) {
+    const room = createRoom();
+    room.clients = { getById: () => undefined };
+    const fleet = new SecurityFleet(room, createShip, sectorAt);
+    const location = systemById.get(sector);
+    const attacker = createShip({ ...location, faction: faction === "polar" ? "amber" : "polar" });
+    room.state.players.set("enemy", attacker);
+    room.state.players.set("ally", createShip({ ...location, faction }));
+    function check(now, defending) {
+      fleet.update(room, 1 / 30, now, new Map());
+      for (const pilot of fleet.pilots.values()) {
+        assert.equal(pilot.ship.attackTarget === "enemy", defending && pilot.sector === sector, sector);
+      }
+    }
+    check(1000, false);
+    fleet.report(room, "enemy", "ally", 1010);
+    room.state.players.set("pirate", createShip({ ...location, faction: PIRATE_FACTION }));
+    check(1050, true);
+    Object.assign(attacker, systemById.get("belt"));
+    check(1100, false);
+    Object.assign(attacker, location);
+    check(1200, true);
+    check(91010, false);
+  }
 });

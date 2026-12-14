@@ -7,7 +7,7 @@ import courierProfileUrl from "./courier-profile.webp";
 import scoutProfileUrl from "./ship-profile.webp";
 import { resourceIcon } from "./resource-sprites.js";
 import {
-  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, STARTER_HP,
+  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, BUILDABLE_HULLS, hullHp,
   canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
@@ -285,7 +285,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
 
   function shipName(model) {
     if (model === COURIER_HULL) return courierReward.name;
-    return model === STARTER_HULL ? "Кедр К‑1" : "Лёгкий разведчик";
+    return model === STARTER_HULL ? "Кедр К‑1" : BUILDABLE_HULLS[model]?.name ?? "Лёгкий разведчик";
   }
 
   function renderFleet() {
@@ -465,7 +465,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     dialog.querySelector("#ship-title").textContent = name;
     previewImage.src = capsule ? capsuleProfileUrl : inventory.shipModel === COURIER_HULL ? courierProfileUrl : scoutProfileUrl;
     previewImage.alt = name;
-    dialog.querySelector("#ship-hull").textContent = String(capsule ? STARTER_HP : 100);
+    dialog.querySelector("#ship-hull").textContent = String(hullHp(inventory.shipModel));
     const engine = engineModel(inventory.equipment.engine);
     shipSpeed.textContent = `${getShipSpeed(inventory.shipModel, engine.speed, inventory.equipment["engine-secondary"])} ед/с`;
     pending = false;

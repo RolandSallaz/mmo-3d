@@ -1,3 +1,4 @@
+import { batchParts } from "./batch-parts.js";
 import { BoxGeometry, CylinderGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, Vector2 } from "three";
 import { WEAPON_MODELS } from "../shared/equipment.js";
 import { MISSILE_TUBES, WEAPON_BARREL_HEIGHT, WEAPON_BARREL_REACH } from "../shared/ship-geometry.js";
@@ -85,5 +86,6 @@ export function createShipWeaponModels() {
     cylinder(turret, glow, 0.077, reach - 0.08, reach);
     weapons[id] = turret;
   }
+  for (const group of [socket, bellySocket, ...Object.values(weapons)]) batchParts(group);
   return { socket, bellySocket, weapons };
 }

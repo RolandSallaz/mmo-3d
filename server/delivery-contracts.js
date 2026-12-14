@@ -1,3 +1,5 @@
+import { recordDelivery } from "./career.js";
+import { awardExperience } from "./workshop.js";
 import { createHash } from "node:crypto";
 import { CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS, deliveryTerms } from "../shared/delivery-contracts.js";
 
@@ -12,9 +14,11 @@ export function deliveryOffers(inventory, characterId, start) {
     const offset = index * 3;
     const [finish] = destinations.splice(hash[offset] % destinations.length, 1)[0];
     const load = loads.splice(hash[offset + 1] % loads.length, 1)[0];
+    const terms = deliveryTerms(start, finish);
+    terms.credits += Math.floor(terms.credits * 5 * (inventory.skills?.courier ?? 0) / 100);
     return {
       id: `${hash.subarray(12, 24).toString("hex")}-${index}`, start, finish, load,
-      ...deliveryTerms(start, finish),
+      ...terms,
     };
   });
 }
@@ -38,6 +42,8 @@ export function completeDeliveryContract(inventory, message, port) {
   if (slot < 0) return false;
   inventory.cargo[slot] = null;
   inventory.credits += contract.credits;
+  awardExperience(inventory, 20);
+  recordDelivery(inventory);
   delete inventory.deliveryContract;
   return true;
 }
