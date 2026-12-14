@@ -3,7 +3,6 @@ import { drawOutpost, setupOutposts } from "./outposts.js";
 import { FACTIONS, sameFaction, rivalFaction } from "../shared/factions.js";
 import { bindNetwork } from "./port-network.js";
 import { joinAccount, showAccount, accountError } from "./accounts.js";
-import { bindTransfer } from "./transfer.js";
 import { monitorConnection } from "./network-stats.js";
 import { paintResource } from "./resource-sprites.js";
 import { drawAnomalySignal } from "./anomaly-effect.js";
@@ -12,7 +11,8 @@ import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH, NOCTIL_VARIANTS } from "../shared/n
 import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createLiveSpace, drawTunnel } from "./live-space.js";
 import { createStarLayers } from "./starfield.js";
-import { createSpaceBackdrop, paintPlanet } from "./space-backdrop.js";
+import { createSpaceBackdrop } from "./space-backdrop.js";
+import { PLANET_FILL } from "./space-textures.js";
 import lumenaBackdrop from "./lumena-backdrop.webp";
 import nivalBackdrop from "./nival-backdrop.webp";
 import saffronBackdrop from "./saffron-backdrop.webp";
@@ -230,7 +230,7 @@ let serverClockOffset;
 let previousFrame;
 let renderSun;
 let gateImages;
-const remotePlanetImages = new Map();
+const remotePlanetInputs = new Map();
 let jumpTransition;
 
 function orbitTime(time) {
@@ -294,7 +294,7 @@ const inventoryPanel = setupInventory(() => {
 }, (message) => {
   market.showError(message);
   quests.showError(message);
-});
+}, () => quests.openJournal());
 for (const button of document.querySelectorAll(".port-services-open")) {
   button.addEventListener("click", inventoryPanel.reopenServices);
 }
@@ -698,33 +698,39 @@ function toggleCombatFire() {
 }
 
 function updateCombatHud(selected) {
-  combatHud.hidden = !combatAvailable();
+  const approach = localSprite.landing === "approach" && Boolean(selected) && canNavigate() &&
+    !world.hidden && !mobilePortrait.matches;
+  combatHud.hidden = !approach && !combatAvailable();
   if (combatHud.hidden) return;
+  combatHud.classList.toggle("approaching", approach);
   const firing = Boolean(localSprite.attackTarget);
-  const target = selected?.ship ? selected : undefined;
+  const target = selected;
   const ship = target?.ship;
-  const ally = target && (friendlyContact(target.id) || friendlyContact(ship.owner));
+  const ally = ship && (friendlyContact(target.id) || friendlyContact(ship.owner));
   const armed = hasCombatWeapon();
-  const state = firing ? "Автоогонь" : ally ? "Союзник" :
+  const state = approach ? "" : firing ? "Автоогонь" : !ship ? "" : ally ? "Союзник" :
     !armed ? "Оружие не установлено" : ship?.hostile ? "Противник" :
-    ship?.meteorite ? "Добыча" : ship ? "Цель выбрана" : "Выберите цель";
-  const name = target?.label ?? "Нет цели";
+    ship?.meteorite ? "Добыча" : "";
+  const name = target?.label ?? target?.name ?? "";
   if (combatTarget.textContent !== name) combatTarget.textContent = name;
   if (combatState.textContent !== state) combatState.textContent = state;
   combatHud.classList.toggle("is-firing", firing);
-  combatHud.classList.toggle("has-target", Boolean(ship));
+  combatHud.classList.toggle("has-target", Boolean(target));
   combatFire.disabled = !firing && (!armed || Boolean(ship && !isCombatTarget(target)));
+  const fireHint = !firing && !armed ? "Оружие не установлено" : "Атака или остановка (Пробел)";
+  if (combatFire.title !== fireHint) combatFire.title = fireHint;
   combatClear.disabled = !selectionId && !firing;
   const fireLabel = firing ? "Стоп" : "Огонь";
   if (combatFireLabel.textContent !== fireLabel) combatFireLabel.textContent = fireLabel;
   if (combatFire.getAttribute("aria-pressed") !== String(firing)) {
     combatFire.setAttribute("aria-pressed", String(firing));
   }
-  combatDistance.hidden = !ship;
+  combatDistance.hidden = !target;
   combatVitals.hidden = !ship;
-  if (!ship) return;
+  if (!target) return;
   const distance = `${Math.round(Math.hypot(target.x - localSprite.x, target.y - localSprite.y))} ед.`;
   if (combatDistance.textContent !== distance) combatDistance.textContent = distance;
+  if (!ship) return;
   const maxHp = ship.maxHp ?? (ship.missile ? MISSILE_MODEL.missileHp : ship.hp);
   if (combatHull.max !== Math.max(1, maxHp)) combatHull.max = Math.max(1, maxHp);
   if (combatHull.value !== ship.hp) combatHull.value = ship.hp;
@@ -1421,7 +1427,7 @@ function drawWorld(time) {
   if (planetLeft - halo < width && planetTop - halo < height &&
       planetLeft + diameter + halo > 0 && planetTop + diameter + halo > 0) {
     const rotatingPlanet = renderPlanet?.(time, (sun.x - planetX) / PLANET_ORBIT_RADIUS,
-      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.preset.id === "low");
+      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.preset.id === "low", diameter * ATMOSPHERE_SCALE * ratio);
     if (rotatingPlanet || planet.naturalWidth) {
       const padding = rotatingPlanet ? halo : 0;
       context.drawImage(rotatingPlanet ?? planet, planetLeft - padding, planetTop - padding,
@@ -1459,7 +1465,7 @@ function drawWorld(time) {
   drawFlightPath(centerX, centerY, route);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
-  targetStatus.hidden = !target || Boolean(target.ship && !combatHud.hidden);
+  targetStatus.hidden = !target || (!target.lootId && !combatHud.hidden);
   if (target) {
     const attacking = localSprite.attackTarget === target.id;
     const label = target.lootId ? `${target.label} · ${mobileInput.matches ? "Коснитесь, чтобы подобрать" : "ЛКМ — подобрать"}` : `${attacking ? "Атака" : "Цель"} · ${target.label}`;
@@ -1529,16 +1535,19 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
       if (body.id === "star:nival") target.filter = "hue-rotate(175deg)";
       renderSun(target, x, y, radius, time, graphics.preset.id === "low");
     } else {
-      if (!remotePlanetImages.has(body.id)) {
+      if (!remotePlanetInputs.has(body.id)) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
         const seed = [...body.id].reduce((value, char) => Math.imul(value, 31) + char.charCodeAt(0), 0);
-        remotePlanetImages.set(body.id, paintPlanet(seed, color));
+        remotePlanetInputs.set(body.id, { seed, color });
       }
       const angle = Math.atan2(body.system.y - body.y, body.system.x - body.x);
-      const extent = radius * 128 / 97;
+      const extent = radius / PLANET_FILL;
+      const { seed, color } = remotePlanetInputs.get(body.id);
+      const { a, b } = target.getTransform();
+      const image = drawSpaceBackdrop.planet(body.id, seed, color, extent * 2 * Math.hypot(a, b));
       target.translate(x, y);
       target.rotate(angle - Math.atan2(-.49, -.79));
-      target.drawImage(remotePlanetImages.get(body.id), -extent, -extent, extent * 2, extent * 2);
+      target.drawImage(image, -extent, -extent, extent * 2, extent * 2);
     }
     target.restore();
   }
@@ -1692,7 +1701,8 @@ function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
   }
   const lightX = (sun.x - desert.x) / DESERT_ORBIT_RADIUS;
   const lightY = (desert.y - sun.y) / DESERT_ORBIT_RADIUS;
-  const image = renderDesertPlanet?.(time, lightX, lightY, graphics.preset.id === "low");
+  const image = renderDesertPlanet?.(time, lightX, lightY, graphics.preset.id === "low",
+    2 * extent * context.getTransform().a);
   if (image) {
     context.drawImage(image, x - extent, y - extent, extent * 2, extent * 2);
     return true;
@@ -1736,10 +1746,17 @@ function selectionColor(hostile, attacking) {
 
 function drawSelection(target, centerX, centerY, attacking) {
   context.strokeStyle = selectionColor(target.ship?.hostile, attacking);
-  context.lineWidth = 2 / cameraZoom;
+  context.lineWidth = 1.8 / cameraZoom;
+  const x = centerX + target.x - localSprite.x;
+  const y = centerY + target.y - localSprite.y;
+  const radius = target.radius + (target.ship?.missile ? 3 : 8) / cameraZoom;
+  const halfArc = Math.min(.46, 22 / (radius * cameraZoom));
   context.beginPath();
-  context.arc(centerX + target.x - localSprite.x, centerY + target.y - localSprite.y,
-    target.radius + (target.ship?.missile ? 3 : 9), 0, Math.PI * 2);
+  for (let i = 0; i < 4; i++) {
+    const angle = Math.PI * (.25 + i / 2);
+    context.moveTo(x + radius * Math.cos(angle - halfArc), y + radius * Math.sin(angle - halfArc));
+    context.arc(x, y, radius, angle - halfArc, angle + halfArc);
+  }
   context.stroke();
 }
 
@@ -2316,7 +2333,7 @@ async function connect(nickname, reconnectionToken) {
       return;
     }
     const restored = await restoreRoom(reconnectionToken);
-    const room = restored ?? (!reconnectionToken && nickname && await joinAccount(client, endpoint, nickname));
+    const room = restored ?? (!reconnectionToken && nickname && await joinAccount(client, nickname));
     if (!room) throw new Error("No character to restore.");
     if (nickname) sessionStorage.setItem(pilotKey, nickname);
     const saveToken = () => sessionStorage.setItem(sessionKey, room.reconnectionToken);
@@ -2465,7 +2482,6 @@ async function connect(nickname, reconnectionToken) {
       selectionId = undefined;
     });
     activeRoom = room;
-    bindTransfer(room);
     showAccount(room);
     monitorConnection(room);
     bindNetwork(room);
@@ -2661,12 +2677,9 @@ async function connect(nickname, reconnectionToken) {
     });
   } catch (error) {
     if (restoring) sessionStorage.removeItem(sessionKey);
-    if (accountError(error)) status.textContent = accountError(error);
-    else if (document.querySelector("#transfer-code").value.trim()) {
-      status.textContent = "Проверьте ник, срок действия кода и выход на старом устройстве.";
-    } else if (error.message?.includes("Invalid or expired character transfer")) {
-      status.textContent = "Пилот перенесён. Для возврата получите новый код на другом устройстве.";
-    } else {
+    const message = accountError(error);
+    if (message !== undefined) status.textContent = message;
+    else {
       status.textContent = restoring
         ? "Сессия завершилась. Введите ник, чтобы начать игру."
         : "Не удалось подключиться. Попробуйте ещё раз.";

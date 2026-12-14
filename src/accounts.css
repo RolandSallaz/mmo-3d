@@ -1,18 +1,108 @@
-#menu { width:min(100%,26rem); padding:22px; border-radius:14px; margin:clamp(0px,4vh,44px) auto 0; box-shadow:0 24px 70px #0008 }
-#menu h1 { font:600 1.3rem var(--console-type); margin:0 0 .45rem }
-#menu .auth-tabs { display:flex; background:#05121c; padding:4px; border-radius:8px; margin-bottom:5px }
-.auth-tabs button { flex:auto; padding:.7rem .4rem; border:none; background:none; color:var(--console-muted); border-radius:6px; cursor:pointer }
-.auth-tabs button[aria-pressed=true] { background:#20404a; color:var(--console-accent) }
-.auth-tabs button:hover { color:white }
-#menu input[type=password] { font:inherit; width:100%; box-sizing:border-box; padding:.7rem; border:1px solid var(--console-edge); border-radius:5px; background:var(--console-panel); color:inherit }
-#menu :focus-visible { outline:2px solid var(--console-accent); outline-offset:2px }
-#signup:not([hidden]) { display:grid; gap:10px }
-#signup fieldset { display:grid; gap:7px; padding:0; border:0; margin:.4rem 0 }
-#signup legend { padding:0 0 .55rem }
-#signup fieldset label { display:flex; gap:12px; align-items:center; background:#0b1725; padding:.55rem; border:1px solid var(--console-edge); border-left:3px solid var(--tone); border-radius:7px; cursor:pointer; font-size:.82rem; color:var(--console-muted) }
-#signup fieldset label:is(:hover,:has(:checked)) { background:#1b3142; border-color:var(--tone) }
-#signup b { display:block; font-size:.96rem; color:var(--tone); margin-bottom:.2rem }
-#signup input { accent-color:var(--tone) }
-#signup small { color:var(--console-muted) }
-#menu:not([hidden]) + #status { text-align:center; color:var(--console-credit) }
+:root:has(#menu:not([hidden])) {
+  background: linear-gradient(90deg, #060716ed, #080a1cc9 26%, transparent 62%),
+    #070918 url("./orbit.webp") center / cover no-repeat fixed;
+}
 body:has(#menu:not([hidden])) { overflow:auto }
+main:has(#menu:not([hidden])) {
+  box-sizing:border-box;
+  min-height:100svh;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  padding:40px 6vw 40px clamp(36px,10vw,210px);
+}
+#menu, #menu:not([hidden]) + #status {
+  width:min(390px,100%);
+  color:#f8f8ff;
+  font-family:"Segoe UI",system-ui,sans-serif;
+}
+#menu .orbit-brand {
+  display:flex;
+  align-items:center;
+  gap:14px;
+  font:900 25px Arial,sans-serif;
+  letter-spacing:.22em;
+  margin-bottom:clamp(32px,7vh,86px);
+}
+.orbit-brand svg { color:#b8a6ff }
+#menu h1 { margin:0 0 26px; font-size:clamp(32px,3vw,44px); letter-spacing:-.04em; line-height:1.15 }
+#credentials label { display:block; font-size:14px; font-weight:550; margin:18px 0 8px; color:#e4e3f3 }
+#menu [hidden] { display:none }
+.auth-field { position:relative; color:#a6a6c1 }
+.auth-field svg { width:20px; height:20px; stroke:currentColor; stroke-width:1.6; fill:none; stroke-linecap:round }
+.auth-field > svg { position:absolute; top:17px; left:17px; pointer-events:none }
+.auth-field input {
+  box-sizing:border-box; width:100%; height:54px; padding:0 46px;
+  font:inherit; border:1px solid #ffffff38; border-radius:12px;
+  background:#191a32b8; color:white; backdrop-filter:blur(14px);
+}
+.auth-field > svg { z-index:1 }
+.auth-field input::placeholder { color:#a6a6bb }
+#menu :focus-visible { outline:2px solid #baaaff; outline-offset:2px }
+#menu button { background:none; border:none; font-family:inherit; cursor:pointer; color:#c6b3ff }
+#menu button:hover { color:white }
+#menu #reveal { position:absolute; top:0; bottom:0; right:0; width:52px; color:inherit; display:grid; place-items:center }
+#menu #reveal:is(:hover,[aria-pressed=true]) { color:white }
+#menu #join {
+  width:100%; min-height:54px; border-radius:12px; font-size:16px; font-weight:650;
+}
+#menu #join {
+  margin-top:26px; background:linear-gradient(105deg,#d1bcff,#a79aff);
+  color:#17112c; box-shadow:0 8px 36px #9373ff26;
+}
+#join::after { content:""; display:inline-block; margin-left:12px; width:20px; height:16px; vertical-align:-2px;
+  background:currentColor; clip-path:polygon(0 44%,80% 44%,49% 8%,57% 0,100% 50%,57% 100%,49% 92%,80% 56%,0 56%) }
+#join:hover { filter:brightness(1.1) }
+#join:disabled { opacity:.65 }
+.switch-mode { text-align:center; font-size:15px; color:#bebdd2; margin-top:18px }
+#menu .switch-mode button { font-size:inherit; font-weight:600; padding:4px }
+#menu:not([hidden]) + #status { text-align:center; color:#ffdfb4; font-size:14px; margin-top:14px }
+@media (max-width:760px) {
+  :root:has(#menu:not([hidden])) {
+    background:linear-gradient(180deg,transparent,#070918e8 34%,#070918 65%),
+      #070918 url("./orbit.webp") 75% top / auto 52svh no-repeat;
+  }
+  main:has(#menu:not([hidden])) { align-items:center; justify-content:flex-start; padding:24px 6vw 36px }
+  #menu .orbit-brand { margin-bottom:clamp(86px,19svh,200px); font-size:20px; text-shadow:0 2px 6px #000 }
+}
+@media (max-height:700px) {
+  #menu .orbit-brand { margin-bottom:24px }
+  main:has(#menu:not([hidden])) { padding-block:22px }
+}
+
+#game-news { display:none }
+#menu:not([hidden]) ~ #game-news {
+  display:block;
+  position:absolute;
+  right:5vw;
+  bottom:6vh;
+  width:min(430px,41vw);
+  box-sizing:border-box;
+  padding:20px 24px 24px;
+  background:linear-gradient(115deg,#16142bd9,#101126c7);
+  border:1px solid #eeeaff38;
+  border-radius:18px;
+  backdrop-filter:blur(20px);
+  color:#faf8ff;
+  font-family:"Segoe UI",system-ui,sans-serif;
+}
+#game-news header { display:flex; align-items:center; gap:8px; margin-bottom:16px }
+#game-news strong { margin-right:auto; font-size:13px; letter-spacing:.12em; text-transform:uppercase; color:#d5c7ff }
+#news-count { color:#c7c3d9; font-size:13px; margin-right:6px; font-variant-numeric:tabular-nums }
+#game-news button, #menu:not([hidden]) ~ #display-controls button {
+  background:#19183099; border:1px solid #ffffff3b; color:white; border-radius:11px; cursor:pointer;
+}
+#game-news button { width:36px; height:36px; font:25px/1 Arial; padding:0 0 4px }
+#game-news button:hover, #menu:not([hidden]) ~ #display-controls button:hover { background:#544877 }
+#game-news time { color:#bfbbd2; font-size:13px }
+#game-news h2 { font-size:clamp(20px,1.7vw,24px); line-height:1.2; margin:5px 0 10px; letter-spacing:-.02em }
+#game-news p { margin:0; color:#e0ddeb; font-size:15px; line-height:1.5 }
+#menu:not([hidden]) ~ #display-controls { top:24px; bottom:auto; right:3vw; position:absolute }
+@media (max-width:950px), (max-height:520px) {
+  #menu:not([hidden]) ~ #game-news {
+    position:relative; right:auto; bottom:auto; width:min(390px,100%); margin-top:44px; padding:18px;
+  }
+  #menu:not([hidden]) ~ #display-controls button { width:36px; height:36px }
+  #menu .orbit-brand { font-size:18px; gap:6px }
+  #menu .orbit-brand svg { width:42px }
+}

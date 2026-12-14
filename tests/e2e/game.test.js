@@ -1,3 +1,4 @@
+import { randomBytes, scryptSync } from "node:crypto";
 import { OUTPOSTS } from "../../shared/outposts.js";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -35,15 +36,16 @@ async function inBrowser(label, pilot, check, options) {
   page.setDefaultTimeout(15_000);
   try {
     await context.tracing.start({ snapshots: true });
-    if (pilot.token) {
-      await page.addInitScript(({ key, token }) => localStorage.setItem(key, token), {
-        key: `mmo-character:${game.endpoint}:${pilot.nickname.toLowerCase()}`, token: pilot.token,
-      });
-    }
+    const { id, nickname } = pilot.id ? pilot : await createPilot(game, pilot);
+    const password = "Test-browser-54";
+    const salt = randomBytes(16);
+    const verifier = scryptSync(password, salt, 64, { N:131072, r:8, p:1, maxmem:192*1024*1024 });
+    await game.pool.query("INSERT INTO pilot_accounts(login,character_id,salt,verifier) VALUES ($1,$2,$3,$4)",
+      [nickname.normalize("NFKC").toLowerCase(), id, salt, verifier]);
     await page.goto(game.baseURL);
-    await page.locator("[data-mode=guest]").click();
-    await page.getByRole("textbox", { name: "Ник", exact: true }).fill(pilot.nickname);
-    await page.getByRole("button", { name: "Начать игру" }).click();
+    await page.fill("#nickname", nickname);
+    await page.fill("#account-pass", password);
+    await page.click("#join");
     await check(page);
   } catch (error) {
     const directory = join("test-results", label);
@@ -68,7 +70,16 @@ test("the NPC trader leaves Arid on a route to another system", { timeout: 25_00
 });
 
 test("a new browser player accepts the first quest, sees the container and launches", { timeout: 45_000 }, async () => {
-  await inBrowser("first-quest", { nickname: "Первый рейс" }, async (page) => {
+  const nickname = "Первый рейс";
+  await inBrowser("first-quest", { nickname }, async (page) => {
+    await page.getByRole("tab", { name: "Ангар" }).click();
+    await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
+    await page.screenshot({path:"test-results/hangar.png"});
+    assert.equal(await page.locator("#inventory-credits").innerText(), "0");
+    assert.equal(await page.locator("#cargo-grid").getByRole("button", { name: "Дроид-ремонтник", exact: true }).count(), 0);
+    const { rows: [{ inventory }] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE nickname = $1", [nickname]);
+    assert.equal(inventory.equipment.module, REPAIR_DROID);
+
     await page.getByRole("tab", { name: "Задания" }).click();
     const first = page.locator('[data-quest="firstDelivery"]');
     await first.getByText("Доступен").waitFor();
@@ -76,12 +87,43 @@ test("a new browser player accepts the first quest, sees the container and launc
     await page.locator("#quest-fine").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Принять задание" }).click();
     await first.getByText("В пути").waitFor();
+    await page.locator('[data-quest^="delivery:"]').first().click();
+    await page.click("#journal-close");
+    await page.waitForSelector("#dock-hangar");
+    await page.keyboard.press("j");
+    await page.waitForSelector("#quest-progress");
+    assert.equal(await first.getAttribute("aria-current"), "true");
+    await page.screenshot({path:"test-results/active.png"});
+    await page.setViewportSize({ width:780, height:390 });
+    await page.screenshot({path:"test-results/journal-mobile.png"});
+    assert.equal(await page.locator("#quest-navigate").evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.bottom <= innerHeight && bounds.right <= innerWidth && bounds.height > 0;
+    }), true);
+    await page.setViewportSize({ width:1280, height:800 });
     await page.getByRole("tab", { name: "Ангар" }).click();
-    await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
     await page.locator("#cargo-grid").getByRole("button", { name: /Стартовый груз/ }).waitFor();
     await page.getByRole("button", { name: "Взлететь", exact: true }).click();
     await page.locator("#inventory").waitFor({ state: "hidden" });
     await page.locator("#world").waitFor();
+    await page.waitForSelector("#combat-hud");
+    assert.equal(await page.isVisible(".combat-readout"), false);
+    await page.screenshot({path:"test-results/flight.png"});
+    await page.keyboard.press("j");
+    await page.waitForSelector("#journal-close");
+    for (const id of ["inventory-party","port-open","display-controls","inventory-close","inventory-credits"]) {
+      assert.equal(await page.isVisible("#" + id), false, id);
+    }
+    await page.screenshot({path:"test-results/flight-journal.png"});
+    await page.click("#journal-close");
+    await page.waitForSelector("#inventory", { state:"hidden" });
+    await page.reload();
+    await page.locator("#quest-tracker-list").getByText("Доставить груз").waitFor();
+    await page.keyboard.press("j");
+    await page.waitForSelector("#quest-progress");
+    assert.equal(await page.innerText("#delivery-quest-title"), "Первая доставка");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#inventory", { state:"hidden" });
     await page.getByRole("button", { name: "Открыть карту", exact: true }).click();
     const map = page.locator("#world-map-hud");
     await map.locator("#world-map").hover();
@@ -99,9 +141,9 @@ test("a browser without WebGL 2 stays at the menu with an explanation", { timeou
       };
     });
     await page.goto(game.baseURL);
-    await page.locator("[data-mode=guest]").click();
+    await page.fill("#account-pass", "Test-browser-54");
     await page.getByRole("textbox", { name: "Ник", exact: true }).fill("Без WebGL");
-    await page.getByRole("button", { name: "Начать игру", exact: true }).click();
+    await page.click("#join");
     await page.getByRole("status").filter({ hasText: "Для игры нужен WebGL 2.0" }).waitFor();
     assert.equal(await page.locator("#world").isVisible(), false);
   } finally {
@@ -153,6 +195,32 @@ test("sound and graphics settings are available at the port and in flight, and p
   });
 });
 
+test("quest pickup previews the issuer, flies there and switches to delivery", { timeout: 55000 }, async () => {
+  const pilot = await createPilot(game, { nickname: "За заданием", base: "freight-station" });
+  await inBrowser("quest-pickup", pilot, async page => {
+    await page.click("#dock-tab-quests");
+    await page.click('[data-quest="firstDelivery"]');
+    await page.getByRole("button", { name: "Маршрут к месту выдачи" }).click();
+    await page.waitForSelector("#map-quest-travel");
+    assert.equal(await page.innerText("#map-quest-destination"), "Космопорт Люмены");
+    assert.equal(await page.isVisible("#flight-eta"), false);
+    await page.click("#map-quest-travel");
+    await page.locator("#quest-tracker-list").getByText("Забрать задание").waitFor();
+    await page.waitForSelector("#combat-distance");
+    assert.match(await page.innerText("#combat-target"), /Люмена/);
+    await page.locator("#combat-hud").screenshot({path:"test-results/target.png"});
+    await page.locator("#quest-tracker").screenshot({path:"test-results/tracker.png"});
+    await page.waitForSelector("#dock-tab-quests", { timeout: 35000 });
+    await page.click("#dock-tab-quests");
+    await page.waitForSelector("#delivery-accept");
+    assert.equal(await page.isVisible("#quest-navigate"), false);
+    await page.click("#delivery-accept");
+    await page.getByRole("button", { name: "Маршрут к цели" }).click();
+    await page.waitForSelector("#map-quest-travel");
+    assert.equal(await page.innerText("#map-quest-destination"), "Грузовая станция Люмены");
+  });
+});
+
 test("a delivery objective opens the destination map before starting a flight from the port", { timeout: 55_000 }, async (t) => {
   const start = "planet";
   const finish = "planet:nival:0";
@@ -167,7 +235,8 @@ test("a delivery objective opens the destination map before starting a flight fr
     await page.getByRole("tab", { name: "Задания" }).click();
     const progress = page.locator("#quest-progress");
     await progress.getByText("1/3", { exact: true }).waitFor();
-    await progress.getByRole("button", { name: /Доставить груз.*Иней.*На карте/ }).click();
+    await progress.getByText("Доставить груз").waitFor();
+    await page.getByRole("button", { name:"Маршрут к цели" }).click();
 
     const map = page.locator("#world-map-hud");
     const travel = map.getByRole("button", { name: "Отправиться в путь", exact: true });
@@ -572,12 +641,34 @@ test("a registered pilot signs out and returns to Nival by password", { timeout:
     await page.fill("#nickname", "НивальТест");
     await page.fill("#account-pass", "UI-Test-pass-54");
     await page.fill("#confirm-pass", "UI-Test-pass-54");
+    assert.equal(await page.isVisible("#allegiance"), false);
+    await page.click("#join");
+    await page.waitForSelector("#allegiance");
+    assert.equal(await page.isVisible("#game-news"), false);
+    assert.equal(await page.getByRole("radio").count(), 3);
+    await page.check("[value=dawn]");
+    await page.check("[value=amber]");
+    assert.equal(await page.isChecked("[value=dawn]"), false);
+    await page.setViewportSize({ width:390, height:844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({ width:1280, height:800 });
+    await page.reload();
+    await page.fill("#nickname", "НивальТест");
+    await page.fill("#account-pass", "UI-Test-pass-54");
+    await page.click("#join");
     await page.check("[value=polar]");
+    await page.locator("#allegiance label").evaluateAll(labels => Promise.all(labels.map(label => {
+      const art = new Image();
+      art.src = getComputedStyle(label, "::before").backgroundImage.slice(5, -2);
+      return art.decode();
+    })));
+    await page.screenshot({path:"test-results/factions.png", animations:"disabled"});
     await page.click("#join");
     await page.waitForSelector("#dock-launch");
     assert.equal(await page.innerText("#inventory-title"), "Иней");
     await page.click("#dock-tab-quests");
     assert.equal(await page.innerText("#delivery-destination"), "Торговая станция Нивали");
+    await page.click("#journal-close");
     await page.click("#settings-open");
     assert.match(await page.innerText("#account-info"), /Полярный конкорд/);
     await page.click("#logout");
@@ -586,6 +677,33 @@ test("a registered pilot signs out and returns to Nival by password", { timeout:
     await page.click("#join");
     await page.waitForSelector("#dock-launch");
     assert.equal(await page.innerText("#inventory-title"), "Иней");
+  } finally { await page.close(); }
+});
+
+test("planet textures resolve at flight zoom and stay cached on the map", { timeout: 30000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(game.baseURL);
+    const sizes = await page.evaluate(async () => {
+      const { createSpaceBackdrop } = await import("/src/space-backdrop.js");
+      const { remotePlanets, WORLD_SIZE } = await import("/shared/world.js");
+      const { PLANET_FILL } = await import("/src/space-textures.js");
+      const results = [];
+      for (const body of remotePlanets(WORLD_SIZE, 0)) {
+        const pixels = body.radius * 2 * 1.85 / PLANET_FILL;
+        const color = body.color.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+        const seed = [...body.id].reduce((n, c) => Math.imul(n, 31) + c.charCodeAt(0), 0);
+        let ready;
+        const loaded = new Promise(resolve => { ready = resolve; });
+        const backdrop = createSpaceBackdrop({ onReady: ready });
+        backdrop.planet(body.id, seed, color, pixels);
+        await loaded;
+        const image = backdrop.planet(body.id, seed, color, pixels);
+        results.push(image.width >= pixels && image === backdrop.planet(body.id, seed, color, 64));
+      }
+      return results;
+    });
+    assert.deepEqual(sizes, [true, true, true, true]);
   } finally { await page.close(); }
 });
 

@@ -1,7 +1,5 @@
 import { hash, smooth, paintPlanet, paintNebulaTile, PALETTES } from "./space-textures.js";
 
-export { paintPlanet } from "./space-textures.js";
-
 const TILE_SIZE = 760;
 const PARALLAX = .12;
 const PLANET_PARALLAX = .24;
@@ -50,8 +48,10 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
         worker = new Worker(new URL("./nebula-worker.js", import.meta.url), { type: "module" });
         worker.onmessage = ({ data: { key, kind, tile } }) => {
           pending.delete(key);
-          if (kind === "planet") planets.set(key, tile);
-          else remember(key, tile);
+          if (kind === "planet") {
+            planets.get(key)?.close?.();
+            planets.set(key, tile);
+          } else remember(key, tile);
           onReady?.();
         };
         worker.onerror = stopWorker;
@@ -79,7 +79,7 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
     return canvas;
   }
 
-  return (context, width, height, x, y, drawStars, live = false) => {
+  function drawBackdrop(context, width, height, x, y, drawStars, live = false) {
     const region = illustrations.find((entry) => (live || entry.empty || entry.image.naturalWidth) &&
       Math.hypot(x - entry.x, y - entry.y) < ILLUSTRATION_RADIUS);
     const distance = region ? Math.hypot(x - region.x, y - region.y) : ILLUSTRATION_RADIUS;
@@ -146,5 +146,23 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
       }
     }
     context.restore();
+  }
+
+  // Keep the preview visible until the worker has finished the larger texture.
+  drawBackdrop.planet = (key, seed, color, pixels) => {
+    let image = planets.get(key);
+    if (!image) {
+      image = paintPlanet(seed, color);
+      planets.set(key, image);
+    }
+    if (!useWorker && pixels > image.width && image.width < 512) {
+      image = paintPlanet(seed, color, undefined, 512);
+      planets.set(key, image);
+    } else if (useWorker && image.width < pixels && image.width < 2048) {
+      const size = Math.min(2048, Math.ceil(pixels / 512) * 512);
+      requestPicture(key, { kind:"planet", seed, color, size });
+    }
+    return image;
   };
+  return drawBackdrop;
 }

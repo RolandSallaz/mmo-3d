@@ -11,7 +11,9 @@ test("accounts keep their faction and complete the same local delivery in all th
   const pilots = [];
   for (const [faction, origin] of Object.entries(FACTIONS)) {
     const credentials = { nickname:"Test_"+faction, password:"Test-phrase-142", faction };
-    const first = await join({...credentials, mode:"register"});
+    await assert.rejects(join({...credentials, mode:"register"}), /ACCOUNT_PENDING/);
+    await assert.rejects(join({...credentials, mode:"login"}), /ACCOUNT_PENDING/);
+    const first = await join({...credentials, mode:"choose"});
     await first.leave();
     await assert.rejects(join({...credentials,mode:"register"}),/ACCOUNT_TAKEN/);
     await assert.rejects(join({...credentials,mode:"login",password:"bad-password"}),/ACCOUNT_DENIED/);

@@ -1,0 +1,116 @@
+:root:has(#menu.choosing:not([hidden])) {
+  background: linear-gradient(180deg,#0c1026db,#070919f5), #08091a url("./nebula.webp") center / cover fixed;
+}
+main:has(#menu.choosing:not([hidden])) {
+  align-items:center;
+  padding:clamp(24px,4vh,60px) 4vw;
+}
+#menu.choosing {
+  width:min(100%,1500px);
+  text-align:center;
+}
+#menu.choosing ~ #game-news, #menu.choosing .orbit-brand { display:none }
+#menu.choosing h1 {
+  margin:0;
+  font-size:clamp(34px,3.2vw,56px);
+  outline:none;
+}
+#allegiance p { margin:12px auto clamp(20px,3.5vh,44px); line-height:1.5; color:#c1c3d8 }
+#allegiance fieldset {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:clamp(12px,1.6vw,32px);
+  padding:0;
+  margin:0;
+  border:none;
+  min-width:0;
+}
+.faction-dawn { --art:url("./faction-dawn.webp") }
+.faction-polar { --art:url("./faction-polar.webp") }
+.faction-amber { --art:url("./faction-amber.webp") }
+#allegiance label {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-end;
+  box-sizing:border-box;
+  height:clamp(360px,min(60svh,46vw),740px);
+  padding:18px 8px clamp(24px,4vh,48px);
+  background:#101124;
+  border:2px solid #ffffff36;
+  border-radius:20px;
+  cursor:pointer;
+}
+#allegiance label::before, #allegiance label::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+}
+#allegiance label::before { background:var(--art) center 10% / cover }
+#allegiance label::after {
+  background:linear-gradient(to top,#060915 0%,#060915e6 16%,transparent max(54%,210px));
+}
+#allegiance input {
+  appearance:none;
+  position:absolute;
+  right:18px;
+  top:18px;
+  margin:0;
+  width:30px;
+  height:30px;
+  border:2px solid #ffffffcc;
+  border-radius:50%;
+  background:#080d1e80;
+  cursor:pointer;
+}
+#allegiance input:checked { background:var(--tone); border-color:var(--tone) }
+#allegiance input:checked::after {
+  content:"";
+  position:absolute;
+  left:6px;
+  top:6px;
+  width:12px;
+  height:7px;
+  border:solid #0c1021;
+  border-width:0 0 3px 3px;
+  transform:rotate(-45deg);
+}
+#allegiance label:is(:hover,:focus-within,:has(:checked)) { border-color:var(--tone) }
+#allegiance label:has(:checked) {
+  box-shadow:0 0 36px color-mix(in srgb,var(--tone) 24%,transparent);
+}
+#allegiance svg {
+  width:clamp(36px,3.4vw,54px);
+  fill:none;
+  stroke:var(--tone);
+  stroke-width:2.6;
+  stroke-linejoin:round;
+  stroke-linecap:round;
+  filter:drop-shadow(0 2px 6px #000);
+  margin-bottom:12px;
+}
+#allegiance span { color:var(--tone); font-size:12px; font-weight:700; letter-spacing:.14em; text-transform:uppercase }
+#allegiance b { color:var(--tone); margin:8px 0; font-size:clamp(21px,2.1vw,36px); letter-spacing:-.03em }
+#allegiance small { color:#d5d7e5; font-size:clamp(13px,1.05vw,17px) }
+#menu.choosing #join { width:min(100%,360px); margin-top:clamp(20px,3.5vh,42px) }
+#menu.choosing:not(:has(:checked)) #join { opacity:.65 }
+#menu.choosing .switch-mode { margin-top:10px }
+@media (prefers-reduced-motion:no-preference) {
+  #allegiance label::before { transition:transform .45s ease-out }
+  #allegiance label:is(:hover,:has(:checked))::before { transform:scale(1.035) }
+}
+@media (max-width:820px) {
+  main:has(#menu.choosing:not([hidden])) { padding-top:74px }
+  #allegiance fieldset { grid-template-columns:1fr }
+  #allegiance p { max-width:440px; font-size:14px }
+  #allegiance label { height:clamp(170px,23svh,260px); align-items:flex-start; padding:20px }
+  #allegiance label::before { background-position:50% 24% }
+  #allegiance label::after { background:linear-gradient(45deg,#060915fa,#06091580 45%,transparent 78%) }
+  #allegiance svg { margin-bottom:6px }
+  #allegiance span { font-size:10px }
+  #allegiance b { font-size:23px; margin:3px 0 }
+}

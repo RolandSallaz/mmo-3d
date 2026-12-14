@@ -64,26 +64,33 @@ function paintNebula(tile, tileX, tileY, seed) {
   tile.putImageData(image, 0, 0);
 }
 
-export function paintPlanet(seed, color, canvas = document.createElement("canvas")) {
-  canvas.width = canvas.height = 256;
+export const PLANET_FILL = 97 / 128;
+export function paintPlanet(seed, color, canvas = document.createElement("canvas"), size = 256) {
+  canvas.width = canvas.height = size;
+  const radius = size * PLANET_FILL / 2;
   const context = canvas.getContext("2d");
   const image = context.createImageData(canvas.width, canvas.height);
   for (let row = 0; row < canvas.height; row++) {
-    const y = (row + .5 - 128) / 97;
+    const y = (row + .5 - size / 2) / radius;
     for (let col = 0; col < canvas.width; col++) {
-      const x = (col + .5 - 128) / 97;
+      const x = (col + .5 - size / 2) / radius;
       const distance = Math.hypot(x, y);
       const offset = (row * canvas.width + col) * 4;
       const z = Math.sqrt(Math.max(0, 1 - distance * distance));
       const light = Math.max(0, -.79 * x - .49 * y + .23 * z);
       const surface = distance < 1;
+      if (distance > 1.22) continue;
       const longitude = Math.atan2(x, z);
       const latitude = Math.asin(Math.max(-1, Math.min(1, y)));
       const clouds = surface ? cloud(longitude * 3, latitude * 7 + longitude, seed) : 0;
       const bands = .5 + .5 * Math.sin(latitude * 24 + longitude * 4 + clouds * 8);
-      const atmosphere = (.18 + .82 * light) * Math.exp(-Math.abs(1 - distance) * 32);
+      // Fine wisps follow the same cloud field at every zoom level.
+      const detail = surface && size > 256
+        ? (cloud(longitude * 21 + clouds * 6, latitude * 49 + longitude * 7, seed + 83) - .5) * .32
+        : 0;
+      const atmosphere = (.18 + .82 * light) * Math.exp(-Math.abs(1 - distance) * (size > 256 ? 56 : 32));
       for (let channel = 0; channel < 3; channel++) {
-        image.data[offset + channel] = 3 + color[channel] * (light * (.12 + clouds * (.52 + .37 * bands)) + atmosphere * .7);
+        image.data[offset + channel] = 3 + color[channel] * (light * (.12 + (clouds + detail) * (.52 + .37 * bands)) + atmosphere * .7);
       }
       image.data[offset + 3] = surface ? 255 : 215 * atmosphere;
     }

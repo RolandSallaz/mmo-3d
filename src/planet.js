@@ -151,8 +151,14 @@ export async function createPlanetRenderer({ desert = false } = {}) {
   cached.height = canvas.height;
   const paint = cached.getContext("2d");
   let lastFrame = -Infinity;
-  return (time, lightX, lightY, lowDetail = false) => {
+  return (time, lightX, lightY, lowDetail = false, pixels = 384) => {
     if (gl.isContextLost()) return null;
+    const size = lowDetail || pixels <= 384 ? 384 : pixels <= 640 ? 640 : 896;
+    if (canvas.width !== size) {
+      canvas.width = canvas.height = cached.width = cached.height = size;
+      gl.viewport(0, 0, size, size);
+      lastFrame = -Infinity;
+    }
     if (time - lastFrame >= PLANET_FRAME_MS * (lowDetail ? 2 : 1) - 1) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(rotation, (time % 90_000) / 90_000);

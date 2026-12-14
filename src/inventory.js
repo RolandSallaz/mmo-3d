@@ -58,7 +58,7 @@ export function itemIcon(item) {
   return icon;
 }
 
-export function setupInventory(beforeOpen, onSnapshot, onError) {
+export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
   const tools = document.querySelector(".ship-tools");
   const toggle = tools.querySelector("#inventory-toggle");
   const dialog = document.querySelector("#inventory");
@@ -73,6 +73,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   const hangarPanel = dialog.querySelector("#dock-hangar");
   const compactDock = matchMedia("(max-width: 720px), (max-height: 540px)");
   let activeTab = 0;
+  let returnTab = 0;
   let dockDestination;
   let dockName;
   const fleet = dialog.querySelector("#hangar-fleet");
@@ -590,8 +591,15 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     cancelDrag();
     clearSelection();
   });
+  function closeJournal() {
+    if (dockDestination) selectTab(returnTab, true);
+    else dialog.close();
+  }
+  dialog.querySelector("#journal-close").addEventListener("click", closeJournal);
   dialog.addEventListener("cancel", (event) => {
-    if (dockDestination) event.preventDefault();
+    if (!dockDestination) return;
+    event.preventDefault();
+    if (!questPanel.hidden) closeJournal();
   });
   function onBackdrop(event) {
     if (event.target !== dialog) return false;
@@ -609,6 +617,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   });
 
   function selectTab(index, focus = false) {
+    if (panels[index] !== questPanel) returnTab = index;
     activeTab = index;
     cancelDrag();
     clearSelection();
@@ -621,6 +630,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
     }
     if (hangarPanel.hidden) stopShipPreview();
     else if (dialog.open && inventory) void showShipPreview(inventory);
+    if (!questPanel.hidden) onJournalOpen();
     if (focus) tabs[index].focus();
   }
 
@@ -664,7 +674,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       dockName ? `${placeType} · ${SYSTEM_NAMES.get(system)}` : placeType;
     dialogTitle.textContent = atStation ? dockName ?? "Грузовая станция Люмены"
       : services ? dockName ?? (destination === "arid" ? "Арид" : "Люмена")
-      : quests ? "Журнал квестов" : "Корабль";
+      : quests ? "Задания" : "Корабль";
     dockTabs.hidden = !services;
     closeForm.hidden = services;
     launch.hidden = !services;
@@ -683,6 +693,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
       questPanel.removeAttribute("role");
       questPanel.removeAttribute("aria-labelledby");
       for (const panel of panels) panel.hidden = panel !== (quests ? questPanel : hangarPanel);
+      if (quests) onJournalOpen();
     }
     if (!fleet.hidden) renderFleet();
     renderStorage();
@@ -702,8 +713,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
   return {
     toggleQuests() {
       if (!dialog.open) openQuests();
+      else if (!questPanel.hidden) closeJournal();
       else if (dockDestination) selectTab(panels.indexOf(questPanel), true);
-      else if (!questPanel.hidden) dialog.close();
       else {
         dialog.close();
         openQuests();
@@ -779,8 +790,10 @@ export function setupInventory(beforeOpen, onSnapshot, onError) {
         itemMenu.style.top = "16px";
       });
       room.onReconnect(() => {
-        if (room === boundRoom && dialog.open) room.send("inventory:get");
+        if (room === boundRoom) room.send("inventory:get");
       });
+      // A restored pilot can already be in flight, with no dock dialog to request the journal.
+      room.send("inventory:get");
     },
     setPilot(name) {
       pilot.textContent = name;

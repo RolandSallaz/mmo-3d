@@ -10,36 +10,120 @@
   <body>
     <main>
       <form id="menu">
-        <h1>Профиль пилота</h1>
-        <div class="auth-tabs">
-          <button type="button" data-mode="login">Вход</button>
-          <button type="button" data-mode="register">Регистрация</button>
-          <button type="button" data-mode="guest">Гость</button>
+        <div class="orbit-brand">
+          <svg width="54" height="48" viewBox="0 0 54 48" fill="none" aria-hidden="true">
+            <circle cx="27" cy="24" r="16" fill="currentColor"/>
+            <ellipse cx="27" cy="24" rx="28" ry="7" transform="rotate(-32 27 24)" stroke="#090b1c" stroke-width="6"/>
+            <ellipse cx="27" cy="24" rx="28" ry="7" transform="rotate(-32 27 24)" stroke="currentColor" stroke-width="2"/>
+          </svg>ORBITAL
         </div>
+        <h1>Вход в игру</h1>
+        <div id="credentials">
         <label for="nickname">Ник</label>
-        <input id="nickname" name="nickname" type="text" autocomplete="username" required maxlength="24">
+        <div class="auth-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>
+            <input id="nickname" name="nickname" type="text" autocomplete="username" required maxlength="24">
+          </div>
         <label id="pass-label" for="account-pass">Пароль</label>
-        <input id="account-pass" type="password" minlength="10" maxlength="128" required autocomplete="current-password">
+        <div class="auth-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>
+            <input id="account-pass" type="password" minlength="10" maxlength="128" required autocomplete="current-password"><button type="button" id="reveal" aria-label="Показать пароль" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
         <section id="signup" hidden>
           <label for="confirm-pass">Повторите пароль</label>
-          <input id="confirm-pass" type="password" autocomplete="new-password" maxlength="128" required>
-          <fieldset><legend>Выберите фракцию</legend>
-            <label style="--tone:#8be4dd"><input type="radio" name="faction" value="dawn" required><span><b>Союз Рассвета</b>Система Люмена · Старт на Люмене</span></label>
-            <label style="--tone:#99caff"><input type="radio" name="faction" value="polar"><span><b>Полярный конкорд</b>Система Ниваль · Старт на Инее</span></label>
-            <label style="--tone:#ffbe7c"><input type="radio" name="faction" value="amber"><span><b>Янтарная лига</b>Система Шафран · Старт на Сурике</span></label>
-          </fieldset>
-          <small>Фракция определяет родную систему. После регистрации изменить выбор нельзя.</small>
+          <div class="auth-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>
+            <input id="confirm-pass" type="password" autocomplete="new-password" maxlength="128" required>
+          </div>
         </section>
-        <details id="guest-transfer">
-          <summary>Перенести пилота с другого устройства</summary>
-          <label for="transfer-code">Одноразовый код из настроек игры</label>
-          <input id="transfer-code" type="password" maxlength="32" autocomplete="off" spellcheck="false">
-          Используйте другой профиль браузера, если здесь уже есть пилот с тем же ником.
-        </details>
-        <button id="join" type="submit">Начать игру</button>
+        </div>
+        <section id="allegiance" hidden>
+          <p>Выберите родную систему. После начала игры сменить фракцию нельзя.</p>
+          <fieldset disabled aria-label="Фракция">
+            <label class="faction-dawn" style="--tone:#80ffdf">
+              <input type="radio" name="faction" value="dawn" required>
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4 28h40M10 34h28M17 40h14M13 25a11 11 0 0 1 22 0M24 3v6M7 10l5 5M41 10l-5 5M3 20l5 1M45 20l-5 1"/></svg>
+              <span>Система Люмена</span>
+              <b>Союз Рассвета</b>
+              <small>Стартовая планета · Люмена</small>
+            </label>
+            <label class="faction-polar" style="--tone:#a6d9ff">
+              <input type="radio" name="faction" value="polar" required>
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3l7 14 12 7-12 7-7 14-7-14-12-7 12-7zM24 15l4 9-4 9-4-9zM10 10l3 3M38 10l-3 3M10 38l3-3M38 38l-3-3"/></svg>
+              <span>Система Ниваль</span>
+              <b>Полярный конкорд</b>
+              <small>Стартовая планета · Иней</small>
+            </label>
+            <label class="faction-amber" style="--tone:#ffb976">
+              <input type="radio" name="faction" value="amber" required>
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4l18 10v20L24 44 6 34V14zM6 14l18 10 18-10M24 24v20M14 30V19l10-6 10 6v11"/></svg>
+              <span>Система Шафран</span>
+              <b>Янтарная лига</b>
+              <small>Стартовая планета · Сурик</small>
+            </label>
+          </fieldset>
+        </section>
+        <button id="join" type="submit">Войти</button>
+        <div class="switch-mode">
+          <span id="new-pilot">Нет аккаунта?</span>
+          <button type="button" data-mode="register">Регистрация</button>
+          <button type="button" data-mode="login" hidden>Вернуться ко входу</button>
+        </div>
       </form>
       <p id="status" role="status"></p>
+      <aside id="game-news" aria-label="Новости игры">
+        <header>
+          <strong>Новости игры</strong>
+          <span id="news-count"></span>
+          <button type="button" aria-label="Предыдущая новость" data-step="-1">‹</button>
+          <button type="button" aria-label="Следующая новость" data-step="1">›</button>
+        </header>
+        <div aria-live="polite">
+          <article>
+            <time datetime="2026-12-14">14 декабря 2026</time>
+            <h2>Новые объекты в 14 секторах</h2>
+            <p>Откройте локацию на карте, выберите объект и проложите курс. Доставляйте материалы и получайте кредиты и снаряжение.</p>
+          </article>
+          <article hidden>
+            <time datetime="2026-12-14">14 декабря 2026</time>
+            <h2>Три фракции галактики</h2>
+            <p>Начните путь на Люмене, Инее или Сурике. Объединяйтесь с пилотами своей фракции и исследуйте пограничные системы.</p>
+          </article>
+          <article hidden>
+            <time datetime="2026-12-07">7 декабря 2026</time>
+            <h2>Матриарх Глубокого разлома</h2>
+            <p>В Глубоком разломе появился Матриарх. Победите его и передайте данные на местном объекте, чтобы получить награду.</p>
+          </article>
+        </div>
+      </aside>
       <p id="target-status" hidden></p>
+      <section id="combat-hud" aria-label="Боевые команды" hidden>
+        <div class="combat-readout">
+          <div class="combat-readout-copy">
+            <strong id="combat-target">Нет цели</strong>
+            <span id="combat-state"></span>
+          </div>
+          <div class="combat-vitals" id="combat-vitals" hidden>
+            <progress id="combat-hull" value="0" max="1" aria-label="Прочность цели"></progress>
+            <progress id="combat-shield" value="0" max="1" aria-label="Щит цели" hidden></progress>
+          </div>
+          <span id="combat-distance" hidden></span>
+        </div>
+        <div class="combat-buttons">
+          <button id="combat-next" class="combat-button" type="button" aria-keyshortcuts="T" title="Следующая цель (T)">
+            <span class="combat-icon combat-icon-target" aria-hidden="true"></span>
+            <span>Цель</span><kbd aria-hidden="true">T</kbd>
+          </button>
+          <button id="combat-fire" class="combat-button" type="button" aria-keyshortcuts="Space" title="Атака или остановка (Пробел)">
+            <span class="combat-icon combat-icon-fire" aria-hidden="true"></span>
+            <span id="combat-fire-label">Огонь</span><kbd aria-hidden="true">Пробел</kbd>
+          </button>
+          <button id="combat-clear" class="combat-button" type="button" aria-keyshortcuts="Escape" title="Снять выделение (Esc)">
+            <span class="combat-icon combat-icon-clear" aria-hidden="true"></span>
+            <span>Сброс</span><kbd aria-hidden="true">Esc</kbd>
+          </button>
+        </div>
+      </section>
       <p id="flight-eta" hidden></p>
       <p id="loot-notice" role="status" hidden></p>
       <aside id="outpost-panel" aria-labelledby="outpost-title" hidden>
@@ -98,6 +182,7 @@
             <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
             <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
           </div>
+          <button type="button" id="journal-close" aria-label="Закрыть журнал" title="Закрыть журнал (Esc)">×</button>
         </header>
         <div id="dock-tabs" class="dock-tabs" role="tablist" aria-label="Разделы космопорта" hidden>
           <button id="dock-tab-hangar" type="button" role="tab" aria-controls="dock-hangar" aria-selected="false" tabindex="-1"><img src="/src/ship-hud.webp" alt="" width="28" height="28">Ангар</button>
@@ -184,6 +269,8 @@
           <p id="delivery-failure" role="status" hidden></p>
           <p id="quest-empty" role="status" hidden>Новых заданий пока нет.</p>
           <div class="quest-layout">
+            <section class="quest-browser" aria-label="Список заданий">
+            <header>Задания <span id="quest-total"></span></header>
             <ul class="quest-list" aria-label="Контракты">
               <li>
                 <button class="quest-list-button" type="button" data-quest="firstDelivery" aria-current="true">
@@ -210,12 +297,17 @@
                 </button>
               </li>
             </ul>
+            </section>
             <article class="quest-detail" aria-labelledby="delivery-quest-title">
+              <div class="quest-scroll">
+              <header class="quest-cover">
+              <span id="quest-category"></span>
               <h4 id="delivery-quest-title">Первая доставка</h4>
+              </header>
               <p id="quest-description"></p>
               <ol id="quest-route" class="quest-route" aria-label="Маршрут">
-                <li><span>Отправление</span><strong id="delivery-origin">Космопорт Люмены</strong></li>
-                <li><span>Назначение</span><strong id="delivery-destination">Грузовая станция Люмены</strong></li>
+                <li><span>Выдача</span><strong id="delivery-origin">Космопорт Люмены</strong></li>
+                <li><span>Сдача</span><strong id="delivery-destination">Грузовая станция Люмены</strong></li>
               </ol>
               <section id="quest-progress" class="quest-progress" aria-labelledby="quest-progress-title" hidden>
                 <header><h5 id="quest-progress-title">Цели задания</h5><span class="quest-progress-count"></span></header>
@@ -229,14 +321,14 @@
                   </dd>
                 </div>
                 <div id="quest-distance" hidden>
-                  <dt>Расчётная дальность</dt>
+                  <dt>Дальность</dt>
                   <dd id="delivery-distance"></dd>
                 </div>
                 <div id="quest-fine" hidden>
                   <dt>Штраф за потерю груза</dt>
                   <dd id="delivery-fine"></dd>
                 </div>
-                <div>
+                <div class="quest-payout">
                   <dt>Награда</dt>
                   <dd class="quest-rewards">
                     <span id="delivery-reward" class="credit-balance" title="Кредиты"></span>
@@ -244,8 +336,10 @@
                   </dd>
                 </div>
               </dl>
+              </div>
               <footer class="quest-footer">
                 <p id="delivery-status" role="status"></p>
+                <button id="quest-navigate" class="console-action" type="button" aria-controls="world-map-hud" hidden>Маршрут к месту выдачи</button>
                 <button id="delivery-accept" class="console-action" type="button" disabled>Принять задание</button>
                 <button id="delivery-submit" class="console-action" type="button" disabled hidden>Сдать груз</button>
                 <button id="delivery-cancel" class="console-action" type="button" hidden>Отказаться</button>
@@ -361,43 +455,8 @@
         </fieldset>
         <p id="account-info"></p>
         <button id="logout" type="button" class="console-action">Выйти из игры</button>
-        <details id="transfer">
-          <summary>Перенос пилота на другое устройство</summary>
-          <p>Получите код в порту. Сохраните его в тайне. После переноса старое устройство потеряет доступ. Новый код отменяет предыдущий.</p>
-          <button class="console-action" id="transfer-generate" type="button">Получить код</button>
-          <p id="transfer-note" role="status"></p>
-          <input id="transfer-output" aria-label="Одноразовый код" readonly hidden>
-          <button class="console-action" id="transfer-exit" type="button" hidden>Код сохранён, выйти</button>
-        </details>
         <form method="dialog" class="settings-footer"><button class="console-action" type="submit">Готово</button></form>
       </dialog>
-      <section id="combat-hud" aria-label="Боевые команды" hidden>
-        <div class="combat-readout">
-          <div class="combat-readout-copy">
-            <strong id="combat-target">Нет цели</strong>
-            <span id="combat-state"></span>
-          </div>
-          <div class="combat-vitals" id="combat-vitals" hidden>
-            <progress id="combat-hull" value="0" max="1" aria-label="Прочность цели"></progress>
-            <progress id="combat-shield" value="0" max="1" aria-label="Щит цели" hidden></progress>
-          </div>
-          <span id="combat-distance" hidden></span>
-        </div>
-        <div class="combat-buttons">
-          <button id="combat-next" class="combat-button" type="button" aria-keyshortcuts="T" title="Следующая цель (T)">
-            <span class="combat-icon combat-icon-target" aria-hidden="true"></span>
-            <span>Цель</span><kbd aria-hidden="true">T</kbd>
-          </button>
-          <button id="combat-fire" class="combat-button" type="button" aria-keyshortcuts="Space" title="Атака или остановка (Пробел)">
-            <span class="combat-icon combat-icon-fire" aria-hidden="true"></span>
-            <span id="combat-fire-label">Огонь</span><kbd aria-hidden="true">Пробел</kbd>
-          </button>
-          <button id="combat-clear" class="combat-button" type="button" aria-keyshortcuts="Escape" title="Снять выделение (Esc)">
-            <span class="combat-icon combat-icon-clear" aria-hidden="true"></span>
-            <span>Сброс</span><kbd aria-hidden="true">Esc</kbd>
-          </button>
-        </div>
-      </section>
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>
       <div id="flight-metrics" hidden>
         <div id="frame-metrics"></div>
@@ -476,13 +535,13 @@
       </aside>
       <aside id="quest-tracker" aria-labelledby="quest-window-title" hidden>
         <header class="quest-window-header">
-          <strong id="quest-window-title">Квесты</strong>
+          <strong id="quest-window-title">Задания</strong>
+          <button id="quest-tracker-open" class="console-action" type="button" aria-label="Открыть журнал" aria-keyshortcuts="J" aria-haspopup="dialog" aria-controls="inventory">Журнал <kbd>J</kbd></button>
           <button id="quest-tracker-close" type="button" aria-label="Закрыть окно квестов" title="Закрыть">×</button>
         </header>
         <div class="quest-window-body">
           <div id="quest-tracker-list" role="group" aria-label="Активные квесты" hidden></div>
           <p id="quest-objective">Нет активных квестов.</p>
-          <button id="quest-tracker-open" class="console-action" type="button" aria-keyshortcuts="J" aria-haspopup="dialog" aria-controls="inventory">Открыть журнал</button>
         </div>
         <button id="quest-tracker-resize" class="map-resize" type="button" aria-label="Изменить размер окна квестов" title="Потяните за угол или используйте стрелки"></button>
       </aside>

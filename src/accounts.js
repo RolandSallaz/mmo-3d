@@ -1,6 +1,6 @@
 import { FACTIONS } from "../shared/factions.js";
-import { joinPilot } from "./transfer.js";
 import "./accounts.css";
+import "./factions.css";
 
 const form = document.querySelector("#menu");
 const pass = form.querySelector("#account-pass");
@@ -8,34 +8,56 @@ const confirm = form.querySelector("#confirm-pass");
 const signup = form.querySelector("#signup");
 const nick = form.querySelector("#nickname");
 const modes = form.querySelectorAll("[data-mode]");
+const reveal = form.querySelector("#reveal");
+function showPassword(visible) {
+  pass.type = visible ? "text" : "password";
+  reveal.setAttribute("aria-pressed", String(visible));
+  reveal.setAttribute("aria-label", visible ? "Скрыть пароль" : "Показать пароль");
+}
+reveal.onclick = () => showPassword(pass.type === "password");
 let mode;
 function select(next) {
   mode = next;
-  for (const button of modes) button.setAttribute("aria-pressed", String(mode === button.dataset.mode));
-  const guest = mode === "guest";
+  const choosing = mode === "choose";
+  form.classList.toggle("choosing", choosing);
+  const login = mode === "login";
+  form.querySelector("h1").tabIndex = -1;
+  form.querySelector("h1").textContent = {
+    login:"Вход в игру", register:"Регистрация", choose:"Выбор фракции",
+  }[mode];
+  form.querySelector("#credentials").hidden = choosing;
+  form.querySelector("#allegiance").hidden = !choosing;
+  form.querySelector("fieldset").disabled = !choosing;
+  for (const radio of form.elements.faction) radio.checked = false;
+  nick.readOnly = choosing;
+  form.querySelector("#new-pilot").hidden = !login;
+  form.querySelector("[data-mode=register]").hidden = !login;
+  form.querySelector("[data-mode=login]").hidden = login;
+  showPassword(false);
   const register = mode === "register";
-  nick.pattern = guest ? ".+" : "[\\p{L}\\p{N}][\\p{L}\\p{N} _\\-]{2,23}";
-  nick.placeholder = guest ? "Ник пилота" : "3–24 символа";
-  nick.title = guest ? "До 24 символов" : "От 3 до 24 символов. Начните с буквы или цифры.";
-  pass.disabled = pass.hidden = form.querySelector("#pass-label").hidden = guest;
+  nick.pattern = "[\\p{L}\\p{N}][\\p{L}\\p{N} _\\-]{2,23}";
+  nick.placeholder = register ? "От 3 до 24 символов" : "Введите ник";
+  nick.title = "От 3 до 24 символов. Начните с буквы или цифры.";
   pass.autocomplete = register ? "new-password" : "current-password";
-  pass.placeholder = "Не менее 10 символов";
+  pass.placeholder = register ? "Не менее 10 символов" : "Введите пароль";
   signup.hidden = !register;
   signup.querySelectorAll("input").forEach(input => input.disabled = !register);
   confirm.setCustomValidity("");
-  pass.value = confirm.value = "";
-  form.querySelector("#guest-transfer").hidden = !guest;
-  form.querySelector("#join").textContent = register ? "Создать пилота" : guest ? "Начать игру" : "Войти";
+  if (!choosing) pass.value = "";
+  confirm.value = "";
+  form.querySelector("#join").textContent = register ? "Создать аккаунт" : choosing ? "Начать игру" : "Войти";
   document.querySelector("#status").textContent = "";
 }
-for (const button of modes) button.onclick = () => select(button.dataset.mode);
+for (const button of modes) button.onclick = () => {
+  if (!form.querySelector("#join").disabled) select(button.dataset.mode);
+};
 for (const input of [pass,confirm]) input.oninput = () => confirm.setCustomValidity(
   mode === "register" && pass.value !== confirm.value ? "Пароли не совпадают" : "");
 select("login");
 
-export async function joinAccount(client, endpoint, nickname) {
-  if (mode === "guest") return joinPilot(client,endpoint,nickname);
-  const credentials = { mode, nickname, password:pass.value, faction:form.elements.faction.value };
+export async function joinAccount(client, nickname) {
+  const credentials = { mode, nickname, password:pass.value };
+  if (mode === "choose") credentials.faction = form.elements.faction.value;
   const room = await client.joinOrCreate("world", credentials);
   select("login");
   return room;
@@ -49,13 +71,19 @@ export function showAccount(room) {
   room.onStateChange.once(state => {
     const pilot = state.players.get(room.sessionId);
     if (!pilot) return;
-    document.querySelector("#transfer").hidden = Boolean(pilot.registered);
     document.querySelector("#account-info").textContent =
       [pilot.nickname, FACTIONS[pilot.faction]?.name, pilot.registered ? "Аккаунт" : "Гость"].filter(Boolean).join(" · ");
   });
 }
 export function accountError(error) {
+  if (error.message === "ACCOUNT_PENDING") {
+    select("choose");
+    form.querySelector("h1").focus();
+    return "";
+  }
+  if (error.message === "ACCOUNT_SELECTED") select("login");
   const messages = {
+    ACCOUNT_SELECTED:"Фракция уже выбрана. Войдите в игру.",
     ACCOUNT_TAKEN:"Этот ник уже занят. Войдите или выберите другой.",
     ACCOUNT_DENIED:"Неверный ник или пароль.",
     ACCOUNT_BUSY:"Слишком много попыток. Попробуйте через минуту.",
@@ -64,3 +92,16 @@ export function accountError(error) {
   };
   return messages[error.message];
 }
+
+const news = document.querySelector("#game-news");
+const articles = news.querySelectorAll("article");
+let current = 0;
+function showNews(step) {
+  current = (current + step + articles.length) % articles.length;
+  articles.forEach((article, index) => article.hidden = index !== current);
+  news.querySelector("#news-count").textContent = (current + 1) + " / " + articles.length;
+}
+for (const arrow of news.querySelectorAll("[data-step]")) {
+  arrow.onclick = () => showNews(Number(arrow.dataset.step));
+}
+showNews(0);
