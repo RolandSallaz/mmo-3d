@@ -3,7 +3,7 @@ import { awardExperience } from "./workshop.js";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
-  ITEMS, REPAIR_DROID, isStackableCargo, canMoveInventoryItem, defaultInventoryDestination,
+  ITEMS, REPAIR_DROID, isStackableCargo, canStoreItem, canWithdrawTo, canMoveInventoryItem, defaultInventoryDestination,
   hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 import { CONTRACT_CARGO, FIRST_DELIVERY, deliveryFine } from "../shared/delivery-contracts.js";
@@ -297,12 +297,28 @@ export function unloadToStation(inventory) {
   return true;
 }
 
-export function withdrawFromStation(inventory, item) {
+export function depositAtStation(inventory, source) {
+  if (!canStoreItem(inventory, source)) return false;
+  const item = inventoryItemAt(inventory, source);
+  const fromCargo = Number.isInteger(source);
+  const stack = fromCargo && inventory.cargo.indexOf(item) === source;
+  const amount = 1 + (stack ? inventory.cargoExtras?.[item] ?? 0 : 0);
+  const storage = inventory.stationStorage ??= {};
+  storage[item] = (storage[item] ?? 0) + amount;
+  if (stack && inventory.cargoExtras) delete inventory.cargoExtras[item];
+  const slots = fromCargo ? inventory.cargo : inventory.equipment;
+  slots[source] = null;
+  return true;
+}
+
+export function withdrawFromStation(inventory, item, destination) {
   if (!Object.hasOwn(ITEMS, item) || !inventory.stationStorage?.[item]) return false;
   const stackable = isStackableCargo(item);
   const existing = stackable ? inventory.cargo.indexOf(item) : -1;
-  const slot = existing >= 0 ? existing : inventory.cargo.indexOf(null);
-  if (slot < 0) return false;
+  const slot = destination === undefined ? (existing >= 0 ? existing : inventory.cargo.indexOf(null)) : destination;
+  if (!canWithdrawTo(inventory, item, slot)) return false;
+  // Stacks share a single extras counter. Move the existing stack to the chosen empty cell.
+  if (existing >= 0 && inventory.cargo[slot] === null) inventory.cargo[existing] = null;
   const amount = stackable ? inventory.stationStorage[item] : 1;
   inventory.cargo[slot] = item;
   const extras = amount - (existing >= 0 ? 0 : 1);

@@ -1,3 +1,4 @@
+import { createVegaModel } from "./vega-model.js";
 import { batchParts } from "./batch-parts.js";
 import {
   Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
@@ -372,7 +373,9 @@ export async function createShipRenderer(spriteSize, {
     return frame;
   }
 
+  let vega;
   function shipSource({ model }, level) {
+    if (model === "vega") return vega ??= createVegaModel();
     if (model === "falcon" || model === "atlasFreighter") return variant(model);
     if (model === STARTER_HULL) return capsule;
     if (model === PATROL_HULL) return security.read(level);

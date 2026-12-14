@@ -41,3 +41,31 @@
 @media (max-width: 560px) {
   .dock-services .planet-trade-actions button { padding-inline: .35rem; font-size: .75rem; }
 }
+
+#workshop :is(#ship-branches, #vega-recipe) li {
+  background: linear-gradient(160deg, #1d2737, var(--console-panel));
+  border-radius: 9px;
+}
+#workshop :is(#ship-branches, #vega-recipe) b {
+  color: var(--console-accent);
+  letter-spacing: .05em;
+  font-size: .75rem;
+}
+#workshop #ship-branches { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#workshop #ship-branches img { width: 7rem; align-self: center; }
+#workshop #vega-recipe li {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
+  column-gap: 1rem;
+}
+#vega-recipe img { grid-area: 1 / 1 / 7 / 2; width: 100%; align-self: center; }
+#workshop .ship-materials { margin-top: auto; padding-top: .5rem; border-top: 1px solid var(--console-edge); }
+#workshop .ship-materials + button { margin-top: .4rem; white-space: normal; }
+#workshop li[data-owned] { border-color: #529081; }
+#workshop li[data-owned] .ship-materials { display: none; }
+#workshop #vega-recipe li[data-owned] { display: none; }
+@media (max-width: 760px) {
+  #workshop #ship-branches { grid-template-columns: 1fr; }
+  #workshop #vega-recipe li { grid-template-columns: 5rem 1fr; }
+  #workshop #ship-branches img { width: 5rem; }
+}

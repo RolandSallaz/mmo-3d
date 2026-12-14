@@ -1,4 +1,4 @@
-import { BUILDABLE_HULLS, ITEMS } from "./inventory.js";
+import { BUILDABLE_HULLS, COURIER_HULL, ITEMS } from "./inventory.js";
 import { ORE_VALUES } from "./ore-market.js";
 
 export const RECIPES = {
@@ -11,6 +11,7 @@ export const RECIPES = {
   prism: { cost: 130, needs: { shield: 1, cobaltOre: 5, iridiumOre: 6 } },
   separator: { cost: 85, needs: { alloy: 1, ironOre: 6, copperOre: 4 } },
   capacitor: { cost: 110, needs: { alloy: 1, cobaltOre: 5, iridiumOre: 4 } },
+  vega: { cost: 180, needs: { alloy: 1, ironOre: 6, copperOre: 4, cobaltOre: 3 } },
   falcon: { cost: 520, needs: { alloy: 1, copperOre: 14, cobaltOre: 12, iridiumOre: 10 } },
   atlasFreighter: { cost: 650, needs: { alloy: 1, ironOre: 24, copperOre: 16, iridiumOre: 12 } },
   scout: { cost: 450, needs: { alloy: 1, ironOre: 15, cobaltOre: 10, iridiumOre: 8 } },
@@ -54,6 +55,28 @@ export function oreCompensation(ship) {
   return Math.min(INSURANCE_CAP, Math.floor(total / 2));
 }
 
+export const MULTI_BRANCH_LEVEL = 10;
+
+export function shipProgress(inventory) {
+  const models = new Set(inventory?.ownedShips.map(ship => ship.model));
+  const branches = [...models].filter(model => BUILDABLE_HULLS[model]?.branch);
+  return {
+    courier: models.has(COURIER_HULL),
+    vega: models.has("vega"),
+    branches,
+    multi: pilotProgress(inventory).level >= MULTI_BRANCH_LEVEL,
+  };
+}
+
+function hullRequirement(inventory, item) {
+  if (inventory.ownedShips.some(ship => ship.model === item)) return "Уже в ангаре";
+  const { courier, vega, branches, multi } = shipProgress(inventory);
+  if (item === "vega") return courier ? undefined : "Получите «Стриж»";
+  // Keep previously built ships usable and count them as the pilot's first branch.
+  if (!vega && !branches.length) return "Постройте «Вегу»";
+  if (branches.length && !multi) return `С уровня ${MULTI_BRANCH_LEVEL}`;
+}
+
 export function recipeQuote(inventory, item) {
   if (!Object.hasOwn(RECIPES, item)) return;
   const recipe = RECIPES[item];
@@ -63,13 +86,14 @@ export function recipeQuote(inventory, item) {
     const extras = inventory?.cargoExtras?.[id] ?? 0;
     return { id, needed, owned: slots + extras, slotsUsed: Math.max(0, needed - extras) };
   });
-  let reason;
+  const hull = Object.hasOwn(BUILDABLE_HULLS, item);
+  let reason = inventory && hull ? hullRequirement(inventory, item) : undefined;
   if (!inventory) reason = "Загружаем трюм…";
   else if (item === "prism" && (inventory.samples ?? 0) < 3) reason = "Изучите 3 образца аномалий";
-  else if (Object.hasOwn(BUILDABLE_HULLS, item) && inventory.ownedShips.some((ship) => ship.model === item)) reason = "Уже в ангаре";
+  else if (reason) return { total, ingredients, reason };
   else if (ingredients.some(({ owned, needed }) => owned < needed)) reason = "Не хватает материалов";
   else if (inventory.credits < total) reason = "Недостаточно кредитов";
-  else if (!Object.hasOwn(BUILDABLE_HULLS, item) && !inventory.cargo.includes(null) && !ingredients.some(({ slotsUsed }) => slotsUsed)) {
+  else if (!hull && !inventory.cargo.includes(null) && !ingredients.some(({ slotsUsed }) => slotsUsed)) {
     reason = "Освободите ячейку в трюме";
   }
   return { total, ingredients, reason };

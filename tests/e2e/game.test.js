@@ -829,3 +829,43 @@ test("a failed world frame preserves the pilot name and resumes 3D flight", { ti
     await page.waitForFunction(() => window.frameRecovery.resumed);
   });
 });
+
+test("dragging cargo to storage and back keeps the stack in the chosen cell", { timeout: 60000 }, async () => {
+  const inventory = { ...createInventory(), cargo: ["ironOre", "shield", null, null], cargoExtras: { ironOre: 6 } };
+  const pilot = await createPilot(game, { nickname: "Кладовщик", inventory });
+  await inBrowser("storage-drag", pilot, async page => {
+    await page.getByRole("tab", { name: "Ангар" }).click();
+    const cells = page.locator("#cargo-grid .cargo-cell");
+    const storage = page.locator("#station-storage");
+    const ore = storage.locator('[data-storage-item="ironOre"]');
+    await cells.nth(0).locator("button").dragTo(storage);
+    await ore.getByText("7").waitFor();
+    await ore.locator("button").dragTo(cells.nth(3));
+    await cells.nth(3).getByText("7").waitFor();
+    await cells.nth(1).locator("button").dragTo(storage);
+    await storage.locator('[data-storage-item="shield"]').waitFor();
+  });
+  const client = await connectPilot(game, pilot);
+  try {
+    const saved = await client.inventory();
+    assert.deepEqual(saved.cargo, [null, null, null, "ironOre"]);
+    assert.equal(saved.cargoExtras.ironOre, 6);
+    assert.deepEqual(saved.stationStorage, { shield: 1 });
+    assert.equal(saved.equipment.module, REPAIR_DROID);
+  } finally { await client.room.leave(); }
+});
+
+test("the shipyard builds Vega and offers three specializations", { timeout: 60000 }, async () => {
+  const inventory = { ...createInventory(), credits: 1000, cargo: ["alloy","ironOre","copperOre","cobaltOre"],
+    cargoExtras: { ironOre: 5, copperOre: 3, cobaltOre: 2 } };
+  inventory.ownedShips.push({ id: "materials-scout", model: COURIER_HULL, cargo: Array(8).fill(null), equipment: {} });
+  await inBrowser("shipyard", { nickname: "Корабел", inventory }, async page => {
+    await page.getByRole("tab", { name: "Торговля" }).click();
+    await page.click("#planet-workshop");
+    await page.locator("#vega-recipe button").click();
+    await page.locator("#ship-path").getByText(/в ангаре/).waitFor();
+    assert.equal(await page.locator("#ship-branches li").count(), 3);
+    await page.getByRole("tab", { name: "Ангар" }).click();
+    await page.locator(".hangar-fleet").getByText("Вега М‑3", { exact: true }).waitFor();
+  });
+});

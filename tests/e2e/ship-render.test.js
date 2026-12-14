@@ -51,11 +51,16 @@ test("the pilot stays visible through overlaps, loading and zoom changes", { tim
       await loaded;
       for (const zoom of [1, .55, 1.85]) frames.push(frame([], [], zoom).some(Boolean) && render.hasLocalHull);
     }
+    for (const model of ["vega", "falcon", "atlasFreighter"]) {
+      player.sprite.model = model;
+      await preloadShipProfile(model).decode();
+      frames.push(frame().some(Boolean) && render.hasLocalHull);
+    }
     ctx.clearRect(0, 0, 128, 128);
     drawPilotProfile(ctx, { ...player.sprite, hp: 0 }, 64, 64);
     return { sameHull, frames, afterDeath: ctx.getImageData(0, 0, 128, 128).data.some(Boolean) };
   });
   assert.equal(result.sameHull, true);
-  assert.deepEqual(result.frames, Array(8).fill(true));
+  assert.deepEqual(result.frames, Array(11).fill(true));
   assert.equal(result.afterDeath, false);
 });

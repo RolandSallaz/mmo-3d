@@ -1,9 +1,10 @@
 import { BUILDABLE_HULLS, ITEMS } from "../shared/inventory.js";
 import {
-  INSURANCE_COST, INSURANCE_CAP, MAX_RANK, RECIPES, SKILLS, oreCompensation, pilotProgress, recipeQuote,
+  INSURANCE_COST, INSURANCE_CAP, MAX_RANK, MULTI_BRANCH_LEVEL, shipProgress, RECIPES, SKILLS, oreCompensation, pilotProgress, recipeQuote,
 } from "../shared/workshop.js";
 import { getShipSpeed } from "../shared/flight.js";
 import { engineModel } from "../shared/equipment.js";
+import { shipProfile } from "./ship-profile.js";
 import "./workshop.css";
 
 export function setupWorkshop(submit) {
@@ -37,13 +38,32 @@ export function setupWorkshop(submit) {
       "Повысить навык «" + name + "»", () => submit("train", id, 0, "Навык «" + name + "» повышен."));
     return { id, name, title, button };
   });
+  const descriptions = {
+    vega: "Три оружейных слота и доступ к специализациям.",
+    atlasFreighter: "Самый вместительный трюм и прочный корпус.",
+    falcon: `Перезарядка лазеров на ${BUILDABLE_HULLS.falcon.laserCooldownReduction}% короче.`,
+    scout: "Скорость для разведки и запас места для грузов.",
+  };
   const recipes = Object.keys(RECIPES).map((id) => {
     const hull = BUILDABLE_HULLS[id];
     const name = ITEMS[id]?.name ?? hull.name;
-    const detail = ITEMS[id]?.description ?? `Корпус · ${hull.hp} HP · трюм ${hull.cargo} · ${getShipSpeed(id, engineModel().speed)} ед/с без двигателя.`;
+    const detail = ITEMS[id]?.description ?? `${hull.hp} HP · трюм ${hull.cargo} · ${getShipSpeed(id, engineModel().speed)} ед/с`;
     const action = hull ? "Построить" : "Создать";
-    const { hint, button } = card(document.querySelector("#workshop-recipes"), name, detail,
+    const list = hull ? hull.branch ? "#ship-branches" : "#vega-recipe" : "#workshop-recipes";
+    const { title, hint, button } = card(document.querySelector(list), name, detail,
       action + " · " + name, () => submit("craft", id, Number(button.dataset.cost), "Готово · " + name));
+    if (hull) {
+      const image = document.createElement("img");
+      image.src = shipProfile(id);
+      image.alt = "";
+      const category = document.createElement("b");
+      category.textContent = hull.branch ?? "После «Стрижа»";
+      const benefit = document.createElement("span");
+      benefit.textContent = descriptions[id];
+      title.before(category, image);
+      hint.before(benefit);
+      hint.className = "ship-materials";
+    }
     return { id, hint, button, action };
   });
 
@@ -56,6 +76,16 @@ export function setupWorkshop(submit) {
     },
     update(inventory, blocked) {
       if (panel.hidden) return;
+      const { courier, vega, branches, multi } = shipProgress(inventory);
+      panel.querySelector("#ship-path").textContent = vega
+        ? "«Вега М‑3» в ангаре. Для постройки можно использовать трюм любого корабля."
+        : courier ? "Постройте «Вегу» из материалов в активном трюме. «Стриж» останется в ангаре."
+        : "Выполните задание «Испытание для „Стрижа“», чтобы открыть чертёж «Веги».";
+      const chosen = branches.map(id => BUILDABLE_HULLS[id].branch).join(" · ");
+      const access = multi ? "Можно строить корабли всех трёх веток." : `Другие ветки откроются на ${MULTI_BRANCH_LEVEL}-м уровне пилота.`;
+      panel.querySelector("#branch-status").textContent = branches.length
+        ? `Освоено: ${chosen}. ${access}`
+        : `После «Веги» постройте корабль выбранной ветки. ${access}`;
       const { xp, level, points, next } = pilotProgress(inventory);
       progress.textContent = `Пилот · ур. ${level} · опыт ${xp}${next ? " / " + next : ""} · очки навыков ${points}`;
       const { patrol = 0, merchants = 0 } = inventory?.standing ?? {};
@@ -76,7 +106,10 @@ export function setupWorkshop(submit) {
           return line;
         }));
         button.disabled = blocked || Boolean(reason);
-        button.textContent = `${reason ?? action} · ${total} кр.`;
+        const owned = inventory?.ownedShips.some(ship => ship.model === id);
+        const firstChoice = BUILDABLE_HULLS[id]?.branch && !branches.length && !multi;
+        button.textContent = owned ? "В ангаре" : `${reason ?? (firstChoice ? "Выбрать и построить" : action)} · ${total} кр.`;
+        if (BUILDABLE_HULLS[id]) button.closest("li").toggleAttribute("data-owned", owned);
         button.dataset.cost = total;
       }
       shipId = inventory?.activeShipId;

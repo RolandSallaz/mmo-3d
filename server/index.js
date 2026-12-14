@@ -48,7 +48,7 @@ import {
 } from "./inventory-store.js";
 
 import {
-  buyEquipment, tradeOre, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  buyEquipment, tradeOre, depositAtStation, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -433,8 +433,10 @@ class WorldRoom extends Room {
         loadout.dockAction = undefined;
       }
     });
+    this.onMessage("storage:deposit", dockInventoryAction(null, (inventory, message) =>
+      depositAtStation(inventory, message?.source)));
     this.onMessage("storage:withdraw", dockInventoryAction(null, (inventory, message) =>
-      typeof message?.item === "string" && withdrawFromStation(inventory, message.item)));
+      typeof message?.item === "string" && withdrawFromStation(inventory, message.item, message.destination)));
     this.onMessage("quest:accept", dockInventoryAction("home", acceptFirstDelivery));
     this.onMessage("quest:deliver", dockInventoryAction("station", completeFirstDelivery));
     this.onMessage("quest:arid:accept", dockInventoryAction("station", acceptAridFlight));

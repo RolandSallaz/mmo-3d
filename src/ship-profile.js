@@ -4,8 +4,14 @@ import capsule from "./capsule-profile.webp";
 import courier from "./courier-profile.webp";
 import scout from "./ship-profile.webp";
 
+import vega from "./vega-profile.webp";
+import falcon from "./falcon-profile.webp";
+import atlasFreighter from "./atlasFreighter-profile.webp";
+
+const hullProfiles = { [STARTER_HULL]: capsule, [COURIER_HULL]: courier, vega, falcon, atlasFreighter };
+
 export function shipProfile(model) {
-  return model === STARTER_HULL ? capsule : model === COURIER_HULL ? courier : scout;
+  return hullProfiles[model] ?? scout;
 }
 
 const profiles = new Map();

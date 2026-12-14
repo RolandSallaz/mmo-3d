@@ -1,3 +1,4 @@
+import { fireLasers } from "../../server/laser.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buyEquipment, createInventory, loseShipCargo, switchInventoryShip } from "../../server/inventory.js";
@@ -32,6 +33,7 @@ test("construction grants one working scout and insurance follows the original s
     cargo: ["alloy", "ironOre", "cobaltOre", "iridiumOre"], cargoExtras: { ironOre: 14, cobaltOre: 9, iridiumOre: 7 } };
   assert.equal(order(pilot, "insure", pilot.activeShipId, 25), undefined);
   assert.ok(order(pilot, "insure", pilot.activeShipId, 25));
+  pilot.ownedShips.push({ id: "built-vega", model: "vega" });
   assert.equal(order(pilot, "craft", "scout", 450), undefined);
   assert.equal(recipeQuote(pilot, "scout").reason, "Уже в ангаре");
   pilot.cargo[0] = "ironOre";
@@ -81,6 +83,7 @@ test("frontier hulls have independent holds and the separator adds one ore every
   for (const [model, slots, cost] of [["falcon", 12, 520], ["atlasFreighter", 36, 650]]) {
     const pilot = { ...createInventory(), credits: 800, cargo: ["alloy", "copperOre", "iridiumOre", model === "falcon" ? "cobaltOre" : "ironOre"],
       cargoExtras: { copperOre: 17, iridiumOre: 14, [model === "falcon" ? "cobaltOre" : "ironOre"]: 25 } };
+    pilot.ownedShips.push({ id: "built-vega", model: "vega" });
     assert.equal(order(pilot, "craft", model, cost), undefined);
     assert.equal(recipeQuote(pilot, model).reason, "Уже в ангаре");
     assert.ok(switchInventoryShip(pilot, "built-" + model));
@@ -92,4 +95,33 @@ test("frontier hulls have independent holds and the separator adds one ore every
     assert.ok(switchInventoryShip(pilot, "initial"));
     assert.equal(pilot.cargo.length, 4);
   }
+});
+
+test("the courier unlocks Vega, then one specialization until level ten", () => {
+  const pilot = { ...createInventory(), credits: 2200,
+    cargo: ["alloy", "ironOre", "copperOre", "cobaltOre"], cargoExtras: { ironOre: 5, copperOre: 3, cobaltOre: 2 } };
+  const initial = structuredClone(pilot);
+  assert.match(order(pilot, "craft", "vega", 180), /Стриж/);
+  assert.match(order(pilot, "craft", "falcon", 520), /Вегу/);
+  assert.deepEqual(pilot, initial);
+  pilot.ownedShips.push({ id: "materials-scout", model: "courier" });
+  assert.equal(order(pilot, "craft", "vega", 180), undefined);
+  assert.ok(switchInventoryShip(pilot, "built-vega"));
+  assert.equal(pilot.cargo.length, 10);
+  pilot.cargo.splice(0, 5, "alloy", "ironOre", "copperOre", "cobaltOre", "iridiumOre");
+  pilot.cargoExtras = { ironOre: 23, copperOre: 29, cobaltOre: 11, iridiumOre: 21 };
+  assert.equal(order(pilot, "craft", "falcon", 520), undefined);
+  pilot.cargo[0] = "alloy";
+  pilot.pilotXp = 639;
+  const before = structuredClone(pilot);
+  assert.match(order(pilot, "craft", "atlasFreighter", 650), /10/);
+  assert.deepEqual(pilot, before);
+  pilot.pilotXp++;
+  assert.equal(order(pilot, "craft", "atlasFreighter", 650), undefined);
+});
+
+test("Falcon has a shorter laser cooldown", () => {
+  const cooldown = model => fireLasers({ x: 200, y: 200, heading: 0, model, weaponLeft: "starterLaser" },
+    { x: 200, y: 150 }, [0,0,0], 1, 1000)[0].cooldown;
+  assert.equal(cooldown("falcon"), Math.round(cooldown("vega") * .85));
 });

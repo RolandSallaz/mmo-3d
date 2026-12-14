@@ -1,3 +1,4 @@
+import { BUILDABLE_HULLS } from "../shared/inventory.js";
 import { LASER_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 
 import { laserAim } from "../shared/ship-geometry.js";
@@ -6,6 +7,7 @@ const HIT_RADIUS = 26;
 
 export function fireLasers(player, target, readyAt, time, worldSize, hitRadius = HIT_RADIUS) {
   const shots = [];
+  const reduction = BUILDABLE_HULLS[player.model]?.laserCooldownReduction ?? 0;
   for (const [index, model] of WEAPON_MOUNTS.map(({ field }) => player[field]).entries()) {
     if (!Object.hasOwn(LASER_MODELS, model) || time < readyAt[index]) continue;
 
@@ -22,7 +24,7 @@ export function fireLasers(player, target, readyAt, time, worldSize, hitRadius =
     const fraction = distance ? length / distance : 0;
     shots.push({
       x, y, endX: x + dx * fraction, endY: y + dy * fraction, targetX: target.x, targetY: target.y,
-      model, damage: laser.damage, slotIndex: index, cooldown: laser.cooldown,
+      model, damage: laser.damage, slotIndex: index, cooldown: Math.round(laser.cooldown * (100 - reduction) / 100),
     });
   }
   return shots;

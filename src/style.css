@@ -2277,3 +2277,10 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
   pointer-events:none;
 }
 #pilot-recovery strong { color:var(--console-text); font-size:17px }
+
+#station-storage.drop-compatible {
+  outline: 1px dashed var(--console-accent);
+  outline-offset: 3px;
+  background: #79dced0a;
+}
+#inventory .inventory-item img { pointer-events: none; }

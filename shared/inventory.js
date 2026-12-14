@@ -7,9 +7,10 @@ export const STARTER_HULL = "capsule";
 export const STARTER_HP = 20;
 export const SCOUT_HP = 100;
 export const BUILDABLE_HULLS = {
-  scout: { name: "Лёгкий разведчик", hp: SCOUT_HP, cargo: CARGO_SIZE, speedDelta: 0 },
-  falcon: { name: "Сапсан Р‑4", hp: 80, cargo: 12, speedDelta: 55 },
-  atlasFreighter: { name: "Атлант Т‑6", hp: 145, cargo: 36, speedDelta: -55 },
+  vega: { name: "Вега М‑3", hp: 100, cargo: 10, speedDelta: -75 },
+  scout: { branch: "Универсальная", name: "Лёгкий разведчик", hp: SCOUT_HP, cargo: CARGO_SIZE, speedDelta: 0 },
+  falcon: { branch: "Боевая", laserCooldownReduction: 15, name: "Сапсан Р‑4", hp: 80, cargo: 12, speedDelta: 55 },
+  atlasFreighter: { branch: "Грузовая", name: "Атлант Т‑6", hp: 145, cargo: 36, speedDelta: -55 },
 };
 
 export function hullHp(model) {
@@ -122,6 +123,17 @@ export function inventoryItemAt(inventory, position) {
 function fits(inventory, position, item) {
   return Number.isInteger(position) || item === null ||
     (!ITEMS[item]?.questItem && shipSlot(inventory, position)?.type === ITEMS[item]?.slot);
+}
+
+export function canStoreItem(inventory, source) {
+  const item = inventoryItemAt(inventory, source);
+  return Boolean(item) && item !== CONTRACT_CARGO;
+}
+
+export function canWithdrawTo(inventory, item, slot) {
+  if (!Number.isInteger(slot) || !Object.hasOwn(ITEMS, item) || !inventory.stationStorage?.[item]) return false;
+  const target = inventory.cargo[slot];
+  return target === null || (target === item && isStackableCargo(item));
 }
 
 export function canMoveInventoryItem(inventory, source, destination) {

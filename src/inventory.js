@@ -7,7 +7,7 @@ import courierProfileUrl from "./courier-profile.webp";
 import { resourceIcon } from "./resource-sprites.js";
 import {
   ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, BUILDABLE_HULLS, hullHp,
-  canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
+  canStoreItem, canWithdrawTo, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -215,17 +215,18 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
   const storageEmpty = storage.querySelector("#storage-empty");
   const unload = dialog.querySelector("#storage-unload");
 
-  function storageAction(type, item) {
+  function storageAction(type, payload = {}) {
     if (pending || !inventory || !room || !dockDestination) return;
     pending = true;
     renderStorage();
-    room.send(type, { item, revision: inventory.revision });
+    room.send(type, { ...payload, revision: inventory.revision });
   }
 
   function renderStorage() {
     storage.hidden = !dockDestination;
     unload.hidden = storage.hidden;
     if (storage.hidden) return;
+    setPosition(storage, "storage");
     const contents = Object.entries(inventory?.stationStorage ?? {});
     unload.disabled = pending || !inventory || !(
       inventory.cargo.some(Boolean) || inventory.storedCargo?.length || Object.values(inventory.equipment).some(Boolean)
@@ -234,6 +235,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     const cells = contents.map(([item, amount]) => {
       const cell = document.createElement("div");
       cell.className = "cargo-cell";
+      cell.dataset.storageItem = item;
       const button = document.createElement("button");
       button.className = "inventory-item";
       button.type = "button";
@@ -248,7 +250,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
         badge.textContent = amount;
         button.append(badge);
       }
-      button.addEventListener("click", () => storageAction("storage:withdraw", item));
+      button.addEventListener("click", () => storageAction("storage:withdraw", { item }));
       cell.append(button);
       return cell;
     });
@@ -500,6 +502,12 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     showSelection();
   }
 
+  function canDrop(source, destination) {
+    if (source?.storageItem) return Boolean(dockDestination) && canWithdrawTo(inventory, source.storageItem, destination);
+    if (destination === "storage") return Boolean(dockDestination) && canStoreItem(inventory, source);
+    return canMoveInventoryItem(inventory, source, destination);
+  }
+
   function slotUnderPointer(event) {
     return document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-inventory-slot]");
   }
@@ -520,11 +528,12 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     if (event.target.closest("#item-menu")) return;
     closeItemMenu();
     if (!inventory || pending || drag || event.button !== 0 || !event.isPrimary) return;
-    const element = event.target.closest("[data-inventory-slot]");
-    const source = positions.get(element);
-    const item = inventoryItemAt(inventory, source);
+    const element = event.target.closest("[data-storage-item], [data-inventory-slot]");
+    const storageItem = element?.dataset.storageItem;
+    const source = storageItem ? { storageItem } : positions.get(element);
+    const item = storageItem ?? inventoryItemAt(inventory, source);
     if (!item) return;
-    drag = { id: event.pointerId, source, element, x: event.clientX, y: event.clientY };
+    drag = { id: event.pointerId, source, item, element, x: event.clientX, y: event.clientY };
   });
 
   dialog.addEventListener("pointermove", (event) => {
@@ -535,16 +544,16 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       dialog.setPointerCapture(event.pointerId);
       drag.element.classList.add("drag-source");
       for (const [position, slot] of dropTargets) {
-        slot.classList.toggle("drop-compatible", canMoveInventoryItem(inventory, drag.source, position));
+        slot.classList.toggle("drop-compatible", canDrop(drag.source, position));
       }
-      ghost.replaceChildren(itemIcon(inventoryItemAt(inventory, drag.source)));
+      ghost.replaceChildren(itemIcon(drag.item));
       ghost.hidden = false;
     }
 
     ghost.style.left = `${event.clientX}px`;
     ghost.style.top = `${event.clientY}px`;
     const target = slotUnderPointer(event);
-    const next = canMoveInventoryItem(inventory, drag.source, positions.get(target)) ? target : undefined;
+    const next = canDrop(drag.source, positions.get(target)) ? target : undefined;
     if (dropSlot !== next) {
       dropSlot?.classList.remove("drop-target");
       next?.classList.add("drop-target");
@@ -561,7 +570,10 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     if (!didDrag) return;
     ignoreClick = true;
     setTimeout(() => { ignoreClick = false; }, 0);
-    if (destination !== undefined) moveItem(source, destination);
+    if (destination === undefined || !canDrop(source, destination)) return;
+    if (destination === "storage") storageAction("storage:deposit", { source });
+    else if (source.storageItem) storageAction("storage:withdraw", { item: source.storageItem, destination });
+    else moveItem(source, destination);
   });
 
   dialog.addEventListener("click", (event) => {
