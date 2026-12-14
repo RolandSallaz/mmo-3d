@@ -76,9 +76,9 @@ const MISSILE_STATS = {
 };
 
 export const MISSILE_MODELS = {
-  missile3: { ...MISSILE_STATS, name: "Вихрь РК‑3", salvo: 3, price: 120 },
-  missile4: { ...MISSILE_STATS, name: "Вихрь РК‑4", salvo: 4, price: 180 },
-  missile: { ...MISSILE_STATS, name: "Вихрь РК‑5", salvo: 5, price: 240 },
+  missile3: { ...MISSILE_STATS, name: "Вихрь РК‑3", salvo: 3, price: 600, minLevel: 4 },
+  missile4: { ...MISSILE_STATS, name: "Вихрь РК‑4", salvo: 4, price: 1500, minLevel: 7 },
+  missile: { ...MISSILE_STATS, name: "Вихрь РК‑5", salvo: 5, price: 3200, minLevel: 10 },
 };
 
 export const MISSILE_MODEL = MISSILE_MODELS.missile;

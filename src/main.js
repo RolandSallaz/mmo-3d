@@ -1,3 +1,4 @@
+import { setupPirateCall } from "./pirate-call.js";
 import { LINK_RANGE, OUTPOSTS, outpostReward } from "../shared/outposts.js";
 import { drawOutpost, setupOutposts } from "./outposts.js";
 import { FACTIONS, sameFaction, rivalFaction } from "../shared/factions.js";
@@ -30,6 +31,7 @@ import { interpolateMotion, MOTION_BUFFER_MS, sampleMotion } from "./motion.js";
 import { advanceRepairDroidFlight, resetRepairDroidFlight } from "./repair-droid-flight.js";
 import { drawMeteoriteBreakups, drawMeteoriteWake } from "./meteorite-effect.js";
 import { setupInventory } from "./inventory.js";
+import { drawPilotProfile, preloadShipProfile } from "./ship-profile.js";
 import { setupPlanetMarket } from "./planet-market.js";
 import { setupQuests } from "./quests.js";
 import { addDamageNumber, drawDamageNumbers } from "./damage-numbers.js";
@@ -69,6 +71,7 @@ const status = document.querySelector("#status");
 const world = document.querySelector("#world");
 const inventoryDialog = document.querySelector("#inventory");
 const MODAL_FRAME_MS = 1000 / 30;
+const recovery = document.querySelector("#pilot-recovery");
 const landingTransition = document.querySelector("#landing-transition");
 const planetSurface = document.querySelector("#planet-surface");
 const planetTitle = document.querySelector("#planet-title");
@@ -274,6 +277,8 @@ const quests = setupQuests(
     showNotice: showFlightNotice,
   },
 );
+const pirateCall = setupPirateCall(document.querySelector("#pirate-call"),
+  (...args) => activeRoom?.send(...args), showFlightNotice);
 const outposts = setupOutposts(() => localSprite, (...args) => activeRoom?.send(...args),
   site => startTravel(site.id, site.name, site.sector));
 const mapOutpost = document.querySelector("#map-outpost");
@@ -291,6 +296,7 @@ const inventoryPanel = setupInventory(() => {
   market.update(snapshot);
   quests.update(snapshot);
   outposts.update(snapshot);
+  pirateCall.update(snapshot);
 }, (message) => {
   market.showError(message);
   quests.showError(message);
@@ -1343,11 +1349,33 @@ function drawStarLayers(target, width, height, x, y, opacity = 1) {
   target.restore();
 }
 
+let lastRenderFailure;
 function drawWorld(time) {
-  if (mobilePortrait.matches) {
-    frame = 0;
-    return;
+  // A thrown draw call must not leave the consumed animation request marked as pending.
+  frame = 0;
+  if (mobilePortrait.matches || world.hidden || !localSprite) return;
+  try {
+    drawWorldFrame(time);
+    lastRenderFailure = undefined;
+  } catch (error) {
+    if (!lastRenderFailure) console.error("World rendering failed", error);
+    lastRenderFailure = error;
+    // A layer can fail after clearRect but before both the hull and the name are drawn.
+    // Keep the background and retry the complete scene on the next state update.
+    context.globalAlpha = 1;
+    context.globalCompositeOperation = "source-over";
+    if (!localSprite.hp) return;
+    const scale = world.width / Math.max(1, world.clientWidth) * cameraZoom;
+    context.setTransform(scale, 0, 0, scale, world.width / 2, world.height / 2);
+    drawPilotProfile(context, localSprite, 0, 0);
+    context.font = "13px system-ui";
+    context.textAlign = "center";
+    context.fillStyle = "#7ee8ff";
+    context.fillText(localSprite.nickname, 0, 42, 108);
   }
+}
+
+function drawWorldFrame(time) {
   if (inventoryDialog.open && previousFrame !== undefined && time - previousFrame < MODAL_FRAME_MS - 1) {
     frame = requestAnimationFrame(drawWorld);
     return;
@@ -1477,7 +1505,7 @@ function drawWorld(time) {
   if (drawDamageNumbers(context, damageNumbers, centerX - localSprite.x, centerY - localSprite.y,
     width, height, time)) animating = true;
   if (drawJumpTransition(width, height, time)) animating = true;
-  frame = animating ? requestAnimationFrame(drawWorld) : 0;
+  if (animating && !frame) frame = requestAnimationFrame(drawWorld);
 }
 
 function drawJumpTransition(width, height, time) {
@@ -2016,6 +2044,7 @@ function drawShips(time, width, height, ratio, stations) {
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations,
     region, aliens, graphics.preset, star, localSprite);
   if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
+  if (!models || !renderShipModels.hasLocalHull) drawPilotProfile(context, localSprite, width / 2, height / 2);
   for (const station of visibleStations) {
     const { x, y, radius, label } = station;
     context.fillStyle = station.color ?? "#a8ebff";
@@ -2418,6 +2447,15 @@ async function connect(nickname, reconnectionToken) {
       lootPickups.set(effect.id, { ...effect, startedAt: performance.now() });
       if (!frame) frame = requestAnimationFrame(drawWorld);
     });
+    room.onMessage("pirate:call", message => {
+      if (activeRoom === room) pirateCall.open(message);
+    });
+    room.onMessage("pirate:error", message => {
+      if (activeRoom === room) pirateCall.error(message);
+    });
+    room.onMessage("pirate:end", message => {
+      if (activeRoom === room) pirateCall.end(message);
+    });
     room.onMessage("outpost:result", message => {
       if (activeRoom !== room) return;
       outposts.result();
@@ -2473,6 +2511,7 @@ async function connect(nickname, reconnectionToken) {
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
     room.onDrop(() => {
+      pirateCall.reset();
       outposts.reset();
       gameAudio.setInGame(false);
       stopSteering();
@@ -2577,6 +2616,7 @@ async function connect(nickname, reconnectionToken) {
         sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.online = player.online;
         sprite.repairDroid = player.repairDroid;
+        if (sprite.local && (sprite !== localSprite || sprite.model !== player.model)) preloadShipProfile(player.model);
         sprite.model = player.model;
         const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
         sprite.friendly = !sprite.local && sameFaction(localPlayer.faction, player.faction);
@@ -2601,7 +2641,9 @@ async function connect(nickname, reconnectionToken) {
         sprite.dockTarget = player.dockTarget;
         if (resetMotion || !repairDroidDeployed(sprite)) resetRepairDroidFlight(sprite);
       }
+      recovery.hidden = localPlayer.hp !== 0;
       if (!localPlayer.hp) {
+        jumpTransition = undefined;
         outposts.reset();
         stopSteering();
         flightRoute = [];
@@ -2616,8 +2658,9 @@ async function connect(nickname, reconnectionToken) {
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
     });
     room.onLeave((code, reason) => {
-      outposts.reset();
       if (activeRoom !== room) return;
+      pirateCall.reset();
+      outposts.reset();
       jumpTransition = undefined;
       portalViews.clear();
       gameAudio.setInGame(false);
@@ -2635,6 +2678,7 @@ async function connect(nickname, reconnectionToken) {
       world.hidden = true;
       planetSurface.hidden = true;
       stationDock.hidden = true;
+      recovery.hidden = true;
       landingTransition.hidden = true;
       world.classList.remove("landing-zoom");
       clearHover();

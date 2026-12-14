@@ -1,5 +1,5 @@
 import { setupWorkshop } from "./workshop.js";
-import { catalogPrice } from "../shared/workshop.js";
+import { catalogLevelRequirement, catalogPrice } from "../shared/workshop.js";
 import { ITEMS, REPAIR_DROID } from "../shared/inventory.js";
 import { ENGINE_MODELS, MISSILE_MODELS } from "../shared/equipment.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
@@ -252,9 +252,11 @@ export function setupPlanetMarket(requestInventory, trade) {
     return ITEMS[id].price !== undefined && (id === REPAIR_DROID ? repairAvailable : missileShopAvailable);
   }
 
-  function purchaseBlock(price) {
+  function purchaseBlock(id, price) {
     if (!port) return "Доступно после посадки";
     if (!inventory) return "Загружаем трюм…";
+    const restriction = catalogLevelRequirement(inventory, id);
+    if (restriction) return restriction;
     if (inventory.credits < price) return `Не хватает ${price - inventory.credits} кр.`;
     if (!inventory.cargo.includes(null)) return "Трюм заполнен";
     return "";
@@ -262,8 +264,8 @@ export function setupPlanetMarket(requestInventory, trade) {
 
   function updatePurchases() {
     workshop.update(inventory, !port || Boolean(pending));
-    for (const { button, availability, price } of purchaseButtons) {
-      const reason = purchaseBlock(price);
+    for (const { id, button, availability, price } of purchaseButtons) {
+      const reason = purchaseBlock(id, price);
       button.disabled = Boolean(reason || pending);
       availability.textContent = reason;
     }
@@ -326,14 +328,14 @@ export function setupPlanetMarket(requestInventory, trade) {
         const purchaseName = id === REPAIR_DROID ? "дроида-ремонтника" : item.name;
         purchase.setAttribute("aria-label", `Купить ${purchaseName} за ${price} кредитов`);
         purchase.addEventListener("click", () => {
-          if (pending || purchaseBlock(price)) return;
+          if (pending || purchaseBlock(id, price)) return;
           pending = "equipment";
           status.textContent = "Проводим сделку…";
           updatePurchases();
           updateOrder();
           trade({ item: id, side: "buy", quantity: 1, total: price, revision: inventory.revision });
         });
-        purchaseButtons.push({ button: purchase, availability, price });
+        purchaseButtons.push({ id, button: purchase, availability, price });
         action.append(purchase);
       } else availability.textContent = "Нет в продаже";
       row.append(action);

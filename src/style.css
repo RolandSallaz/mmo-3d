@@ -1,16 +1,16 @@
 :root {
   color-scheme: dark;
-  --console-edge: #304053;
-  --console-accent: #8eddd5;
-  --console-panel: #111b29;
-  --console-control: #1b2939;
-  --console-hover: #27394b;
-  --console-text: #e7eef6;
-  --console-muted: #a4b5c8;
+  --console-edge: #ffffff1c;
+  --console-accent: #bcb0ff;
+  --console-panel: #161821;
+  --console-control: #222530;
+  --console-hover: #303342;
+  --console-text: #f1f1f6;
+  --console-muted: #a8acbb;
   --console-credit: #ffda99;
-  --console-radius: 7px;
+  --console-radius: 10px;
   --console-type: "Segoe UI", system-ui, sans-serif;
-  --console-surface: #101a28f2;
+  --console-surface: #12131ceb;
   color: var(--console-text);
   background: #03050d url("./nebula.webp") center / cover no-repeat fixed;
 }
@@ -263,7 +263,7 @@ main {
 }
 
 #combat-hud {
-  --combat-accent: #8eddd5;
+  --combat-accent: #bcb0ff;
   position:fixed;
   inset-inline:0;
   bottom:max(14px,env(safe-area-inset-bottom));
@@ -274,7 +274,7 @@ main {
   padding:5px;
   border:1px solid #ffffff24;
   border-radius:12px;
-  background:#0d1624ee;
+  background:var(--console-surface);
   color:var(--console-text);
 }
 #combat-hud:not(.has-target) .combat-readout { display:none }
@@ -1104,7 +1104,7 @@ main {
   z-index: 2;
   width: min(200px, calc(100vw - 24px), max(160px, 55dvh));
   padding-bottom: 14px;
-  border: 1px solid #344461;
+  border: 1px solid var(--console-edge);
   border-radius: var(--console-radius);
   background:var(--console-surface);
 }
@@ -1140,10 +1140,10 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-map-
   width: 23px;
   height: 24px;
   padding: 0;
-  border: 1px solid var(--console-edge);
+  border: 0;
   border-radius: var(--console-radius);
-  background: var(--console-control);
-  color: var(--console-text);
+  background: transparent;
+  color: var(--console-muted);
   font: 1rem/1 system-ui, sans-serif;
   cursor: pointer;
 }
@@ -1266,7 +1266,6 @@ main #world-chat[data-folding] {
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   border: 1px solid var(--console-edge);
-  border-left: 2px solid var(--console-accent);
   border-radius: var(--console-radius);
   background: var(--console-surface);
   color: var(--console-text);
@@ -1463,8 +1462,8 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   position: relative;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   padding: 0;
 }
 
@@ -1548,7 +1547,7 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
 }
 
 #inventory :is(.inventory-header, .inventory-layout) button:not(.inventory-item) {
-  border-color: #456871;
+  border-color: var(--console-edge);
   border-radius: 3px;
   background: var(--console-control);
 }
@@ -1731,9 +1730,9 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   width: var(--inventory-cell-size);
   height: var(--inventory-cell-size);
   aspect-ratio: 1;
-  border: 1px solid #527985;
-  border-radius: 4px;
-  background: linear-gradient(150deg, #203d47, #101e26 74%);
+  border: 1px solid #ffffff29;
+  border-radius: 9px;
+  background: var(--console-control);
 }
 
 .ship-slot[data-slot="weapon-left"] { grid-area: 1 / 1;
@@ -1828,9 +1827,9 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   height: var(--inventory-cell-size);
   aspect-ratio: 1;
   min-width: 0;
-  border: 1px solid #34535d;
-  border-radius: 4px;
-  background: #101f27;
+  border: 1px solid var(--console-edge);
+  border-radius: 8px;
+  background: #ffffff04;
 }
 
 .inventory-item {
@@ -1840,8 +1839,8 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) .ship-tools
   height: 100%;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 3px;
-  background: #1b333e;
+  border-radius: 7px;
+  background: #ffffff09;
   color: #bceaff;
   font: inherit;
   cursor: pointer;
@@ -2178,13 +2177,13 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
 #map-outpost {
   width: 100%;
   border: 0;
-  background: #193043;
-  color: #a7eaff;
+  background: #21222f;
+  color: var(--console-accent);
   padding: 6px;
   font: 600 12px system-ui;
   cursor: pointer;
 }
-#map-outpost:hover { background: #23465d; }
+#map-outpost:hover { background: #33354a; }
 #outpost-panel {
   position: fixed;
   z-index: 7;
@@ -2195,7 +2194,7 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
   max-height: 80dvh;
   overflow: auto;
   padding: 16px;
-  background: linear-gradient(130deg, #16283bf7, #091323fa);
+  background: var(--console-surface);
   border: 1px solid #36506a;
   border-top: 2px solid var(--signal);
   border-radius: var(--console-radius);
@@ -2217,3 +2216,64 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
 #outpost-panel [data-reward] { color: #91efbd; font-weight: 600; }
 #outpost-panel small { color: #aac3da; }
 #outpost-action { width: 100%; margin-top: 12px; }
+
+.ui-icon {
+  display:block;
+  flex:none;
+  width:21px;
+  height:21px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.65;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  pointer-events:none;
+}
+.ship-tools .ship-tool { color:#e4e4ee; border:0 }
+.ship-tools .ship-tool:is(:hover,:focus-visible) { color:var(--console-accent) }
+#chat-open[data-unread]::after {
+  content:"";
+  position:absolute;
+  right:8px;
+  top:7px;
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:var(--console-credit);
+}
+#chat-send { border:0; color:var(--console-accent); padding-inline:10px }
+#chat-input { background:transparent; border:0; padding-left:6px; color:var(--console-text) }
+#map-hud { top:max(16px,env(safe-area-inset-top)); padding-bottom:7px }
+#map-hud .minimap-view { border:0 }
+#map-hud .minimap-header, .chat-window-header { color:var(--console-muted); padding:5px 8px 5px 12px; font-size:12px }
+#display-controls { gap:3px }
+#display-controls button:not([hidden]) { border-color:transparent; background:var(--console-surface) }
+#inventory #display-controls button:not([hidden]) { background:transparent; border-color:transparent; color:var(--console-muted) }
+#display-controls button:not([hidden]):hover, #inventory #display-controls button:not([hidden]):hover { background:var(--console-control); color:white }
+#combat-hud:not(.has-target) { width:fit-content }
+#combat-hud:not(.has-target) .combat-buttons { display:flex }
+#combat-hud:not(.has-target) .combat-button:disabled { display:none }
+#combat-hud:not(.has-target) #combat-next { padding-inline:12px; gap:12px }
+#combat-hud:not(.has-target) .combat-button kbd { color:var(--console-muted); font:12px system-ui; border-color:var(--console-edge) }
+@media (max-height:520px) {
+  #map-hud { top:8px }
+  .ship-tools .ship-tool { width:40px; height:40px }
+}
+
+#pilot-recovery:not([hidden]) {
+  position:fixed;
+  z-index:6;
+  top:50%;
+  left:50%;
+  transform:translate(-50%, -50%);
+  display:grid;
+  gap:5px;
+  padding:16px 24px;
+  color:var(--console-muted);
+  background:var(--console-surface);
+  border-radius:var(--console-radius);
+  text-align:center;
+  font-size:14px;
+  pointer-events:none;
+}
+#pilot-recovery strong { color:var(--console-text); font-size:17px }

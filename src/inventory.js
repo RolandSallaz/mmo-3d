@@ -2,9 +2,8 @@ import { engineModel, MISSILE_MODELS, WEAPON_MOUNTS } from "../shared/equipment.
 import { getShipSpeed } from "../shared/flight.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import { isStationDock, PIRATE_STATION_ID, solarSystems, WORLD_SIZE } from "../shared/world.js";
-import capsuleProfileUrl from "./capsule-profile.webp";
+import { shipProfile } from "./ship-profile.js";
 import courierProfileUrl from "./courier-profile.webp";
-import scoutProfileUrl from "./ship-profile.webp";
 import { resourceIcon } from "./resource-sprites.js";
 import {
   ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, BUILDABLE_HULLS, hullHp,
@@ -71,7 +70,6 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
   const panels = tabs.map(tab => dialog.querySelector(`#${tab.getAttribute("aria-controls")}`));
   const questPanel = dialog.querySelector("#planet-quest-board");
   const hangarPanel = dialog.querySelector("#dock-hangar");
-  const compactDock = matchMedia("(max-width: 720px), (max-height: 540px)");
   let activeTab = 0;
   let returnTab = 0;
   let dockDestination;
@@ -233,13 +231,9 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       inventory.cargo.some(Boolean) || inventory.storedCargo?.length || Object.values(inventory.equipment).some(Boolean)
     );
     storageEmpty.hidden = contents.length > 0;
-    const cells = Array.from({ length: Math.max(24, contents.length) }, (_, index) => {
+    const cells = contents.map(([item, amount]) => {
       const cell = document.createElement("div");
       cell.className = "cargo-cell";
-      const entry = contents[index];
-      if (!entry) return cell;
-
-      const [item, amount] = entry;
       const button = document.createElement("button");
       button.className = "inventory-item";
       button.type = "button";
@@ -297,7 +291,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       button.type = "button";
       const icon = document.createElement("img");
       icon.className = "hangar-ship-icon";
-      icon.src = model === STARTER_HULL ? capsuleProfileUrl : model === COURIER_HULL ? courierProfileUrl : scoutProfileUrl;
+      icon.src = shipProfile(model);
       icon.alt = "";
       icon.width = 36;
       icon.height = 36;
@@ -461,10 +455,9 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     inventory = snapshot;
     credits.textContent = Number.isInteger(snapshot.credits) ? snapshot.credits.toLocaleString("ru-RU") : "—";
     if (dialog.open && !hangarPanel.hidden) void showShipPreview(inventory);
-    const capsule = inventory.shipModel === STARTER_HULL;
     const name = shipName(inventory.shipModel);
     dialog.querySelector("#ship-title").textContent = name;
-    previewImage.src = capsule ? capsuleProfileUrl : inventory.shipModel === COURIER_HULL ? courierProfileUrl : scoutProfileUrl;
+    previewImage.src = shipProfile(inventory.shipModel);
     previewImage.alt = name;
     dialog.querySelector("#ship-hull").textContent = String(hullHp(inventory.shipModel));
     const engine = engineModel(inventory.equipment.engine);
@@ -637,12 +630,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
   for (const [index, tab] of tabs.entries()) {
     tab.addEventListener("click", () => selectTab(index, true));
   }
-  const setTabOrientation = () => dockTabs.setAttribute("aria-orientation", compactDock.matches ? "horizontal" : "vertical");
-  compactDock.addEventListener("change", setTabOrientation);
-  setTabOrientation();
   dockTabs.addEventListener("keydown", (event) => {
-    const direction = compactDock.matches ? { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-      : { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (!direction && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
     const last = tabs.length - 1;

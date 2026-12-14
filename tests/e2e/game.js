@@ -135,7 +135,7 @@ export async function connectPilot(game, pilot) {
   const messages = [];
   room.onMessage("*", (type, body) => messages.push({ type, body }));
   return {
-    room,
+    room, messages,
     get player() { return room.state?.players?.get(room.sessionId); },
     async inventory(type = "inventory:get", body) {
       const from = messages.length;

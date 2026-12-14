@@ -40,6 +40,11 @@ export function catalogPrice(inventory, item) {
   if (price !== undefined) return Math.ceil(price * (100 - 5 * (inventory?.skills?.merchant ?? 0)) / 100);
 }
 
+export function catalogLevelRequirement(inventory, item) {
+  const minimum = ITEMS[item]?.minLevel;
+  if (minimum && pilotProgress(inventory).level < minimum) return `Доступно с ${minimum}-го уровня пилота`;
+}
+
 export function oreCompensation(ship) {
   let total = 0;
   for (const [item, price] of Object.entries(ORE_VALUES)) {

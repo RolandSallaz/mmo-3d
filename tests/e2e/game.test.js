@@ -69,7 +69,7 @@ test("the NPC trader leaves Arid on a route to another system", { timeout: 25_00
   assert.notEqual(DELIVERY_PORTS[destination].system, "lumena");
 });
 
-test("a new browser player accepts the first quest, sees the container and launches", { timeout: 45_000 }, async () => {
+test("a new browser player accepts the first quest, sees the container and launches", { timeout: 120_000 }, async () => {
   const nickname = "Первый рейс";
   await inBrowser("first-quest", { nickname }, async (page) => {
     await page.getByRole("tab", { name: "Ангар" }).click();
@@ -80,9 +80,15 @@ test("a new browser player accepts the first quest, sees the container and launc
     const { rows: [{ inventory }] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE nickname = $1", [nickname]);
     assert.equal(inventory.equipment.module, REPAIR_DROID);
 
-    await page.getByRole("tab", { name: "Задания" }).click();
+    await page.getByRole("tab", { name: "Ангар" }).press("ArrowLeft");
+    await page.getByRole("tab", { name: "Задания", selected: true }).waitFor();
     const first = page.locator('[data-quest="firstDelivery"]');
     await first.getByText("Доступен").waitFor();
+    await page.getByRole("button", { name: "Что в контейнере?" }).click();
+    assert.match(await page.locator("#quest-description").innerText(), /буксира/);
+    await page.getByRole("button", { name: "А кто встретит на станции?" }).click();
+    assert.match(await page.locator("#quest-description").innerText(), /Лев Корс/);
+    await page.getByRole("button", { name: "К заданию", exact: true }).click();
     assert.match(await page.locator("#delivery-distance").innerText(), /460/);
     await page.locator("#quest-fine").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Принять задание" }).click();
@@ -109,6 +115,9 @@ test("a new browser player accepts the first quest, sees the container and launc
     await page.waitForSelector("#combat-hud");
     assert.equal(await page.isVisible(".combat-readout"), false);
     await page.screenshot({path:"test-results/flight.png"});
+    await page.locator("#chat-open").click();
+    await page.locator("#chat-input").waitFor();
+    await page.locator("#chat-close").click();
     await page.keyboard.press("j");
     await page.waitForSelector("#journal-close");
     for (const id of ["inventory-party","port-open","display-controls","inventory-close","inventory-credits"]) {
@@ -454,6 +463,8 @@ test("the first delivery container and balance survive real destruction and resp
     nickname: "Утрата груза", inventory, position: { x: sun.x + 810, y: sun.y, heading: 0 },
   });
   await inBrowser("lost-cargo", pilot, async (page) => {
+    await page.locator("#pilot-recovery").waitFor();
+    await page.locator("#pilot-recovery").waitFor({ state: "hidden" });
     await page.getByRole("tab", { name: "Задания" }).click({ timeout: 20_000 });
     await page.locator('[data-quest="firstDelivery"]').getByText("В пути").waitFor();
     await page.locator("#delivery-failure").waitFor({ state: "hidden" });
@@ -581,6 +592,9 @@ test("Lumena patrols destroy a raider, and the Black Dock guards defend their ow
   intruder = await connectPilot(pirateGame, await createPilot(pirateGame, {
     nickname: "Чужак у Чёрного дока", position: { x: base.x, y: base.y + 3000, heading: 0 },
   }));
+  const demand = await waitFor(() => intruder.messages.find(message => message.type === "pirate:call")?.body, "pirate call");
+  assert.notEqual(dockObserver.room.state.players.get("npc:raider:0")?.attackTarget, intruder.room.sessionId);
+  intruder.room.send("pirate:answer", { id: demand.id, choice: "refuse" });
   await waitFor(() => dockObserver.room.state.players.get("npc:raider:0")?.attackTarget === intruder.room.sessionId,
     "the Black Dock guard intercepting an unarmed foreign pilot");
   await waitFor(() => intruder.player?.hp === 0, "the foreign pilot destroyed by the pirates", 25_000);
@@ -764,5 +778,54 @@ test("the location map leads to a supply outpost and requires explicit collectio
     await page.getByRole("button", { name: "Забрать припасы" }).click();
     await page.getByRole("button", { name: /Повтор через/ }).waitFor();
     assert.equal(await page.locator("#outpost-action").isDisabled(), true);
+  });
+});
+
+test("pilot pays a pirate once for safe passage through the harbor", { timeout: 60000 }, async () => {
+  const base = pirateStationPosition(WORLD_SIZE);
+  const inventory = createInventory();
+  inventory.credits = 120;
+  const pilot = await createPilot(game, {
+    nickname: "Гость гавани", inventory, position: { x: base.x + 1200, y: base.y, heading: 0 },
+  });
+  await inBrowser("pirate-payment", pilot, async page => {
+    const call = page.locator("#pirate-call");
+    await call.waitFor();
+    await call.getByRole("button", { name: "Заплатить 50 кр." }).click();
+    await call.waitFor({ state: "hidden" });
+    const { rows: [row] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE character_id=$1", [pilot.id]);
+    assert.equal(row.inventory.credits, 70);
+    assert.ok(row.inventory.piratePassUntil > Date.now());
+  });
+});
+
+test("a failed world frame preserves the pilot name and resumes 3D flight", { timeout: 60000 }, async () => {
+  const sun = sunPosition(WORLD_SIZE);
+  const pilot = await createPilot(game, {
+    nickname: "Возврат кадра", position: { x: sun.x + 4500, y: sun.y - 1800, heading: 0 },
+  });
+  await inBrowser("frame-recovery", pilot, async page => {
+    await page.locator("#world").waitFor();
+    await page.evaluate(name => {
+      const ctx = document.querySelector("#world").getContext("2d");
+      const draw = ctx.drawImage.bind(ctx);
+      const text = ctx.fillText.bind(ctx);
+      const check = window.frameRecovery = { failed: false, fallback: false, resumed: false };
+      ctx.drawImage = (source, ...args) => {
+        if (source instanceof HTMLCanvasElement && source.getContext("webgl2")) {
+          if (!check.failed) {
+            check.failed = true;
+            throw new Error("test: model layer unavailable for one frame");
+          }
+          if (check.fallback) check.resumed = true;
+        }
+        draw(source, ...args);
+      };
+      ctx.fillText = (label, ...args) => {
+        if (check.failed && label === name && args[0] === 0) check.fallback = true;
+        text(label, ...args);
+      };
+    }, pilot.nickname);
+    await page.waitForFunction(() => window.frameRecovery.resumed);
   });
 });

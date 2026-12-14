@@ -126,6 +126,19 @@
       </section>
       <p id="flight-eta" hidden></p>
       <p id="loot-notice" role="status" hidden></p>
+      <aside id="pirate-call" popover="manual" hidden aria-label="Вызов пирата">
+        <progress aria-label="Время на ответ"></progress>
+        <img src="/src/pirate-contact.webp" alt="">
+        <div>
+          <header><strong></strong><time></time></header>
+          <p role="alert"></p>
+          <small role="status"></small>
+        </div>
+        <footer>
+          <button type="button" data-pay></button>
+          <button type="button" data-refuse>Отказаться</button>
+        </footer>
+      </aside>
       <aside id="outpost-panel" aria-labelledby="outpost-title" hidden>
         <button data-close aria-label="Закрыть объект">×</button>
         <strong id="outpost-title"></strong>
@@ -135,27 +148,27 @@
       </aside>
       <nav class="ship-tools" aria-label="Панели корабля" hidden>
         <button id="inventory-toggle" class="ship-tool" type="button" aria-label="Корабль" aria-haspopup="dialog" aria-controls="inventory">
-          <img src="/src/ship-hud.webp" alt="" width="38" height="38">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 21l9-4 9 4z M12 17v-6"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Корабль</span>
         </button>
         <button id="quests-toggle" class="ship-tool" type="button" aria-label="Открыть окно квестов" aria-controls="quest-tracker" hidden>
-          <img src="/src/quests-hud.webp" alt="" width="38" height="38">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 16a2 2 0 0 1 2-2h13M8 8h7M8 12h4"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Квесты</span>
         </button>
         <button id="minimap-open" class="ship-tool" type="button" aria-label="Открыть миникарту" aria-controls="map-hud" hidden>
-          <span class="minimap-icon" aria-hidden="true">▦</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9M17 12a5 5 0 1 1-5-5M12 12 20 4M12 12h.01"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Миникарта</span>
         </button>
         <button id="world-map-open" class="ship-tool" type="button" aria-keyshortcuts="M" aria-label="Открыть карту" aria-controls="world-map-hud" hidden>
-          <span class="minimap-icon" aria-hidden="true">◎</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15M15 6v15"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Карта · M</span>
         </button>
         <button id="chat-open" class="ship-tool" type="button" aria-label="Открыть чат" aria-controls="world-chat" hidden>
-          <img src="/src/chat-hud.webp" alt="" width="38" height="38">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h9a4 4 0 0 1 4 4zM7 9h9M7 13h5"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Чат</span>
         </button>
         <button id="party-open" class="ship-tool" type="button" aria-label="Открыть группу" aria-controls="party-panel" hidden>
-          <span class="minimap-icon" aria-hidden="true">⋈</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 4a3.5 3.5 0 0 1 0 7M17 14a5 5 0 0 1 5 5v2"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Группа</span>
         </button>
       </nav>
@@ -184,10 +197,10 @@
           </div>
           <button type="button" id="journal-close" aria-label="Закрыть журнал" title="Закрыть журнал (Esc)">×</button>
         </header>
-        <div id="dock-tabs" class="dock-tabs" role="tablist" aria-label="Разделы космопорта" hidden>
-          <button id="dock-tab-hangar" type="button" role="tab" aria-controls="dock-hangar" aria-selected="false" tabindex="-1"><img src="/src/ship-hud.webp" alt="" width="28" height="28">Ангар</button>
-          <button id="dock-tab-trade" type="button" role="tab" aria-controls="planet-market" aria-selected="false" tabindex="-1"><img src="/src/credit-k.webp" alt="" width="28" height="28">Торговля</button>
-          <button id="dock-tab-quests" type="button" role="tab" aria-controls="planet-quest-board" aria-selected="false" tabindex="-1"><img src="/src/quests-hud.webp" alt="" width="28" height="28">Задания</button>
+        <div id="dock-tabs" class="dock-tabs" role="tablist" aria-orientation="horizontal" aria-label="Разделы космопорта" hidden>
+          <button id="dock-tab-hangar" type="button" role="tab" aria-controls="dock-hangar" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 21l9-4 9 4z M12 17v-6"/></svg>Ангар</button>
+          <button id="dock-tab-trade" type="button" role="tab" aria-controls="planet-market" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-5-5M21 16H4l5 5"/></svg>Торговля</button>
+          <button id="dock-tab-quests" type="button" role="tab" aria-controls="planet-quest-board" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 16a2 2 0 0 1 2-2h13M8 8h7M8 12h4"/></svg>Задания</button>
         </div>
         <section id="planet-market" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-trade" hidden>
           <div class="planet-trade-actions" aria-label="Раздел торговли">
@@ -304,7 +317,14 @@
               <span id="quest-category"></span>
               <h4 id="delivery-quest-title">Первая доставка</h4>
               </header>
-              <p id="quest-description"></p>
+              <section class="quest-crew" aria-label="Связь с экипажем" hidden>
+                <div class="crew-face" aria-hidden="true"></div>
+                <div class="crew-lines">
+                  <header><strong></strong><small></small></header>
+                  <p id="quest-description" aria-live="polite"></p>
+                  <div class="crew-choices"></div>
+                </div>
+              </section>
               <ol id="quest-route" class="quest-route" aria-label="Маршрут">
                 <li><span>Выдача</span><strong id="delivery-origin">Космопорт Люмены</strong></li>
                 <li><span>Сдача</span><strong id="delivery-destination">Грузовая станция Люмены</strong></li>
@@ -378,7 +398,7 @@
             <div id="cargo-grid" class="cargo-grid"></div>
             <section id="station-storage" aria-labelledby="station-storage-title" hidden>
               <h3 id="station-storage-title">Личное хранилище</h3>
-              <p id="storage-empty">Хранилище пусто.</p>
+              <p id="storage-empty">Здесь появятся предметы, которые вы оставите в порту.</p>
               <div id="storage-items" class="cargo-grid" role="group" aria-label="Ячейки хранилища"></div>
             </section>
           </section>
@@ -408,7 +428,7 @@
       </dialog>
       <div id="display-controls">
         <button id="settings-open" type="button" aria-label="Настройки" aria-haspopup="dialog" aria-controls="settings" title="Настройки">
-          <span aria-hidden="true">⚙︎</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0"/></svg>
         </button>
         <button id="fullscreen" type="button" aria-label="На весь экран" aria-keyshortcuts="F" title="На весь экран (F)" hidden>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -462,6 +482,10 @@
         <div id="frame-metrics"></div>
         <div id="network-metrics"></div>
       </div>
+      <aside id="pilot-recovery" role="status" hidden>
+        <strong>Корабль уничтожен</strong>
+        <span>Возвращение в ангар…</span>
+      </aside>
       <div id="landing-transition" hidden>
         <p role="status">Вход в атмосферу Люмены</p>
       </div>
@@ -576,13 +600,13 @@
       </aside>
       <aside id="world-chat" aria-labelledby="chat-title" hidden>
         <header class="chat-window-header">
-          <strong id="chat-title">Чат комнаты</strong>
+          <strong id="chat-title">Общий чат</strong>
           <button id="chat-close" type="button" aria-label="Закрыть чат" title="Закрыть">×</button>
         </header>
         <ol id="chat-log" role="log" aria-label="Сообщения чата"></ol>
         <form id="chat-form">
           <input id="chat-input" type="text" aria-label="Сообщение" placeholder="Сообщение…" autocomplete="off" required>
-          <button id="chat-send" class="console-action" type="submit">Отправить</button>
+          <button id="chat-send" class="console-action" type="submit" aria-label="Отправить" title="Отправить"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
         </form>
         <p id="chat-status" role="status"></p>
       </aside>

@@ -1,4 +1,4 @@
-import { catalogPrice, oreCompensation } from "../shared/workshop.js";
+import { catalogLevelRequirement, catalogPrice, oreCompensation } from "../shared/workshop.js";
 import { awardExperience } from "./workshop.js";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
@@ -241,6 +241,8 @@ export function completeMaterialsQuest(inventory) {
 export function buyEquipment(inventory, { item, side, quantity, total }) {
   const price = catalogPrice(inventory, item);
   if (price === undefined || side !== "buy" || quantity !== 1 || total !== price) return "Проверьте количество и цену.";
+  const restriction = catalogLevelRequirement(inventory, item);
+  if (restriction) return restriction;
   if (inventory.credits < price) return "Недостаточно кредитов.";
   const slot = inventory.cargo.indexOf(null);
   if (slot < 0) return "В трюме нет свободной ячейки.";

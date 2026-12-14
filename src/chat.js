@@ -19,7 +19,7 @@ export function setupChat() {
   const status = document.querySelector("#chat-status");
   input.maxLength = CHAT_MESSAGE_LIMIT;
   let room;
-  let open = !matchMedia("(pointer: coarse)").matches;
+  let open = false;
   let nextSendAt = -Infinity;
 
   form.addEventListener("submit", (event) => {
@@ -45,6 +45,7 @@ export function setupChat() {
   });
   openButton.addEventListener("click", () => {
     open = true;
+    openButton.removeAttribute("data-unread");
     setVisibility(Boolean(room), open);
     keepHudWindowOnscreen(panel);
     log.scrollTop = log.scrollHeight;
@@ -61,11 +62,13 @@ export function setupChat() {
       input.value = "";
       input.disabled = send.disabled = !room;
       log.replaceChildren();
+      openButton.removeAttribute("data-unread");
       if (!room) return;
 
       const current = room;
       room.onMessage("chat:message", ({ nickname, text }) => {
         if (room !== current) return;
+        if (!open) openButton.setAttribute("data-unread", "");
         const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 12;
         const line = document.createElement("li");
         const name = document.createElement("strong");

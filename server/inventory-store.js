@@ -113,7 +113,7 @@ export async function loadCharacter(characterId, nickname) {
     "SELECT nickname, last_base, flight_position FROM player_inventory WHERE character_id = $1", [characterId],
   );
   const { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils } = state;
-  return { faction: state.faction ?? "dawn", nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
+  return { piratePassUntil: state.piratePassUntil, faction: state.faction ?? "dawn", nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
 }
 
 function queuePositionSave(characterId, write) {
@@ -176,6 +176,10 @@ export function loseCargoOnDeath(characterId, shipId) {
     // Invalidate inventory moves sent before death, including when the hold was already empty.
     return true;
   }, { authoritative: true });
+}
+
+export function payPirateToll(characterId, change) {
+  return updateInventory(characterId, undefined, change, { authoritative: true });
 }
 
 export function saveEncounter(characterId, kind, sector) {

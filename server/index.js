@@ -44,7 +44,7 @@ import {
 
 import {
   pool, applyInventoryMove, collectCargo, getInventory, initializeInventoryStore, loadCharacter, loseCargoOnDeath,
-  saveEncounter, saveFlightPosition, saveLastBase, saveQuestAsteroid, saveQuestNoctil, selectInventoryShip, updateQuest,
+  payPirateToll, saveEncounter, saveFlightPosition, saveLastBase, saveQuestAsteroid, saveQuestNoctil, selectInventoryShip, updateQuest,
 } from "./inventory-store.js";
 
 import {
@@ -446,6 +446,13 @@ class WorldRoom extends Room {
     this.onMessage("delivery:accept", dockInventoryAction(null, acceptDeliveryContract));
     this.onMessage("delivery:complete", dockInventoryAction(null, completeDeliveryContract));
     this.onMessage("delivery:cancel", dockInventoryAction(null, cancelDeliveryContract));
+    this.onMessage("pirate:answer", async (client, message) => {
+      const { characterId } = client.auth;
+      const inventory = await this.raiders.calls.answer(this, client, message, change => payPirateToll(characterId, change));
+      if (!inventory) return;
+      updateLoadout(characterId, inventory);
+      if (this.clients.getById(client.sessionId) === client) this.publishInventory(client, inventory);
+    });
     this.onMessage("outpost:use", async (client, message) => {
       const site = OUTPOSTS.get(message?.id);
       const ship = this.state.players.get(client.sessionId);
@@ -1307,7 +1314,7 @@ class WorldRoom extends Room {
     if (id && attackerId) {
       if (this.friendly(attackerId, id)) return false;
       this.security.report(this, attackerId, id, now);
-      this.raiders.retaliate(id, attackerId);
+      this.raiders.retaliate(id, attackerId, this, now);
     }
 
     const hasShield = !alien && missileId === undefined && meteoriteId === undefined;
@@ -1473,7 +1480,7 @@ class WorldRoom extends Room {
       nickname, registered: Boolean(auth.account), faction: auth.faction, ...spawn, online: true, attackTarget: "", landing: inFlight ? "" : "landed", dockTarget: inFlight ? "" : dockTarget,
       hp, maxHp: hp, shield: 0, maxShield: 0, model: shipModel ?? "",
     });
-    this.pilots.set(player, { characterId, lastBase: dockTarget });
+    this.pilots.set(player, { characterId, piratePassUntil: auth.piratePassUntil, lastBase: dockTarget });
     if (!activeLoadouts.has(characterId)) {
       activeLoadouts.set(characterId, { revision: -1, players: new Set(), shipIds: new WeakMap() });
     }

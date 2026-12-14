@@ -247,6 +247,9 @@ export async function createShipRenderer(spriteSize, {
   }
 
   const units = SHIP_VIEW_SPAN / spriteSize;
+  // Pull the pilot and its drone together along the orthographic view axis.
+  // This clears even large asteroids without moving their projected positions.
+  const pilotOffset = camera.position.clone().normalize().multiplyScalar(256 * units);
   const weaponModels = createShipWeaponModels();
   const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
@@ -391,6 +394,7 @@ export async function createShipRenderer(spriteSize, {
 
   const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = [],
     quality, star, observer) => {
+    draw.hasLocalHull = false;
     if (context.isContextLost()) return null;
     if (star) {
       // Keep some overhead light on the hull while the key light follows the nearest star.
@@ -467,6 +471,8 @@ export async function createShipRenderer(spriteSize, {
       const showDroid = source && droidSource && entry.droid;
       if (!showDroid && droidEffects?.hide(instance.droid)) dirty = true;
       if (!source) continue;
+      const offset = entry.sprite.local ? pilotOffset : undefined;
+      if (offset) draw.hasLocalHull = true;
       if (engineEffects.update(jets, entry.sprite, time)) dirty = true;
       if (time !== undefined) {
         const idle = jets.visible ? 0 : 1;
@@ -523,16 +529,17 @@ export async function createShipRenderer(spriteSize, {
         }
       }
       const x = (entry.x - width / 2) * units;
-      const z = (entry.y - height / 2) * units / CAMERA_ELEVATION_SINE;
+      const y = offset?.y ?? 0;
+      const z = (entry.y - height / 2) * units / CAMERA_ELEVATION_SINE + (offset?.z ?? 0);
       const yaw = shipYaw(entry.sprite.heading);
-      if (group.position.x !== x || group.position.z !== z || group.rotation.y !== yaw) {
-        group.position.set(x, 0, z);
+      if (group.position.x !== x || group.position.y !== y || group.position.z !== z || group.rotation.y !== yaw) {
+        group.position.set(x, y, z);
         group.rotation.y = yaw;
         dirty = true;
       }
       if (showDroid) {
         instance.droid ??= droidEffects.create(droidSource);
-        droidEffects.update(instance.droid, entry, hull, width, height, time);
+        droidEffects.update(instance.droid, entry, hull, width, height, time, offset);
         dirty = true;
       }
     }

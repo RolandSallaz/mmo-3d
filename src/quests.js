@@ -1,3 +1,4 @@
+import { setupDialogue } from "./quest-dialogue.js";
 import { factionOf } from "../shared/factions.js";
 import "./quests.css";
 import {
@@ -13,11 +14,10 @@ import { enableHudDrag, enableHudResize, HUD_MARGIN, positionHudWindow } from ".
 
 const locationName = (id) => DELIVERY_PORTS[id].name;
 const formatNumber = new Intl.NumberFormat("ru-RU");
-function story({ home, station, second, destination, belt }) {
+function story({ home, station, second, destination }) {
   return {
     firstDelivery: {
       title: "Первая доставка",
-      description: "Доставьте контейнер на орбитальную торговую станцию.",
       ...FIRST_DELIVERY, start: home, finish: station,
       item: DELIVERY_REWARD_ENGINE,
       acceptMessage: "quest:accept",
@@ -26,7 +26,6 @@ function story({ home, station, second, destination, belt }) {
     },
     aridFlight: {
       title: `Курс на ${destination}`,
-      description: `Установите двигатель и отправляйтесь на планету ${destination}. В космопорту вам выдадут лазер.`,
       item: ARID_REWARD_WEAPON,
       start: station,
       finish: second,
@@ -37,7 +36,6 @@ function story({ home, station, second, destination, belt }) {
     },
     weaponFitment: {
       title: "Испытание лазера",
-      description: `Установите лазер. Через врата отправляйтесь в сектор «${belt}», уничтожьте астероид и вернитесь на планету ${destination}.`,
       credits: WEAPON_FITMENT_REWARD,
       start: second,
       finish: second,
@@ -48,7 +46,6 @@ function story({ home, station, second, destination, belt }) {
     },
     materialsQuest: {
       title: "Испытание для «Стрижа»",
-      description: `Уничтожьте астероид и двух Ноктилов в секторе «${belt}». Вернитесь на планету ${destination} за кораблём «Стриж С‑2».`,
       start: second,
       finish: second,
       requires: "weaponFitment",
@@ -98,7 +95,7 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
   const total = layout.querySelector("#quest-total");
   const empty = document.querySelector("#quest-empty");
   const title = document.querySelector("#delivery-quest-title");
-  const description = document.querySelector("#quest-description");
+  const dialogue = setupDialogue(layout.querySelector(".quest-crew"));
   const route = document.querySelector("#quest-route");
   const progress = document.querySelector("#quest-progress");
   const journalSteps = progress.querySelector(".quest-steps");
@@ -125,7 +122,7 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
   let tracking;
   let mapTarget;
   let trackerAvailable = false;
-  let trackerOpen = true;
+  let trackerOpen = false;
   const isOfferState = state => state === "available" || state === "failed";
   function activeQuest() {
     return stateFor(tracking) === "accepted" ? tracking : questIds().find(id => stateFor(id) === "accepted");
@@ -178,7 +175,6 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
       const load = DELIVERY_LOADS[contract.load];
       const quest = {
         title: load,
-        description: "Заберите опломбированный контейнер и передайте его получателю в порту назначения.",
         start: contract.start,
         finish: contract.finish,
         credits: contract.credits,
@@ -388,6 +384,7 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
       (["available", "failed"].includes(stateFor(id)) && location === questFor(id).start) ||
       (stateFor(id) === "accepted" && location === questFor(id).finish && questSteps(id).slice(0, -1).every(({ done }) => done))));
     if (!selected) {
+      dialogue();
       updateTracker();
       return;
     }
@@ -414,8 +411,12 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
     const canAccept = isOffer && location === quest.start && (!needsCargoSlot || hasSpace);
     const canSubmit = state === "accepted" && atFinish && ready && (!flight || hasSpace);
     title.textContent = quest.title;
-    description.textContent = quest.description;
-    route.hidden = quest.start === quest.finish || state === "accepted" && !delivery;
+    dialogue(snapshot && {
+      id: selected, quest, faction: originFaction, snapshot, state, ready: canSubmit,
+      blocked: state === "accepted" && delivery && !ready ? "Контейнера нет на борту. Проверьте трюм другого корабля в ангаре."
+        : flight && atFinish && ready && !hasSpace ? "Для лазера нужна свободная ячейка в трюме." : "",
+    });
+    route.hidden = quest.start === quest.finish || state === "accepted";
     origin.textContent = locationName(quest.start);
     destination.textContent = locationName(quest.finish);
     progress.hidden = state !== "accepted";

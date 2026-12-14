@@ -118,3 +118,25 @@ test("faction patrols defend local allies and release the attacker after 90 seco
     check(91010, false);
   }
 });
+
+test("each home belt has a local raider who waits for an answer before pursuing a pilot", async () => {
+  for (const sector of Object.values(HOME_BELTS)) {
+    const room = createRoom();
+    const fleet = new PirateFleet(room, createShip, sectorAt);
+    const raider = [...fleet.pilots.values()].find(pilot => sectorAt(pilot.ship) === sector);
+    assert.ok(raider?.local);
+    const player = createShip({ x: raider.ship.x, y: raider.ship.y + 100 });
+    const calls = [];
+    const client = { sessionId: "visitor", send(type, message) { if (type === "pirate:call") calls.push(message); } };
+    room.clients = { getById: () => client };
+    room.pilots = new WeakMap([[player, {}]]);
+    room.state.players.set(client.sessionId, player);
+    const now = performance.now();
+    fleet.update(room, 1 / 30, now, new Map());
+    assert.equal(calls.length, 1);
+    assert.equal(raider.ship.attackTarget, "");
+    await fleet.calls.answer(room, client, { id: calls[0].id, choice: "refuse" });
+    fleet.update(room, 1 / 30, now + 500, new Map());
+    assert.equal(raider.ship.attackTarget, client.sessionId);
+  }
+});

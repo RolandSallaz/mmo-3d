@@ -106,7 +106,7 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     return true;
   }
 
-  function update(droid, entry, hull, width, height, time) {
+  function update(droid, entry, hull, width, height, time, offset) {
     const { body, parts, material, emissive, jets, effects, halo, core, arc, ignition, sparks, positions, colors } = droid;
     const { x, y, flight } = entry.droid;
     const { heading, altitude, pitch, bank, thrust, toolDeploy, beamPower, seamZ, lastHeal } = flight;
@@ -116,6 +116,7 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     const flash = Math.exp(-(time - lastHeal) / 140);
     body.visible = true;
     body.position.set((x - width / 2) * units, altitude + .045 * hover, (y - height / 2) * units / CAMERA_ELEVATION_SINE);
+    if (offset) body.position.add(offset);
     body.rotation.set(pitch + .022 * hover, shipYaw(heading) + Math.PI, bank - .026 * hover, "YXZ");
     parts.WeldShoulder.rotation.x = .50 - .78 * work;
     parts.WeldElbow.rotation.x = .62 - .91 * work;
