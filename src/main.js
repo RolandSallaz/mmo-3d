@@ -1,3 +1,5 @@
+import { LINK_RANGE, OUTPOSTS, outpostReward } from "../shared/outposts.js";
+import { drawOutpost, setupOutposts } from "./outposts.js";
 import { FACTIONS, sameFaction, rivalFaction } from "../shared/factions.js";
 import { bindNetwork } from "./port-network.js";
 import { joinAccount, showAccount, accountError } from "./accounts.js";
@@ -272,12 +274,23 @@ const quests = setupQuests(
     showNotice: showFlightNotice,
   },
 );
+const outposts = setupOutposts(() => localSprite, (...args) => activeRoom?.send(...args),
+  site => startTravel(site.id, site.name, site.sector));
+const mapOutpost = document.querySelector("#map-outpost");
+mapOutpost.onclick = () => openOutpost(mapOutpost.dataset.id);
+
+function openOutpost(id) {
+  if (!worldMap.window.hidden) worldMap.window.toggle();
+  outposts.open(OUTPOSTS.get(id));
+}
+
 const inventoryPanel = setupInventory(() => {
   stopSteering();
   clearHover();
 }, (snapshot) => {
   market.update(snapshot);
   quests.update(snapshot);
+  outposts.update(snapshot);
 }, (message) => {
   market.showError(message);
   quests.showError(message);
@@ -287,7 +300,7 @@ for (const button of document.querySelectorAll(".port-services-open")) {
 }
 let flightRoute = [];
 let galaxyDestination;
-let pendingQuestTarget;
+let pendingTravelTarget;
 let lastEtaAt = -Infinity;
 let lastEtaRoute;
 let lastEtaDockTarget;
@@ -436,6 +449,9 @@ function targetAt(x, y, bodies) {
   for (const [id, loot] of spaceLoot ?? []) {
     if (Math.hypot(x - loot.x, y - loot.y) <= NOCTIL_LOOT_RADIUS) return spaceLootTarget(id, loot);
   }
+  for (const site of OUTPOSTS.values()) {
+    if (Math.hypot(x - site.x, y - site.y) <= site.radius) return site;
+  }
   return bodies.find((body) => {
     const dx = x - body.x;
     const dy = y - body.y;
@@ -464,6 +480,7 @@ function shipTarget(ship) {
 
 function selectedTarget(bodies) {
   if (!selectionId) return;
+  if (OUTPOSTS.has(selectionId)) return OUTPOSTS.get(selectionId);
   if (selectionId.startsWith("loot:")) {
     const id = selectionId.slice("loot:".length);
     const loot = spaceLoot?.get(id);
@@ -549,10 +566,12 @@ function showDockPhase(phase, destination) {
     inventoryPanel.openServices(destination, stationName ?? remoteName);
   }
   if (leavingDock) inventoryPanel.close();
-  if (!phase && pendingQuestTarget) {
-    const target = pendingQuestTarget;
-    pendingQuestTarget = undefined;
-    startQuestTravel(target);
+  if (!phase && pendingTravelTarget) {
+    const target = pendingTravelTarget;
+    pendingTravelTarget = undefined;
+    const site = OUTPOSTS.get(target);
+    if (site) startTravel(site.id, site.name, site.sector);
+    else startQuestTravel(target);
   }
 }
 
@@ -741,26 +760,36 @@ function startQuestTravel(id) {
   if (target?.id !== id || !target.canTravel || !activeRoom || !localSprite?.hp) return;
   const { systems } = worldTopology();
   const destination = DELIVERY_PORTS[id]?.system ?? systems.find(({ fieldId }) => fieldId === id)?.id;
-  if (!destination) return;
-  const origin = closestSystem(systems, localSprite).id;
+  if (destination) startTravel(id, target.name, destination);
+}
+
+function startTravel(id, name, destination) {
+  if (!activeRoom || !localSprite?.hp) return false;
+  const origin = closestSystem(worldTopology().systems, localSprite).id;
   if (origin !== destination && !systemRoute(origin, destination).length) {
     showFlightNotice("Нет маршрута через врата.");
-    return;
+    return false;
   }
   if (localSprite.landing === "landed") {
-    if (!launchFromDock()) return;
-    pendingQuestTarget = id;
-    showFlightNotice(`Взлёт · ${target.name}`);
-    return;
+    if (!launchFromDock()) return false;
+    pendingTravelTarget = id;
+    showFlightNotice(`Взлёт · ${name}`);
+    return true;
   }
-  if (!canNavigate()) return;
+  if (!canNavigate()) return false;
   stopSteering();
-  selectNavigationTarget(id);
+  const site = OUTPOSTS.get(id);
+  if (site) {
+    selectTarget(id);
+    setDestination(site.x, site.y + 90);
+  } else selectNavigationTarget(id);
   if (origin !== destination) galaxyDestination = destination;
-  showFlightNotice(`Курс · ${target.name}`);
+  showFlightNotice(`Курс · ${name}`);
+  return true;
 }
 
 function selectNavigationTarget(id) {
+  if (OUTPOSTS.has(id)) return openOutpost(id);
   selectTarget(id);
   if (id === PARTY_RALLY) {
     const point = party.rallyPoint;
@@ -989,6 +1018,7 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
       if (sector) mapWindow.inspectSystem(sector.id, sector.label);
       return;
     }
+    if (OUTPOSTS.has(targetId)) return openOutpost(targetId);
     if (targetId && targetId === mapWindow.questTargetId) return;
     if (!canNavigate() || !cache.bounds) return;
     const inspectedSector = mapWindow.inspectedSystemId;
@@ -1175,6 +1205,20 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     mark(target, 7);
   }
 
+  if (!showContacts) {
+    const site = OUTPOSTS.get("outpost:" + (inspected ?? closestSystem(systems, center)).id);
+    if (mapOutpost.dataset.id !== site.id) {
+      mapOutpost.dataset.id = site.id;
+      mapOutpost.textContent = "⬡ " + site.name + " · Условия и награда";
+    }
+  }
+  for (const site of OUTPOSTS.values()) {
+    const x = (site.x - left) * scale;
+    const y = (site.y - top) * scale;
+    if (x < 0 || y < 0 || x >= size || y >= size) continue;
+    drawOutpost(mapContext, site, x, y, time, true);
+    mark(site, 10, site.name + " · " + outpostReward(site));
+  }
   const questDestination = bodies.find(({ id }) => id === questTarget);
   if (questDestination) {
     const x = (questDestination.x - left) * scale;
@@ -1390,6 +1434,17 @@ function drawWorld(time) {
   const remoteBodies = bodies.slice(4 + gates.length, -1).filter(body => !body.station);
   if (drawRemoteBodies(context, remoteBodies, localSprite, width, height, 1, time)) animating = true;
   if (drawJumpGates(gates, centerX, centerY, width, height, time)) animating = true;
+  for (const site of OUTPOSTS.values()) {
+    const x = centerX + site.x - localSprite.x;
+    const y = centerY + site.y - localSprite.y;
+    if (x < -110 || x > width + 110 || y < -90 || y > height + 90) continue;
+    drawOutpost(context, site, x, y, time);
+    animating = true;
+    if (selectionId === site.id && Math.hypot(site.x - localSprite.x, site.y - localSprite.y) <= LINK_RANGE) {
+      selectionId = undefined;
+      openOutpost(site.id);
+    }
+  }
   const target = localSprite.landing === "landing" ? undefined : selectedTarget(bodies);
   const showRanges = isCombatTarget(target);
   updateCombatHud(target);
@@ -2346,6 +2401,11 @@ async function connect(nickname, reconnectionToken) {
       lootPickups.set(effect.id, { ...effect, startedAt: performance.now() });
       if (!frame) frame = requestAnimationFrame(drawWorld);
     });
+    room.onMessage("outpost:result", message => {
+      if (activeRoom !== room) return;
+      outposts.result();
+      showFlightNotice(message);
+    });
     room.onMessage("loot:notice", (message) => {
       if (activeRoom !== room) return;
       showFlightNotice(message);
@@ -2391,16 +2451,17 @@ async function connect(nickname, reconnectionToken) {
           roll: Math.atan2(gate.exitY, gate.exitX) };
       }
       stopSteering();
-      selectionId = undefined;
+      if (!OUTPOSTS.has(selectionId)) selectionId = undefined;
       clearHover();
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
     room.onDrop(() => {
+      outposts.reset();
       gameAudio.setInGame(false);
       stopSteering();
       flightRoute = [];
       galaxyDestination = undefined;
-      pendingQuestTarget = undefined;
+      pendingTravelTarget = undefined;
       selectionId = undefined;
     });
     activeRoom = room;
@@ -2525,10 +2586,11 @@ async function connect(nickname, reconnectionToken) {
         if (resetMotion || !repairDroidDeployed(sprite)) resetRepairDroidFlight(sprite);
       }
       if (!localPlayer.hp) {
+        outposts.reset();
         stopSteering();
         flightRoute = [];
         galaxyDestination = undefined;
-        pendingQuestTarget = undefined;
+        pendingTravelTarget = undefined;
         selectionId = undefined;
       }
       inventoryPanel.setPilot(localPlayer.nickname);
@@ -2538,6 +2600,7 @@ async function connect(nickname, reconnectionToken) {
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
     });
     room.onLeave((code, reason) => {
+      outposts.reset();
       if (activeRoom !== room) return;
       jumpTransition = undefined;
       portalViews.clear();
@@ -2564,7 +2627,7 @@ async function connect(nickname, reconnectionToken) {
         cache.bounds = undefined;
       }
       activeRoom = undefined;
-      pendingQuestTarget = undefined;
+      pendingTravelTarget = undefined;
       selectionId = undefined;
       targetStatus.hidden = true;
       flightEta.hidden = true;

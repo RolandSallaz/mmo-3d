@@ -42,6 +42,13 @@
       <p id="target-status" hidden></p>
       <p id="flight-eta" hidden></p>
       <p id="loot-notice" role="status" hidden></p>
+      <aside id="outpost-panel" aria-labelledby="outpost-title" hidden>
+        <button data-close aria-label="Закрыть объект">×</button>
+        <strong id="outpost-title"></strong>
+        <p data-story></p><p data-cost></p><p data-reward></p>
+        <small></small>
+        <button id="outpost-action" class="console-action"></button>
+      </aside>
       <nav class="ship-tools" aria-label="Панели корабля" hidden>
         <button id="inventory-toggle" class="ship-tool" type="button" aria-label="Корабль" aria-haspopup="dialog" aria-controls="inventory">
           <img src="/src/ship-hud.webp" alt="" width="38" height="38">
@@ -450,6 +457,7 @@
           <canvas id="world-map" class="map-canvas" width="450" height="450" aria-label="Карта локации. Клик по метке — выбрать объект, клик по пустому месту — проложить курс"></canvas>
           <span class="map-tooltip" role="tooltip" hidden></span>
         </div>
+        <button id="map-outpost" type="button" hidden></button>
         <footer class="map-quest-course" hidden>
           <div><span>Цель задания</span><strong id="map-quest-destination"></strong></div>
           <button id="map-quest-travel" class="console-action quest-course-button" type="button" aria-describedby="map-quest-destination">Отправиться в путь</button>

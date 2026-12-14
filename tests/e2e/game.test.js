@@ -1,3 +1,4 @@
+import { OUTPOSTS } from "../../shared/outposts.js";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -629,4 +630,21 @@ test("live space animates while stationary in all fourteen systems", { timeout: 
     assert.ok(animated.every(Boolean));
     assert.deepEqual(errors, []);
   }, { reducedMotion: "no-preference" });
+});
+
+test("the location map leads to a supply outpost and requires explicit collection", { timeout: 100_000 }, async () => {
+  const site = OUTPOSTS.get("outpost:lumena");
+  const pilot = await createPilot(game, {
+    nickname: "Гелиос", position: { x: site.x, y: site.y + 300, heading: 0 },
+  });
+  await inBrowser("outpost", pilot, async page => {
+    page.setDefaultTimeout(30_000);
+    await page.locator("#world-map-open").click();
+    assert.match(await page.locator("#map-outpost").innerText(), /Солнечные паруса/);
+    await page.locator("#map-outpost").click();
+    await page.getByRole("button", { name: "Проложить курс", exact: true }).click();
+    await page.getByRole("button", { name: "Забрать припасы" }).click();
+    await page.getByRole("button", { name: /Повтор через/ }).waitFor();
+    assert.equal(await page.locator("#outpost-action").isDisabled(), true);
+  });
 });

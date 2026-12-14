@@ -2217,3 +2217,46 @@ main:has(#planet-surface:not([hidden]), #station-dock:not([hidden])) #world-chat
 
 #station-storage { margin-top: 1rem; border-top: 1px solid #5a728966; padding-top: .75rem; }
 #storage-items { max-height: 14rem; overflow: auto; margin-top: .5rem; }
+
+#map-outpost {
+  width: 100%;
+  border: 0;
+  background: #193043;
+  color: #a7eaff;
+  padding: 6px;
+  font: 600 12px system-ui;
+  cursor: pointer;
+}
+#map-outpost:hover { background: #23465d; }
+#outpost-panel {
+  position: fixed;
+  z-index: 7;
+  top: min(15vh, 105px);
+  left: 16px;
+  width: min(316px, 85vw);
+  box-sizing: border-box;
+  max-height: 80dvh;
+  overflow: auto;
+  padding: 16px;
+  background: linear-gradient(130deg, #16283bf7, #091323fa);
+  border: 1px solid #36506a;
+  border-top: 2px solid var(--signal);
+  border-radius: var(--console-radius);
+  box-shadow: 0 10px 32px #0007;
+  color: #d3e2f2;
+  font: 13px/1.45 system-ui;
+}
+#outpost-panel strong { color: var(--signal); font-size: 15px; }
+#outpost-panel [data-close] {
+  float: right;
+  font: 20px/1 system-ui;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+#outpost-panel p { margin: 10px 0; }
+#outpost-panel [data-cost] { padding-top: 10px; border-top: 1px solid #ffffff24; }
+#outpost-panel [data-reward] { color: #91efbd; font-weight: 600; }
+#outpost-panel small { color: #aac3da; }
+#outpost-action { width: 100%; margin-top: 12px; }

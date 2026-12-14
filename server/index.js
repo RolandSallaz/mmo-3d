@@ -1,3 +1,5 @@
+import { OUTPOSTS, outpostReward } from "../shared/outposts.js";
+import { inLinkRange, tradeAtOutpost } from "./outposts.js";
 import { bindPorts, initializePorts } from "./port-network.js";
 import { TickStats } from "./telemetry.js";
 import { restoreMarket } from "./market-store.js";
@@ -444,6 +446,30 @@ class WorldRoom extends Room {
     this.onMessage("delivery:accept", dockInventoryAction(null, acceptDeliveryContract));
     this.onMessage("delivery:complete", dockInventoryAction(null, completeDeliveryContract));
     this.onMessage("delivery:cancel", dockInventoryAction(null, cancelDeliveryContract));
+    this.onMessage("outpost:use", async (client, message) => {
+      const site = OUTPOSTS.get(message?.id);
+      const ship = this.state.players.get(client.sessionId);
+      const reply = text => client.send("outpost:result", text);
+      if (!inLinkRange(ship, site)) return reply("Подлетите ближе к объекту.");
+      const pilot = this.pilots.get(ship);
+      if (pilot.usingOutpost || pilot.pickup) return reply("Дождитесь завершения операции.");
+      pilot.usingOutpost = true;
+      try {
+        let error = "Трюм изменился. Проверьте условия и повторите.";
+        const inventory = await updateQuest(client.auth.characterId, message, state => {
+          error = inLinkRange(ship, site) ? tradeAtOutpost(state, site, Date.now()) : "Связь потеряна.";
+          return !error;
+        });
+        updateLoadout(client.auth.characterId, inventory);
+        this.publishInventory(client, inventory);
+        reply(error ?? `${site.name} · ${outpostReward(site)}`);
+      } catch (error) {
+        console.error("Outpost:", error.message);
+        reply("Объект временно недоступен.");
+      } finally {
+        pilot.usingOutpost = false;
+      }
+    });
     this.onMessage("loot:collect", (client, id) => {
       if (typeof id !== "string") return;
       const player = this.state.players.get(client.sessionId);
@@ -1305,7 +1331,7 @@ class WorldRoom extends Room {
       const kind = alien ? (ship.kind === NOCTIL_MATRIARCH ? "matriarch" : "noctil")
         : ship.faction === PIRATE_FACTION ? "pirate"
         : (this.traders.pilots.has(id) || this.miners.pilots.has(id) || this.security.pilots.has(id)) ? "civilian" : null;
-      if (kind) void this.sendInventory(pilot, () => saveEncounter(pilot.auth.characterId, kind));
+      if (kind) void this.sendInventory(pilot, () => saveEncounter(pilot.auth.characterId, kind, nearestSystem(ship)));
     }
     if (alien) {
       this.state.wildNoctils.delete(wildId);

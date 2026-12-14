@@ -1,6 +1,11 @@
+import { OUTPOSTS } from "../shared/outposts.js";
 import { awardExperience } from "./workshop.js";
 
-export function recordEncounter(inventory, kind) {
+export function recordEncounter(inventory, kind, sector) {
+  if (kind && OUTPOSTS.get("outpost:" + sector)?.trophy === kind) {
+    inventory.trophies ??= {};
+    inventory.trophies[kind] = (inventory.trophies[kind] ?? 0) + 1;
+  }
   const standing = inventory.standing ??= { patrol: 0, merchants: 0 };
   if (kind === "civilian") {
     standing.merchants -= 3;

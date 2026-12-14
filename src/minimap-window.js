@@ -25,6 +25,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   const galaxyConsole = panel.querySelector(".galaxy-console");
   const galaxyCurrent = panel.querySelector("#galaxy-current");
   const galaxyRoute = panel.querySelector("#galaxy-route");
+  const outpostButton = panel.querySelector("#map-outpost");
   const questCoursePanel = panel.querySelector(".map-quest-course");
   const questCourseName = questCoursePanel?.querySelector("strong");
   const questTravelButton = questCoursePanel?.querySelector("button");
@@ -55,6 +56,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     const inspecting = mode === "location" && Boolean(inspectedSystem);
     title.textContent = inspecting ? `Карта · ${inspectedSystem.name}` : defaultTitle;
     panel.toggleAttribute("data-map-inspecting", inspecting);
+    if (outpostButton) outpostButton.hidden = mode !== "location";
     if (galaxyConsole) galaxyConsole.hidden = mode !== "galaxy";
     if (questCoursePanel) {
       questCoursePanel.hidden = mode !== "location" || !questCourse;

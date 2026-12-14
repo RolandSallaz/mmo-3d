@@ -178,8 +178,8 @@ export function loseCargoOnDeath(characterId, shipId) {
   }, { authoritative: true });
 }
 
-export function saveEncounter(characterId, kind) {
-  return updateInventory(characterId, undefined, state => recordEncounter(state, kind), { authoritative: true });
+export function saveEncounter(characterId, kind, sector) {
+  return updateInventory(characterId, undefined, state => recordEncounter(state, kind, sector), { authoritative: true });
 }
 
 export async function collectCargo(characterId, item, anomaly = false) {
