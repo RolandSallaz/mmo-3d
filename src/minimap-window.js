@@ -6,6 +6,8 @@ const MIN_WIDTH = 156;
 const ZOOM_STEP = 1.35;
 const LIMITS = { location: [600, 36000], galaxy: [.45, 2.4] };
 const INSPECTION_RANGE = 16_000;
+const beltRange = id => id === HOME_BELTS.lumena ? 9400
+  : id === HOME_BELTS.nival || id === HOME_BELTS.saffron ? 6500 : undefined;
 const DRAG_THRESHOLD = 6;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -31,6 +33,7 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
   const questTravelButton = questCoursePanel?.querySelector("button");
   const setVisibility = createToolbarFold(panel, openButton);
   const zoom = { location: range, galaxy: 1 };
+  let customRange = false;
   let mode = "location";
   let focusedPlanet;
   let questCourse;
@@ -95,7 +98,10 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
       zoom.galaxy = next;
       setGalaxyOffset(anchor.x - (anchor.x - galaxyOffset.x) * ratio, anchor.y - (anchor.y - galaxyOffset.y) * ratio);
     } else if (inspectedSystem || questCourse) inspectionZoom = next;
-    else zoom[mode] = next;
+    else {
+      customRange = true;
+      zoom[mode] = next;
+    }
     updateControls();
     redraw();
   }
@@ -355,11 +361,15 @@ export function setupMapWindow(panel, canvas, openButton, redraw, {
     get focusedPlanet() { return focusedPlanet; },
     get questTargetId() { return questCourse?.id; },
     get inspectedSystemId() { return inspectedSystem?.id; },
+    fitSector(id) {
+      if (customRange) return;
+      zoom.location = beltRange(id) ?? range;
+    },
     inspectSystem(id, name) {
       focusedPlanet = undefined;
       questCourse = undefined;
       inspectedSystem = { id, name };
-      inspectionZoom = INSPECTION_RANGE;
+      inspectionZoom = beltRange(id) ?? INSPECTION_RANGE;
       setMode("location");
       updateControls();
       refreshVisibility();
@@ -659,4 +669,48 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     return { x, y, radius: 14, id, name: label, current, captionWidth, captionX, captionY, label };
   });
   return { markers, currentId, route: route.map((id) => ({ id, name: names.get(id) })) };
+}
+
+// A small diamond marks a patrol. The larger, crowned marker is the boss.
+export function drawCryoniteMarker(ctx, x, y, boss, label, compact = false) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = boss ? "#ddbeff" : "#87eeff";
+  ctx.fillStyle = "#0b223a";
+  if (boss) {
+    ctx.beginPath();
+    ctx.arc(0, 0, compact ? 6 : 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  let caption;
+  if (label) {
+    ctx.font = "600 11px system-ui";
+    caption = { captionX: x, captionY: y + (boss ? 24 : 19), captionWidth: ctx.measureText(label).width };
+    ctx.textAlign = "center";
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    const color = ctx.strokeStyle;
+    ctx.strokeStyle = "#070e1e";
+    ctx.strokeText(label, 0, boss ? 24 : 19);
+    ctx.fillStyle = color;
+    ctx.fillText(label, 0, boss ? 24 : 19);
+  }
+  if (compact) ctx.scale(.55, .55);
+  ctx.beginPath();
+  if (boss) {
+    ctx.moveTo(-6, -3);
+    for (const [dx, dy] of [[-3, 0], [0, -6], [3, 0], [6, -3], [4, 4], [-4, 4]]) ctx.lineTo(dx, dy);
+  } else {
+    ctx.moveTo(0, -6);
+    ctx.lineTo(5, 0);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(-5, 0);
+  }
+  ctx.closePath();
+  ctx.fillStyle = boss ? "#e4c8ff" : "#89f1ff";
+  ctx.fill();
+  ctx.restore();
+  return caption;
 }

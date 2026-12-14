@@ -1,3 +1,5 @@
+import { cryoniteSites, CRYONITE, ICE, FROST, FROST_HEART } from "../shared/cryonite.js";
+import { drawFrostStrike, drawFrozenHull, drawIceBolt, drawIceBurst, drawIceWindup } from "./ice-effects.js";
 import { setupPirateCall } from "./pirate-call.js";
 import { LINK_RANGE, OUTPOSTS, outpostReward } from "../shared/outposts.js";
 import { drawOutpost, setupOutposts } from "./outposts.js";
@@ -9,7 +11,7 @@ import { paintResource } from "./resource-sprites.js";
 import { drawAnomalySignal } from "./anomaly-effect.js";
 import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME, repairDroidDeployed } from "../shared/inventory.js";
 import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH, NOCTIL_VARIANTS } from "../shared/noctils.js";
-import { drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
+import { drawCryoniteMarker, drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
 import { createLiveSpace, drawTunnel } from "./live-space.js";
 import { createStarLayers } from "./starfield.js";
 import { createSpaceBackdrop } from "./space-backdrop.js";
@@ -319,6 +321,8 @@ const meteoriteImpacts = [];
 const missileImpacts = [];
 let pirateShip;
 const wildNoctils = new Map();
+const previewHeart = import.meta.env.DEV && new URLSearchParams(location.search).get("preview") === FROST_HEART;
+const previewCryonite = import.meta.env.DEV && new URLSearchParams(location.search).get("preview") === "cryonite";
 let spaceLoot;
 const lootPickups = new Map();
 let lootNoticeTimer;
@@ -373,6 +377,7 @@ function worldTopology() {
     gateById: new Map(gates.map((gate) => [gate.id, gate])),
     systems,
     stars: systems.filter((system) => system.heatRadius),
+    iceSites: new Map(cryoniteSites(miningSystems(worldSize)).map(site => [site.id, site])),
     zones: miningSystems(worldSize).map((system) => ({ ...system, id: system.fieldId })),
     pirateStation: { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" },
   };
@@ -437,7 +442,7 @@ function syncSlimeCharges(state, time) {
     let sprite = slimeCharges.get(id);
     if (!sprite) {
       const { originX, originY, launchedAt, heading } = charge;
-      sprite = { launchedAt: launchedAt ?? time };
+      sprite = { launchedAt: launchedAt ?? time, ice: charge.ice };
       sampleMotion(sprite, { x: originX ?? charge.x, y: originY ?? charge.y, heading }, sprite.launchedAt);
       slimeCharges.set(id, sprite);
     }
@@ -487,6 +492,7 @@ function shipTarget(ship) {
 function selectedTarget(bodies) {
   if (!selectionId) return;
   if (OUTPOSTS.has(selectionId)) return OUTPOSTS.get(selectionId);
+  if (worldTopology().iceSites.has(selectionId)) return worldTopology().iceSites.get(selectionId);
   if (selectionId.startsWith("loot:")) {
     const id = selectionId.slice("loot:".length);
     const loot = spaceLoot?.get(id);
@@ -575,8 +581,8 @@ function showDockPhase(phase, destination) {
   if (!phase && pendingTravelTarget) {
     const target = pendingTravelTarget;
     pendingTravelTarget = undefined;
-    const site = OUTPOSTS.get(target);
-    if (site) startTravel(site.id, site.name, site.sector);
+    const site = OUTPOSTS.get(target) ?? worldTopology().iceSites.get(target);
+    if (site) startTravel(site.id, site.name ?? site.label, site.sector);
     else startQuestTravel(target);
   }
 }
@@ -803,6 +809,11 @@ function startTravel(id, name, destination) {
 function selectNavigationTarget(id) {
   if (OUTPOSTS.has(id)) return openOutpost(id);
   selectTarget(id);
+  const habitat = worldTopology().iceSites.get(id);
+  if (habitat) {
+    setDestination(habitat.x + (habitat.kind === FROST_HEART ? 280 : 0), habitat.y);
+    return;
+  }
   if (id === PARTY_RALLY) {
     const point = party.rallyPoint;
     if (point) setDestination(point.x, point.y);
@@ -1031,6 +1042,8 @@ function createMap(panelSelector, canvasSelector, buttonSelector, options) {
       return;
     }
     if (OUTPOSTS.has(targetId)) return openOutpost(targetId);
+    const habitat = worldTopology().iceSites.get(targetId);
+    if (habitat) return startTravel(habitat.id, habitat.label, habitat.sector);
     if (targetId && targetId === mapWindow.questTargetId) return;
     if (!canNavigate() || !cache.bounds) return;
     const inspectedSector = mapWindow.inspectedSystemId;
@@ -1086,6 +1099,7 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   }
   cache.zoom = cameraZoom;
   cache.missileRange = missileRange;
+  if (!showContacts) mapWindow.fitSector(currentSystem.id);
   const range = Math.min(mapWindow.zoom, worldSize);
   const [planet, sun, station, desert, ...extras] = bodies;
   const rally = party.rallyPoint;
@@ -1102,12 +1116,12 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   const scale = size / range;
   cache.bounds = { left, top, range };
   const markers = [];
-  const mark = (entity, radius, label = entity.label ?? entity.nickname) => {
+  const mark = (entity, radius, label = entity.label ?? entity.nickname, caption) => {
     const x = (entity.x - left) * scale;
     const y = (entity.y - top) * scale;
     if (x >= 0 && x < size && y >= 0 && y < size) {
       const tooltip = entity.id === questTarget ? `${label} · Цель задания` : label;
-      markers.push({ id: entity.id, x, y, radius: Math.max(7, radius), label: tooltip, hostile: entity.hostile });
+      markers.push({ id: entity.id, x, y, radius: Math.max(7, radius), label: tooltip, hostile: entity.hostile, ...caption });
     }
   };
 
@@ -1295,13 +1309,31 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     mapContext.fillRect(x - size / 2, y - size / 2, size, size);
     mark(player, 7, ally ? `${player.nickname} · группа` : player.hoverLabel ?? player.nickname);
   }
-  const matriarch = wildNoctils.get(`npc:noctil:${NOCTIL_MATRIARCH}`);
-  if (showContacts && matriarch?.hp) {
-    const x = (matriarch.x - left) * scale;
-    const y = (matriarch.y - top) * scale;
+  if (showContacts) {
+    for (const alien of wildNoctils.values()) {
+      if (!alien.hp || (alien.kind !== CRYONITE && alien.kind !== FROST_HEART)) continue;
+      const x = (alien.x - left) * scale, y = (alien.y - top) * scale;
+      drawCryoniteMarker(mapContext, x, y, alien.kind === FROST_HEART, null, true);
+      mark(alien, 7);
+    }
+  } else {
+    for (const site of worldTopology().iceSites.values()) {
+      if (site.sector !== (inspected ?? currentSystem).id) continue;
+      const boss = site.kind === FROST_HEART;
+      const x = (site.x - left) * scale, y = (site.y - top) * scale;
+      const compact = scale < .028;
+      const label = compact ? null : boss ? site.label : "Криониты ×2";
+      const caption = drawCryoniteMarker(mapContext, x, y, boss, label, compact);
+      mark(site, boss ? 11 : 8, boss ? "Сердце Инея · Логово босса" : "Криониты · Место обитания пары", caption);
+    }
+  }
+  const boss = wildNoctils.get(`npc:noctil:${NOCTIL_MATRIARCH}`);
+  if (showContacts && boss?.hp) {
+    const x = (boss.x - left) * scale;
+    const y = (boss.y - top) * scale;
     mapContext.strokeStyle = MATRIARCH_COLOR;
     mapContext.strokeRect(x - 4, y - 4, 8, 8);
-    mark(matriarch, 9, matriarch.nickname);
+    mark(boss, 9, boss.nickname);
   }
   const selection = selectionId && markers.find(({ id }) => id === selectionId);
   if (selection) {
@@ -1872,7 +1904,9 @@ function drawFlightPath(centerX, centerY, route) {
   context.setLineDash([2, 7]);
   context.beginPath();
   context.moveTo(centerX, centerY);
+  const freezeMs = (localSprite.frozenUntil || 0) - orbitTime(performance.now());
   for (let i = 0; i < 60; i++) {
+    path.frozenUntil = freezeMs > i * FLIGHT_TICK_MS ? localSprite.frozenUntil : 0;
     const arrived = advanceFlight(path, waypoint, FLIGHT_TICK_MS / 1000, worldSize);
     if (arrived || i % 2 === 0) context.lineTo(originX + path.x, originY + path.y);
     if (arrived) break;
@@ -2023,7 +2057,29 @@ function drawShips(time, width, height, ratio, stations) {
       ? [{ ...station, x, y }] : [];
   });
   const aliens = [];
+  if (previewHeart) {
+    const phase = time / 2500 % 1;
+    aliens.push({ heart: true, cryonite: true, phase, radius: FROST.radius, angle: 0,
+      nickname: NOCTIL_VARIANTS[FROST_HEART].name, hp: FROST.hp, maxHp: FROST.hp,
+      x: width / 2 + Math.min(width * .25, 165), y: height / 2 - 45 + 9 * Math.sin(phase * Math.PI * 2) });
+  }
+  const demoTime = previewCryonite ? time % ((ICE.windup + ICE.recovery) * 1000) : 0;
+  if (previewCryonite) {
+    for (let i = 0; i < 2; i++) {
+      // A quick upward stroke followed by a slower, buoyant glide.
+      const phase = (time / 2500 + i * .43) % 1;
+      const t = phase < .36 ? phase / .36 : (1 - phase) / .64;
+      const stroke = t * t * (3 - 2 * t);
+      const side = Math.sin(phase * Math.PI * 2);
+      const radius = i ? 19 : 26;
+      aliens.push({ cryonite: true, phase, charging: i === 0 && demoTime < ICE.windup * 1000, nickname: NOCTIL_VARIANTS[CRYONITE].name, radius,
+        x: width / 2 + Math.min(108, width * .26) + i * 38 + 6 * side,
+        y: height / 2 + (i ? 68 : -39) - radius * .86 * stroke, angle: .12 * side });
+    }
+  }
   const simulationTime = time - (serverClockOffset ?? 0) - MOTION_BUFFER_MS;
+  drawFrostStrike(context, wildNoctils.get(`npc:noctil:${FROST_HEART}`), simulationTime,
+    width / 2 - localSprite.x, height / 2 - localSprite.y);
   for (const alien of wildNoctils.values()) {
     if (!alien?.hp) continue;
     const x = width / 2 + alien.x - localSprite.x;
@@ -2033,7 +2089,10 @@ function drawShips(time, width, height, ratio, stations) {
     if (x >= -padding && y >= -padding && x <= width + padding && y <= height + padding) {
       const hatch = alien.kind === NOCTIL_HATCHLING
         ? Math.max(0, Math.min(1, (simulationTime - alien.hatchedAt) / NOCTIL_HATCH_MS)) : 1;
-      aliens.push({ x, y, radius, angle: -alien.heading + .08 * Math.sin(time / 600),
+      const heart = alien.kind === FROST_HEART;
+      const cryonite = heart || alien.kind === CRYONITE;
+      const phase = cryonite ? (simulationTime / 2500 + alien.phaseOffset) % 1 : 0;
+      aliens.push({ x, y, radius, heart, cryonite, phase, angle: -alien.heading + .08 * Math.sin(time / 600),
         nickname: alien.nickname, charging: alien.charging, hatch, summoning: alien.summoning,
         matriarch: alien.kind === NOCTIL_MATRIARCH, hp: alien.hp, maxHp: alien.maxHp });
     }
@@ -2056,7 +2115,8 @@ function drawShips(time, width, height, ratio, stations) {
       const { x, y, radius, angle } = alien;
       const heading = -angle - Math.PI / 2;
       context.save();
-      context.strokeStyle = "#a0ffbd";
+      if (alien.cryonite) drawIceWindup(context, alien, time);
+      context.strokeStyle = alien.cryonite ? "#92ebff" : "#a0ffbd";
       context.globalAlpha = .7 + .25 * Math.sin(time / 55);
       context.lineWidth = 2;
       context.beginPath();
@@ -2067,6 +2127,20 @@ function drawShips(time, width, height, ratio, stations) {
     drawNoctilStatus(alien, time);
   }
 
+  // Preview only: never change a live player's speed, health or freeze deadline.
+  if (previewCryonite && !localSprite.frozenUntil && localSprite.hp) {
+    const dx = width / 2 - aliens[0].x;
+    const dy = height / 2 - aliens[0].y;
+    const age = demoTime - ICE.windup * 1000;
+    const travel = Math.hypot(dx, dy) * 1000 / ICE.speed;
+    if (age >= 0 && age < travel) {
+      drawIceBolt(context, aliens[0].x + dx * age / travel, aliens[0].y + dy * age / travel, Math.atan2(dy, dx), age);
+    } else if (age >= travel) {
+      const elapsed = age - travel;
+      if (elapsed < 480) drawIceBurst(context, width / 2, height / 2, elapsed / 480);
+      drawFrozenHull(context, localSprite, width / 2, height / 2, ICE.duration - elapsed, true);
+    }
+  }
   const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time);
   const noctilBurstVisible = drawNoctilBursts(context, noctilBursts, width / 2 - localSprite.x, height / 2 - localSprite.y, time);
   const lootVisible = drawSpaceLoot(width / 2 - localSprite.x, height / 2 - localSprite.y, width, height, time);
@@ -2088,6 +2162,7 @@ function drawShips(time, width, height, ratio, stations) {
   }
 
   for (const { sprite, x, y } of entries) {
+    if (sprite.frozenUntil) drawFrozenHull(context, sprite, x, y, sprite.frozenUntil - simulationTime);
     context.fillStyle = party.isAlly(sprite.id) ? PARTY_COLOR :
       sprite.hostile ? HOSTILE_NAME_COLOR : sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
     const shield = SHIELD_MODELS[sprite.shieldModel];
@@ -2107,6 +2182,26 @@ function drawShips(time, width, height, ratio, stations) {
     entries.some(({ sprite }) => sprite.model !== "pirate");
 }
 
+function drawHeartStatus(ctx, { x, y, radius, hp, maxHp, nickname }, frenzy) {
+  const color = frenzy ? "#e1aeff" : "#a6efff";
+  ctx.save();
+  ctx.translate(x, y + radius + 13);
+  ctx.fillStyle = "#071428ee";
+  ctx.beginPath();
+  ctx.roundRect(-97, -14, 194, 35, 7);
+  ctx.fill();
+  ctx.font = "600 12px system-ui";
+  ctx.fillStyle = color;
+  ctx.fillText(`${nickname} · ${frenzy ? "ЯРОСТЬ" : "БОСС"}`, 0, -1);
+  ctx.fillStyle = "#293b56";
+  ctx.fillRect(-87, 7, 119, 5);
+  ctx.fillStyle = color;
+  ctx.fillRect(-87, 7, 119 * hp / maxHp, 5);
+  ctx.font = "10px system-ui";
+  ctx.fillText(`${hp} / ${maxHp}`, 61, 13);
+  ctx.restore();
+}
+
 function drawNoctilStatus(alien, time) {
   const { x, y, radius, hatch, matriarch, summoning } = alien;
   if (summoning || hatch < 1) {
@@ -2120,8 +2215,13 @@ function drawNoctilStatus(alien, time) {
     context.stroke();
     context.restore();
   }
+  if (alien.heart) {
+    const frenzy = alien.hp <= alien.maxHp / 2;
+    drawHeartStatus(context, alien, frenzy);
+    return;
+  }
   const labelY = y + radius + 14;
-  context.fillStyle = matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
+  context.fillStyle = alien.cryonite ? "#9fddff" : matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
   context.fillText(alien.nickname, x, labelY);
   if (!matriarch) return;
   context.fillStyle = "#231a2b";
@@ -2170,8 +2270,12 @@ function drawSpaceLoot(originX, originY, width, height, time) {
 function drawSlimeCharges(originX, originY, time) {
   if (!slimeCharges.size && !slimeImpacts.length) return false;
   context.save();
-  for (const { x, y, heading, age } of slimeCharges.values()) {
+  for (const { x, y, heading, age, ice } of slimeCharges.values()) {
     if (age < 0) continue;
+    if (ice) {
+      drawIceBolt(context, x + originX, y + originY, heading, age);
+      continue;
+    }
     const launch = Math.min(1, age / 90);
     context.save();
     context.translate(originX + x, originY + y);
@@ -2215,6 +2319,10 @@ function drawSlimeCharges(originX, originY, time) {
     const progress = Math.max(0, (time - startedAt) / 480);
     if (progress >= 1) {
       slimeImpacts.splice(i, 1);
+      continue;
+    }
+    if (slimeImpacts[i].ice) {
+      drawIceBurst(context, x + originX, y + originY, progress);
       continue;
     }
     const spread = 1 - (1 - progress) ** 2;
@@ -2574,8 +2682,14 @@ async function connect(nickname, reconnectionToken) {
         if (!wild.hp) continue;
         const noctil = wildNoctils.get(id) ?? {
           id, nickname: NOCTIL_VARIANTS[wild.kind]?.name ?? NOCTIL_NAME, alien: true, hostile: true,
-          kind: wild.kind, hatchedAt: wild.hatchedAt ?? sampleAt,
+          kind: wild.kind, phaseOffset: (Number(key) || 0) * .43, hatchedAt: wild.hatchedAt ?? sampleAt,
         };
+        if (wild.kind === FROST_HEART && wild.strikeAt) {
+          noctil.strikeAt = wild.strikeAt;
+          noctil.frostX = wild.frostX;
+          noctil.frostY = wild.frostY;
+          noctil.triple = wild.triple;
+        }
         noctil.radius = wild.radius;
         noctil.hp = wild.hp;
         noctil.charging = wild.charging;
@@ -2616,6 +2730,7 @@ async function connect(nickname, reconnectionToken) {
         sprite.secondaryEngineModel = player.secondaryEngineModel;
         sprite.online = player.online;
         sprite.repairDroid = player.repairDroid;
+        sprite.frozenUntil = player.frozenUntil;
         if (sprite.local && (sprite !== localSprite || sprite.model !== player.model)) preloadShipProfile(player.model);
         sprite.model = player.model;
         const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");

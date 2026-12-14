@@ -1,3 +1,4 @@
+import { CRYONITE, ICE, FROST_HEART } from "../shared/cryonite.js";
 import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH } from "../shared/noctils.js";
 
 const AGGRO_RANGE = 440;
@@ -18,11 +19,13 @@ const PROFILES = [
   { distance: 150, strafe: .92, speed: 96, windup: .62, recovery: 1.65 },
   { distance: 183, strafe: .57, speed: 87, windup: .75, recovery: 1.45 },
 ];
+const FROST_PROFILE = { distance: 230, strafe: .42, speed: 64, windup: .98, recovery: 3.2 };
+const CRYONITE_PROFILE = { distance: 170, strafe: .42, speed: 57, windup: ICE.windup, recovery: ICE.recovery };
 const MATRIARCH_PROFILE = { distance: 220, strafe: .4, speed: 73, windup: .95, recovery: 2.2 };
 const HATCHLING_PROFILE = { distance: 80, strafe: .6, speed: 130, windup: .55, recovery: 2.4 };
 
 export function createNoctilBrain(x, y, index, kind, sector) {
-  const profile = kind === NOCTIL_MATRIARCH ? MATRIARCH_PROFILE
+  const profile = kind === FROST_HEART ? FROST_PROFILE : kind === CRYONITE ? CRYONITE_PROFILE : kind === NOCTIL_MATRIARCH ? MATRIARCH_PROFILE
     : kind === NOCTIL_HATCHLING ? HATCHLING_PROFILE : PROFILES[index % PROFILES.length];
   return { x, y, phase: index * 2.4, turn: index % 2 ? 1 : -1, target: undefined,
     sector, obstacles: [], profile, windup: 0, recovery: 0 };
@@ -46,19 +49,20 @@ function headingDelta(from, to) {
 }
 
 export function advanceNoctil(alien, brain, pilots, asteroidGrid, seconds) {
-  const matriarch = alien.kind === NOCTIL_MATRIARCH;
-  const leash = matriarch ? 900 : LEASH;
-  const pursuitRange = matriarch ? 840 : PURSUIT_RANGE;
+  const boss = alien.kind === NOCTIL_MATRIARCH || alien.kind === FROST_HEART;
+  const detection = boss ? 900 : LEASH;
+  const leash = alien.kind === FROST_HEART ? 200 : alien.kind === CRYONITE ? 210 : detection;
+  const pursuitRange = boss ? 840 : PURSUIT_RANGE;
   let awake = false;
   let closest;
-  let nearest = matriarch ? 700 : AGGRO_RANGE;
+  let nearest = alien.kind === CRYONITE ? 300 : boss ? 700 : AGGRO_RANGE;
   let locked;
   for (const pilot of pilots) {
     const { ship } = pilot;
     const homeDistanceSquared = (ship.x - brain.x) ** 2 + (ship.y - brain.y) ** 2;
-    if (homeDistanceSquared > Math.max(AWAKE_RANGE, leash + 120) ** 2) continue;
+    if (homeDistanceSquared > Math.max(AWAKE_RANGE, detection + 120) ** 2) continue;
     awake = true;
-    if (homeDistanceSquared > leash ** 2) continue;
+    if (homeDistanceSquared > detection ** 2) continue;
     const distance = Math.hypot(ship.x - alien.x, ship.y - alien.y);
     if (pilot.id === brain.target && distance < pursuitRange) locked = pilot;
     if (distance >= nearest) continue;
@@ -75,7 +79,7 @@ export function advanceNoctil(alien, brain, pilots, asteroidGrid, seconds) {
   let y = brain.y;
   let speed = 54;
   if (!awake && Math.hypot(alien.x - x, alien.y - y) < 4) return;
-  const fireRange = matriarch ? MATRIARCH_RANGE : SLIME_RANGE;
+  const fireRange = boss ? MATRIARCH_RANGE : SLIME_RANGE;
   const steeringRange = LOOKAHEAD + alien.radius + TURN_CLEARANCE;
   const obstacles = asteroidGrid.nearby(alien, Math.max(fireRange + SIGHT_CLEARANCE, steeringRange), brain.obstacles);
   if (target) {

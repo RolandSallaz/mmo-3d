@@ -1,3 +1,4 @@
+import { FROST_HEART } from "../shared/cryonite.js";
 import { OUTPOSTS } from "../shared/outposts.js";
 import { awardExperience } from "./workshop.js";
 
@@ -12,7 +13,7 @@ export function recordEncounter(inventory, kind, sector) {
     standing.patrol -= 2;
     return true;
   }
-  const boss = kind === "matriarch";
+  const boss = kind === "matriarch" || kind === FROST_HEART;
   const pirate = kind === "pirate";
   standing.patrol += boss ? 5 : pirate ? 2 : 1;
   const bounty = boss ? 100 : pirate ? 30 : 5;

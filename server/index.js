@@ -1,3 +1,5 @@
+import { updateFrostStrike } from "./frost-heart.js";
+import { cryoniteSites, CRYONITE, ICE, FROST_HEART, FROST } from "../shared/cryonite.js";
 import { OUTPOSTS, outpostReward } from "../shared/outposts.js";
 import { inLinkRange, tradeAtOutpost } from "./outposts.js";
 import { bindPorts, initializePorts } from "./port-network.js";
@@ -82,6 +84,15 @@ function placePirate(pirate, angle, planet) {
 const METEORITE_COUNT = 4;
 const MOVING_ROCK_IDS = Array.from({ length: METEORITE_COUNT }, (_, index) => String(index));
 const ASTEROID_FIELDS = miningSystems(WORLD_SIZE);
+const ICE_SITES = cryoniteSites(ASTEROID_FIELDS);
+const HEART_HOME = ICE_SITES.find(site => site.kind === FROST_HEART);
+const ICE_CLEARINGS = ICE_SITES.flatMap(site => site === HEART_HOME
+  ? [{ ...site, radius: 225 }]
+  : [{ ...site, radius: 55 }, ...site.patrols.map(point => ({ ...point, radius: 100 }))]);
+
+function inIceClearing(x, y, radius) {
+  return ICE_CLEARINGS.some(site => Math.hypot(x - site.x, y - site.y) < radius + site.radius);
+}
 const DEEP_RIFT = ASTEROID_FIELDS.find(({ id }) => id === DEEP_RIFT_ID);
 const FIELD_ASTEROID_SPAWNS = ASTEROID_FIELDS.flatMap((field) => {
   const count = field.asteroids ?? FIELD_ASTEROID_COUNT;
@@ -95,6 +106,10 @@ const MINING_FIELDS = ASTEROID_FIELDS.filter(({ rich }) => !rich).map((field) =>
 }));
 const FIELD_NOCTIL_SPAWNS = ASTEROID_FIELDS.flatMap((field) =>
   Array.from({ length: field.noctils }, (_, slot) => ({ field, slot })));
+for (const site of ICE_SITES) {
+  const field = ASTEROID_FIELDS.find(entry => entry.id === site.sector);
+  for (const home of site.patrols) FIELD_NOCTIL_SPAWNS.push({ field, home, kind: CRYONITE });
+}
 const FIELD_BUMP_COOLDOWN_MS = 950;
 const GATE_EXIT_CLEARANCE = JUMP_GATE_RADIUS * .75;
 const GATE_APPROACH_DISTANCE = 100;
@@ -257,6 +272,7 @@ class WorldRoom extends Room {
   noctilBrains = new WeakMap();
   noctilBrood = new Set();
   noctilBroodSequence = 0;
+  iceImmuneUntil = new WeakMap();
   slimeTargets = new Map();
   slimeSequence = 0;
   lootSequence = 0;
@@ -316,6 +332,7 @@ class WorldRoom extends Room {
     this.security = new SecurityFleet(this, (data) => new Player(data), nearestSystem);
     for (let index = 0; index < FIELD_NOCTIL_SPAWNS.length; index++) this.spawnWildNoctil(String(index));
     this.spawnNoctilMatriarch();
+    this.spawnFrostHeart();
     this.onMessage("chat:send", (client, message) => {
       const player = this.state.players.get(client.sessionId);
       if (!player?.online || typeof message !== "string" || message.length > CHAT_MESSAGE_LIMIT) return;
@@ -581,6 +598,7 @@ class WorldRoom extends Room {
       this.updateOrbit(now);
       this.parties.expire(now);
       for (const player of this.state.players.values()) {
+        if (player.frozenUntil && this.state.simulationMs >= player.frozenUntil) player.frozenUntil = 0;
         if (player.landing === "launching") this.advanceLaunch(player, now);
         this.rechargeShield(player, seconds, now);
       }
@@ -633,6 +651,7 @@ class WorldRoom extends Room {
         if (now < readyAt) continue;
         this.wildRespawns.delete(id);
         if (id === NOCTIL_MATRIARCH) this.spawnNoctilMatriarch();
+        else if (id === FROST_HEART) this.spawnFrostHeart();
         else this.spawnWildNoctil(id);
       }
       this.updateSlimeCharges(seconds, now);
@@ -800,26 +819,34 @@ class WorldRoom extends Room {
 
   spawnWildNoctil(id) {
     const index = Number(id);
-    const { field, slot } = FIELD_NOCTIL_SPAWNS[index];
-    const inner = slot < Math.ceil(field.noctils / 3);
+    const { field, slot, kind, home } = FIELD_NOCTIL_SPAWNS[index];
+    const ice = kind === CRYONITE;
+    const inner = !ice && slot < Math.ceil(field.noctils / 3);
     const { x, y } = field;
     const spread = field.radius / ASTEROID_FIELD_RADIUS;
-    const radius = 24;
+    const { radius, hp } = NOCTIL_VARIANTS[kind] ?? { radius: 24, hp: NOCTIL_HP };
     const neighbors = [...this.state.wildNoctils.values()].filter((other) => other.hp);
     for (let attempt = 0; attempt < 32; attempt++) {
       const direction = Math.random() * 2 * Math.PI;
-      const distance = spread * ((inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470));
-      const px = x + Math.cos(direction) * distance;
-      const py = y + Math.sin(direction) * distance;
-      if (Math.hypot(px - x, py - y) > spread * (ASTEROID_FIELD_RADIUS - 600)) continue;
+      const distance = ice ? attempt * 3 : spread * ((inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470));
+      const px = (home?.x ?? x) + Math.cos(direction) * distance;
+      const py = (home?.y ?? y) + Math.sin(direction) * distance;
+      if (!ice && (distance > spread * (ASTEROID_FIELD_RADIUS - 600) || inIceClearing(px, py, radius))) continue;
       if (this.asteroidGrid.nearby({ x: px, y: py }, radius + 15, this.nearbyRocks).length) continue;
       if (neighbors.some((other) => Math.hypot(px - other.x, py - other.y) < 110)) continue;
-      const noctil = new Noctil({ x: px, y: py, heading: direction, radius, hp: NOCTIL_HP, maxHp: NOCTIL_HP });
+      const noctil = new Noctil({ x: px, y: py, heading: direction, radius, hp, maxHp: hp, kind: kind ?? "" });
       this.state.wildNoctils.set(id, noctil);
-      this.noctilBrains.set(noctil, createNoctilBrain(px, py, index, undefined, field.id));
+      this.noctilBrains.set(noctil, createNoctilBrain(px, py, index, kind, field.id));
       return;
     }
     this.wildRespawns.set(id, performance.now() + 500);
+  }
+
+  spawnFrostHeart() {
+    const { x, y } = HEART_HOME;
+    const boss = new Noctil({ x, y, heading: 0, radius: FROST.radius, hp: FROST.hp, maxHp: FROST.hp, kind: FROST_HEART });
+    this.state.wildNoctils.set(FROST_HEART, boss);
+    this.noctilBrains.set(boss, createNoctilBrain(x, y, 0, FROST_HEART, FROST.sector));
   }
 
   spawnNoctilMatriarch() {
@@ -908,7 +935,20 @@ class WorldRoom extends Room {
       const pilots = this.fieldPilots.get(brain.sector);
       const target = advanceNoctil(noctil, brain, pilots, this.asteroidGrid, seconds);
       if (target) this.fireSlimeCharge(noctil, now, target);
+      if (noctil.kind === FROST_HEART) {
+        updateFrostStrike(noctil, brain, pilots, this.state.simulationMs,
+          ({ ship, id }) => this.hitPilot(ship, id, FROST.damage, true, now));
+      }
       if (noctil.kind === NOCTIL_MATRIARCH) this.updateNoctilBrood(noctil, brain, pilots, now);
+    }
+  }
+
+  hitPilot(ship, id, damage, ice, now) {
+    if (this.damageShip({ ship, id }, damage, now)) {
+      sendNearby(this, "ship:explosion", { x: ship.x, y: ship.y });
+    } else if (ice && now >= (this.iceImmuneUntil.get(ship) ?? 0)) {
+      ship.frozenUntil = this.state.simulationMs + ICE.duration;
+      this.iceImmuneUntil.set(ship, now + ICE.duration + ICE.immunity);
     }
   }
 
@@ -921,9 +961,9 @@ class WorldRoom extends Room {
         const dy = ship.y - charge.y;
         const desired = Math.atan2(dy, dx);
         const turn = desired - charge.heading;
-        const limit = SLIME_TURN_SPEED * seconds;
+        const limit = charge.ice ? 0 : SLIME_TURN_SPEED * seconds;
         const heading = charge.heading + Math.max(-limit, Math.min(limit, Math.atan2(Math.sin(turn), Math.cos(turn))));
-        const step = SLIME_SPEED * seconds;
+        const step = (charge.ice ? ICE.speed : SLIME_SPEED) * seconds;
         const next = { x: charge.x + Math.cos(heading) * step, y: charge.y + Math.sin(heading) * step, heading };
         const pilot = { x: ship.x, y: ship.y, radius: SLIME_HIT_RADIUS };
         const rocks = this.asteroidGrid.nearby(charge, step, this.nearbyRocks);
@@ -932,10 +972,8 @@ class WorldRoom extends Room {
           Object.assign(charge, next);
           continue;
         }
-        sendNearby(this, "slime:impact", { id, x: impact.x, y: impact.y, heading, simulationMs: this.state.simulationMs });
-        if (impact.target === pilot && this.damageShip({ ship, id: targetId }, damage, now)) {
-          sendNearby(this, "ship:explosion", { x: ship.x, y: ship.y });
-        }
+        sendNearby(this, "slime:impact", { id, ice: charge.ice, x: impact.x, y: impact.y, heading, simulationMs: this.state.simulationMs });
+        if (impact.target === pilot) this.hitPilot(ship, targetId, damage, charge.ice, now);
       }
       this.state.slimeCharges.delete(id);
       this.slimeTargets.delete(id);
@@ -947,11 +985,13 @@ class WorldRoom extends Room {
     const dy = ship.y - alien.y;
     const heading = Math.atan2(dy, dx);
     const id = String(++this.slimeSequence);
-    this.state.slimeCharges.set(id, new SlimeCharge({
+    const ice = alien.kind === CRYONITE || alien.kind === FROST_HEART;
+    this.state.slimeCharges.set(id, new SlimeCharge({ ice,
       x: alien.x, y: alien.y, heading,
       originX: alien.x, originY: alien.y, launchedAt: this.state.simulationMs,
     }));
-    const damage = alien.kind === NOCTIL_MATRIARCH ? 4 : alien.kind === NOCTIL_HATCHLING ? 1 : SLIME_DAMAGE;
+    const damage = alien.kind === FROST_HEART || alien.kind === NOCTIL_MATRIARCH ? 4
+      : ice ? ICE.damage : alien.kind === NOCTIL_HATCHLING ? 1 : SLIME_DAMAGE;
     this.slimeTargets.set(id, { targetId, expiresAt: now + SLIME_LIFETIME_MS, damage });
   }
 
@@ -993,6 +1033,7 @@ class WorldRoom extends Room {
     const spread = field.radius === ASTEROID_FIELD_RADIUS ? 1 : .98 * field.radius / ASTEROID_FIELD_RADIUS;
     for (let attempt = 0; attempt < 32; attempt++) {
       const rock = createFieldAsteroid(field, slot, Math.random, spread);
+      if (inIceClearing(rock.x, rock.y, rock.radius)) continue;
       if (neighbors.every(other => !other.hp || Math.hypot(rock.x - other.x, rock.y - other.y) >= rock.radius + (other.radius ?? 21) + 25)) {
         return rock;
       }
@@ -1153,6 +1194,7 @@ class WorldRoom extends Room {
     const distance = Math.hypot(player.x - dock.x, player.y - dock.y);
     if (distance <= 10) {
       Object.assign(player, dock);
+      player.frozenUntil = 0;
       player.landing = "landing";
       this.approaches.delete(id);
       client?.send("flight:route", []);
@@ -1337,14 +1379,18 @@ class WorldRoom extends Room {
 
     const pilot = attackerId && this.clients.getById(attackerId);
     if (pilot) {
-      const kind = alien ? (ship.kind === NOCTIL_MATRIARCH ? "matriarch" : "noctil")
+      const kind = alien ? (ship.kind === CRYONITE ? null : ship.kind === NOCTIL_HATCHLING || !ship.kind ? "noctil" : ship.kind)
         : ship.faction === PIRATE_FACTION ? "pirate"
         : (this.traders.pilots.has(id) || this.miners.pilots.has(id) || this.security.pilots.has(id)) ? "civilian" : null;
       if (kind) void this.sendInventory(pilot, () => saveEncounter(pilot.auth.characterId, kind, nearestSystem(ship)));
     }
     if (alien) {
       this.state.wildNoctils.delete(wildId);
-      if (ship.kind === NOCTIL_MATRIARCH) {
+      if (ship.kind === FROST_HEART) {
+        this.wildRespawns.set(wildId, now + FROST.respawnMs);
+        this.spawnSpaceLoot(ship.x - 42, ship.y, "iridiumOre", now);
+        this.spawnSpaceLoot(ship.x + 42, ship.y, "alloy", now);
+      } else if (ship.kind === NOCTIL_MATRIARCH) {
         this.disperseNoctilBrood();
         this.wildRespawns.set(wildId, now + MATRIARCH_RESPAWN_MS);
         this.spawnSpaceLoot(ship.x - 37, ship.y, "iridiumOre", now);
@@ -1352,8 +1398,12 @@ class WorldRoom extends Room {
       } else if (!this.noctilBrood.delete(wildId)) {
         this.wildRespawns.set(wildId, now + NOCTIL_RESPAWN_MS);
       }
-      this.spawnSpaceLoot(ship.x, ship.y, NOCTIL_SLIME, now);
-      this.creditCombatQuest(attackerId, ship, "needsNoctils", saveQuestNoctil);
+      if (ship.kind === CRYONITE || ship.kind === FROST_HEART) {
+        this.spawnSpaceLoot(ship.x, ship.y, "cobaltOre", now);
+      } else {
+        this.spawnSpaceLoot(ship.x, ship.y, NOCTIL_SLIME, now);
+        this.creditCombatQuest(attackerId, ship, "needsNoctils", saveQuestNoctil);
+      }
       sendNearby(this, "noctil:death", { id: effectId, x: ship.x, y: ship.y, radius: ship.radius });
       return true;
     }
@@ -1380,6 +1430,7 @@ class WorldRoom extends Room {
       this.destinations.delete(id);
       this.approaches.delete(id);
       this.launchStartedAt.delete(ship);
+      ship.frozenUntil = 0;
       ship.landing = "";
       ship.dockTarget = "";
       ship.attackTarget = "";

@@ -1,3 +1,4 @@
+import { ICE } from "./cryonite.js";
 import { engineModel } from "./equipment.js";
 import { BUILDABLE_HULLS, COURIER_HULL, STARTER_HULL } from "./inventory.js";
 
@@ -44,7 +45,8 @@ export function advanceFlight(ship, destination, seconds, worldSize) {
   const turnLimit = engine.turnSpeed * seconds;
   const steering = Math.max(-turnLimit, Math.min(turnLimit, turn));
   const aligned = Math.abs(turn) <= turnLimit;
-  const step = getShipSpeed(ship.model, engine.speed, ship.secondaryEngineModel) * seconds;
+  const step = getShipSpeed(ship.model, engine.speed, ship.secondaryEngineModel) * seconds *
+    (ship.frozenUntil ? 1 - ICE.slow : 1);
 
   if (distance < 0.08 || (aligned && distance <= step)) {
     if (distance >= 0.08) ship.heading = heading;

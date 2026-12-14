@@ -1,7 +1,9 @@
+import frostHeartUrl from "../assets/frost-heart.glb?url";
+import cryoniteUrl from "../assets/cryonite.glb?url";
 import { createVegaModel } from "./vega-model.js";
 import { batchParts } from "./batch-parts.js";
 import {
-  Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
+  AnimationMixer, PointLight, Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
   Scene, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -282,8 +284,8 @@ export async function createShipRenderer(spriteSize, {
           if (!fallbackUrl) throw error;
           return loader.loadAsync(fallbackUrl);
         })
-        .then(({ scene: model }) => {
-          asset = prepare(model);
+        .then(({ scene: model, animations }) => {
+          asset = prepare(model, animations);
           dirty = true;
           onReady?.();
           return asset;
@@ -317,6 +319,24 @@ export async function createShipRenderer(spriteSize, {
   const security = levels("security-ship", securityUrl);
   const courier = levels("courier-02", courierUrl);
   const alienPools = [];
+  const swimmers = [], hearts = [];
+  function swimmerFactory(instances) {
+    return (model, [clip]) => index => {
+      if (instances[index]) return instances[index];
+      const body = model.clone();
+      const mixer = new AnimationMixer(body);
+      mixer.clipAction(clip).play();
+      const glow = new PointLight(0x219fff, 1, 2.1);
+      glow.position.set(.095, 1.08, .095);
+      body.add(glow);
+      const root = new Group();
+      root.add(body);
+      scene.add(root);
+      return instances[index] = { root, body, mixer, glow };
+    };
+  }
+  const cryonite = loadOnDemand(cryoniteUrl, swimmerFactory(swimmers));
+  const frostHeart = loadOnDemand(frostHeartUrl, swimmerFactory(hearts));
   const noctils = levels("abyssal-alien", trainingAlienUrl, source => {
     const pool = { source, animate: prepareTentacles(source), models: [], count: 0 };
     alienPools.push(pool);
@@ -572,8 +592,24 @@ export async function createShipRenderer(spriteSize, {
       pool.count = 0;
       pool.boss = undefined;
     }
+    let swimming = 0, heartCount = 0;
     if (includeWorldModels) {
       for (const alien of aliens) {
+        if (alien.cryonite) {
+          const swimmer = alien.heart ? frostHeart.read()?.(heartCount++) : cryonite.read()?.(swimming++);
+          if (swimmer) {
+            const { root, body, mixer, glow } = swimmer;
+            updateAlienModel(root, alien, width, height);
+            root.rotation.y = 0;
+            root.scale.setScalar(alien.radius * units / (alien.heart ? 2.58 : 1.86));
+            body.rotation.set(-.73, 0, .12 * Math.sin(alien.phase * 2 * Math.PI) - .16);
+            mixer.setTime(1 / 24 + 2.5 * alien.phase);
+            const enraged = alien.heart && alien.hp <= alien.maxHp / 2;
+            glow.color.setHex(enraged ? 0xe47dff : 0x219fff);
+            glow.intensity = alien.charging ? 3 : .42 + 1.5 * Math.exp(-((alien.phase - .25) ** 2) / .016);
+          }
+          continue;
+        }
         const pool = noctils.read(detailLevel(2 * alien.radius * ratio));
         if (!pool) continue;
         if (alien.matriarch) {
@@ -592,6 +628,8 @@ export async function createShipRenderer(spriteSize, {
         updateAlienModel(pool.models[pool.count++], alien, width, height);
       }
     }
+    for (let i = heartCount; i < hearts.length; i++) updateAlienModel(hearts[i].root, undefined, width, height);
+    for (let i = swimming; i < swimmers.length; i++) updateAlienModel(swimmers[i].root, undefined, width, height);
     for (const pool of alienPools) {
       if (pool.matriarch) updateAlienModel(pool.matriarch, pool.boss, width, height);
       if (pool.count || pool.boss) pool.animate(time, quality?.tentacleMs);
