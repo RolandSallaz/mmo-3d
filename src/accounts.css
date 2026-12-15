@@ -25,6 +25,7 @@ main:has(#menu:not([hidden])) {
   margin-bottom:clamp(32px,7vh,86px);
 }
 .orbit-brand svg { color:#b8a6ff }
+.orbit-brand small { display:block; margin-top:3px; font-size:.48em; letter-spacing:.68em; color:#b8a6ff }
 #menu h1 { margin:0 0 26px; font-size:clamp(32px,3vw,44px); letter-spacing:-.04em; line-height:1.15 }
 #credentials label { display:block; font-size:14px; font-weight:550; margin:18px 0 8px; color:#e4e3f3 }
 #menu [hidden] { display:none }

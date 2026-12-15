@@ -1,4 +1,4 @@
-# MMO 3D
+# STARRIFT ONLINE
 
 Браузерная 3D MMO. GitHub Pages публикует клиент, Colyseus обслуживает тестовую комнату `world`.
 
