@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!index.html
+!src/
+!src/**
+!shared/
+!shared/**
+!assets/
+!assets/**
+!deploy/
+deploy/*
+!deploy/Caddyfile

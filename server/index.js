@@ -1610,6 +1610,16 @@ class WorldRoom extends Room {
 }
 
 const server = defineServer({
+  express(app) {
+    app.get("/healthz", async (_req, res) => {
+      try {
+        await pool.query("SELECT 1");
+        res.sendStatus(200);
+      } catch {
+        res.sendStatus(503);
+      }
+    });
+  },
   transport: new WebSocketTransport(),
   rooms: { world: defineRoom(WorldRoom) },
 });

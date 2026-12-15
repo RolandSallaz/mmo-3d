@@ -124,3 +124,33 @@ E2E_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/mmo_test npm run test
 Клиент собирается командой `npm run build`. GitHub Actions публикует `dist/` и задаёт `VITE_COLYSEUS_URL`. Эта переменная содержит публичный HTTPS-адрес сервера, включая префикс при наличии.
 
 Сервер собирается отдельно через `docker build -t mmo-3d .`. Передайте контейнеру `DATABASE_URL` с подключением к постоянной базе PostgreSQL. Контейнер слушает `2567`. В текущем развёртывании порт опубликован только на loopback, HAProxy завершает TLS и перенаправляет HTTP и WebSocket с префикса `/mmo/`, удаляя его перед отправкой в Colyseus.
+
+### Один VPS с Docker Compose
+
+Направьте DNS-запись A игрового домена на VPS и откройте TCP 80 и 443.
+В корне проекта при первом запуске создайте отдельный файл настроек.
+Замените game.example.org на свой домен без протокола.
+
+```sh
+(umask 077; set -C; printf 'SITE_ADDRESS=game.example.org\nDB_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env.deploy)
+docker compose --env-file .env.deploy up -d --build
+docker compose --env-file .env.deploy ps
+```
+
+Caddy обслуживает клиент по HTTPS и проксирует /mmo/ на игровой сервер.
+PostgreSQL создаёт пустую базу при первом запуске. Её данные хранятся
+в томе postgres. Сохраните .env.deploy для обновлений, повторяйте только
+команду up и не удаляйте тома. Перед обновлением сделайте резервную копию
+и сохраните её вне сервера.
+
+```sh
+(umask 077; docker compose --env-file .env.deploy exec -T db pg_dump -U postgres -Fc mmo > "$HOME/mmo-$(date +%Y%m%d-%H%M%S).dump")
+```
+
+На игровом VPS таймер mmo-update.timer раз в минуту проверяет main.
+Код берётся из /opt/mmo-source, настройки из /opt/mmo/.env.deploy.
+Версия в /opt/mmo/live записывается после проверки сайта и /mmo/healthz.
+Логи доступны через `journalctl -u mmo-update.service`.
+При сбое запуска восстанавливаются предыдущие образы, данные БД не откатываются.
+Изменения deploy/update.sh и юнитов нужно отдельно установить в
+/usr/local/sbin/mmo-update и /etc/systemd/system соответственно.

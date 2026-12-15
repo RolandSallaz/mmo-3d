@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub for mmo-3d updates
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=60s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target

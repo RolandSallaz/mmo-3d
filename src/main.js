@@ -2414,7 +2414,8 @@ window.render_game_to_text = () => JSON.stringify({
   missiles: [...missileSprites.values()],
   players: [...visiblePlayers.values()],
 });
-const endpoint = import.meta.env.VITE_COLYSEUS_URL ||
+const serverUrl = import.meta.env.VITE_COLYSEUS_URL;
+const endpoint = serverUrl ? new URL(serverUrl, window.location.origin).href :
   (import.meta.env.DEV ? "http://localhost:2567" : "");
 
 const sessionKey = `mmo-session:${endpoint}`;

@@ -1,0 +1,10 @@
+{$SITE_ADDRESS} {
+    handle_path /mmo/* {
+        reverse_proxy game:2567
+    }
+    handle {
+        root * /srv
+        encode gzip zstd
+        file_server
+    }
+}

@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mmo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a random hex DB_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mmo -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  game:
+    build: .
+    restart: unless-stopped
+    init: true
+    command: ["node", "server/index.js"]
+    environment:
+      MMO_HOST: 0.0.0.0
+      DATABASE_URL: postgres://postgres:${DB_PASSWORD}@db:5432/mmo
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set the public hostname}
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    volumes:
+      - caddy:/data
+    depends_on:
+      - game
+volumes:
+  postgres:
+  caddy:
