@@ -27,6 +27,7 @@
   background: transparent;
 }
 .dock-services .inventory-header-actions { margin-left:auto }
+#inventory.dock-services :is(#port-open, #inventory-party, #display-controls) { display: none; }
 #dock-system {
   margin: 0 0 .3rem;
   color: var(--console-muted);
@@ -261,7 +262,7 @@
   .dock-services .inventory-header { min-height: 0; padding: .48rem .8rem; }
   .dock-services .inventory-header h2 { font-size: clamp(1.18rem, 3vw, 1.6rem); }
   .dock-services .inventory-header-actions { gap: .3rem; }
-  #inventory.dock-services #dock-launch:not([hidden]), .dock-services #inventory-party { min-height: 40px; }
+  #inventory.dock-services #dock-launch:not([hidden]) { min-height: 40px; }
   .dock-tabs:not([hidden]) { gap:4px; padding: 0 .5rem; border-right: 0; border-bottom: 1px solid #2b3a50; }
   .dock-tabs button { flex: 1; justify-content: center; min-height: 42px; gap: .35rem; padding: .2rem; font-size: .8rem; }
   .dock-tabs .ui-icon { width:18px; height:18px }

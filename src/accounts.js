@@ -41,6 +41,7 @@ function select(next) {
   pass.autocomplete = register ? "new-password" : "current-password";
   pass.placeholder = register ? "Не менее 10 символов" : "Введите пароль";
   signup.hidden = !register;
+  reveal.tabIndex = register ? -1 : 0;
   signup.querySelectorAll("input").forEach(input => input.disabled = !register);
   confirm.setCustomValidity("");
   if (!choosing) pass.value = "";
