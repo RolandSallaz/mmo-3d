@@ -236,6 +236,11 @@ let previousFrame;
 let renderSun;
 let gateImages;
 const remotePlanetInputs = new Map();
+// Signed rotation periods in milliseconds, independent of orbital motion.
+const spinPeriods = {
+  "planet:nival:0": 72000, "planet:nival:1": -104000,
+  "planet:saffron:0": -63000, "planet:saffron:1": 128000,
+};
 let jumpTransition;
 
 function orbitTime(time) {
@@ -1586,7 +1591,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
     const x = width / 2 + (body.x - center.x) * scale;
     const y = height / 2 + (body.y - center.y) * scale;
     const radius = body.radius * scale;
-    const outer = radius * SUN_GLOW_SCALE;
+    const outer = radius * (body.heatRadius ? SUN_GLOW_SCALE : ATMOSPHERE_SCALE);
     if (x + outer < 0 || y + outer < 0 || x - outer > width || y - outer > height) continue;
     visible = true;
     target.save();
@@ -1598,16 +1603,26 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
       if (!remotePlanetInputs.has(body.id)) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
         const seed = [...body.id].reduce((value, char) => Math.imul(value, 31) + char.charCodeAt(0), 0);
-        remotePlanetInputs.set(body.id, { seed, color });
+        remotePlanetInputs.set(body.id, {
+          seed, color, tint: color.map(value => value / 255),
+          period: spinPeriods[body.id] ?? 96000,
+        });
       }
       const angle = Math.atan2(body.system.y - body.y, body.system.x - body.x);
-      const extent = radius / PLANET_FILL;
-      const { seed, color } = remotePlanetInputs.get(body.id);
+      const planet = remotePlanetInputs.get(body.id);
       const { a, b } = target.getTransform();
-      const image = drawSpaceBackdrop.planet(body.id, seed, color, extent * 2 * Math.hypot(a, b));
-      target.translate(x, y);
-      target.rotate(angle - Math.atan2(-.49, -.79));
-      target.drawImage(image, -extent, -extent, extent * 2, extent * 2);
+      const density = Math.hypot(a, b);
+      const image = renderPlanet?.(time, Math.cos(angle), -Math.sin(angle),
+        graphics.preset.id === "low", outer * 2 * density, planet);
+      if (image) {
+        target.drawImage(image, x - outer, y - outer, outer * 2, outer * 2);
+      } else {
+        const extent = radius / PLANET_FILL;
+        const fallback = drawSpaceBackdrop.planet(body.id, planet.seed, planet.color, extent * 2 * density);
+        target.translate(x, y);
+        target.rotate(angle - Math.atan2(-.49, -.79));
+        target.drawImage(fallback, -extent, -extent, extent * 2, extent * 2);
+      }
     }
     target.restore();
   }

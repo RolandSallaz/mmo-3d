@@ -20,7 +20,15 @@ const fragmentSource = `
   uniform float rotation;
   uniform vec2 sunDirection;
 
-  #ifdef DESERT
+  uniform vec3 tint;
+  uniform float weather;
+  uniform float variation;
+
+  // Sample on the sphere so the cloud field wraps without a longitude seam.
+  vec3 sphere(float angle, float lat) {
+    return vec3(cos(angle) * cos(lat), sin(lat), sin(angle) * cos(lat));
+  }
+
   float terrain(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
@@ -32,6 +40,7 @@ const fragmentSource = `
     return mix(mix(layers.x, layers.y, f.x), mix(layers.z, layers.w, f.x), f.y);
   }
 
+  #ifdef DESERT
   float rockRelief(vec3 p) {
     float ridge = 1.0 - abs(terrain(p * 18.0) * 2.0 - 1.0);
     return terrain(p * 8.0) * 0.6 + ridge * ridge * 0.25 + terrain(p * 42.0) * 0.15;
@@ -62,7 +71,7 @@ const fragmentSource = `
     #ifdef DESERT
     vec3 haze = vec3(1., .64, .37);
     #else
-    vec3 haze = vec3(.38, .68, 1.);
+    vec3 haze = variation == 0.0 ? vec3(.38, .68, 1.) : normalize(tint) * 1.36;
     #endif
     if (distanceFromCenter > 1.0) {
       float height = distanceFromCenter - 1.0;
@@ -74,7 +83,7 @@ const fragmentSource = `
     }
 
     vec3 normal = vec3(point, sqrt(max(0.0, 1.0 - dot(point, point))));
-    vec3 axis = vec3(-0.23, 0.94, 0.25);
+    vec3 axis = normalize(vec3(-0.23 + 0.48 * sin(variation), 0.94, 0.25));
     float latitude = asin(clamp(dot(normal, axis), -1.0, 1.0));
     vec3 east = normalize(cross(axis, vec3(0.0, 0.0, 1.0)));
     vec3 forward = cross(east, axis);
@@ -92,7 +101,33 @@ const fragmentSource = `
     vec3 albedo = desertSurface(longitude, latitude, lightAlongSurface);
     #else
     vec2 uv = vec2(longitude / 6.2831853 + 0.5 - rotation, 0.5 - latitude / 3.1415927);
-    vec3 albedo = texture2D(surface, uv).rgb;
+    vec3 albedo;
+    if (variation == 0.0) {
+      albedo = texture2D(surface, uv).rgb;
+    } else {
+      vec3 p = sphere(longitude - rotation * 6.2831853, latitude) + variation;
+      float warp = terrain(p * 3.2) + 0.28 * terrain(p * 9.5);
+      float bands = sin(latitude * (19.0 + variation) + warp * 8.0);
+      float ridges = terrain(p * 15.0 + warp * 2.0);
+      float mineral = terrain(p * 44.0 + ridges);
+      float height = warp * 0.48 + ridges * 0.36 + mineral * 0.16;
+      float pattern = smoothstep(0.35, 0.79, height + bands * 0.08);
+      albedo = tint * (0.36 + 0.78 * pattern + 0.18 * (mineral - 0.5));
+      float polar = smoothstep(0.82, 1.44, abs(latitude) + 0.38 * (warp - 0.5));
+      albedo = mix(albedo, vec3(0.85, 0.94, 1.), polar * step(tint.r, tint.b) * 0.78);
+    }
+    #endif
+    vec3 wind = sphere(longitude - weather * 6.2831853, latitude);
+    wind.y *= 2.3;
+    wind += variation;
+    float eddy = terrain(wind * 3.5);
+    float veil = 0.52 * eddy + 0.32 * terrain(wind * 8.0 + eddy * 2.7)
+               + 0.16 * terrain(wind * 24.0 + eddy * 5.0);
+    float clouds = smoothstep(0.52, 0.76, veil);
+    #ifdef DESERT
+    albedo = mix(albedo, haze, clouds * 0.23);
+    #else
+    albedo = mix(albedo, mix(haze, vec3(1.), 0.78), clouds * 0.65);
     #endif
     vec3 color = albedo * (0.29 + 0.92 * smoothstep(-0.35, 0.9, light));
     float atmosphere = pow(1.0 - normal.z, 3.5) * (0.12 + 0.6 * max(light, 0.0));
@@ -122,7 +157,10 @@ export async function createPlanetRenderer({ desert = false } = {}) {
   gl.linkProgram(program);
   gl.deleteShader(vertex);
   gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.warn("Planet shader:", gl.getProgramInfoLog(program), gl.getShaderInfoLog(fragment));
+    return null;
+  }
   gl.useProgram(program);
 
   const buffer = gl.createBuffer();
@@ -146,28 +184,41 @@ export async function createPlanetRenderer({ desert = false } = {}) {
 
   const rotation = gl.getUniformLocation(program, "rotation");
   const sunDirection = gl.getUniformLocation(program, "sunDirection");
-  const cached = document.createElement("canvas");
-  cached.width = canvas.width;
-  cached.height = canvas.height;
-  const paint = cached.getContext("2d");
-  let lastFrame = -Infinity;
-  return (time, lightX, lightY, lowDetail = false, pixels = 384) => {
+  const tint = gl.getUniformLocation(program, "tint");
+  const variation = gl.getUniformLocation(program, "variation");
+  const weather = gl.getUniformLocation(program, "weather");
+  const frames = new Map();
+  // All remote planets share this GL context, but retain independent snapshots.
+  return (time, lightX, lightY, lowDetail = false, pixels = 384, planet = null) => {
     if (gl.isContextLost()) return null;
     const size = lowDetail || pixels <= 384 ? 384 : pixels <= 640 ? 640 : 896;
+    if (!frames.has(planet)) {
+      const image = document.createElement("canvas");
+      frames.set(planet, { paint: image.getContext("2d"), last: -Infinity });
+    }
+    const frame = frames.get(planet);
+    const cached = frame.paint.canvas;
+    if (cached.width !== size || cached.height !== size) {
+      cached.width = cached.height = size;
+      frame.last = -Infinity;
+    }
+    if (time - frame.last < PLANET_FRAME_MS * (lowDetail ? 2 : 1) - 1) return cached;
     if (canvas.width !== size) {
-      canvas.width = canvas.height = cached.width = cached.height = size;
+      canvas.width = canvas.height = size;
       gl.viewport(0, 0, size, size);
-      lastFrame = -Infinity;
     }
-    if (time - lastFrame >= PLANET_FRAME_MS * (lowDetail ? 2 : 1) - 1) {
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform1f(rotation, (time % 90_000) / 90_000);
-      gl.uniform2f(sunDirection, lightX, lightY);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      paint.clearRect(0, 0, cached.width, cached.height);
-      paint.drawImage(canvas, 0, 0);
-      lastFrame = time;
-    }
+    // A negative period reverses the direction of both surface and wind.
+    const period = planet?.period ?? (desert ? -117000 : 90000);
+    const turns = time / period;
+    gl.uniform1f(rotation, turns % 1);
+    gl.uniform1f(weather, (turns * 1.38) % 1);
+    gl.uniform1f(variation, planet ? 1 + (planet.seed >>> 0) % 137 / 10 : 0);
+    if (planet) gl.uniform3fv(tint, planet.tint);
+    gl.uniform2f(sunDirection, lightX, lightY);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    frame.paint.clearRect(0, 0, size, size);
+    frame.paint.drawImage(canvas, 0, 0);
+    frame.last = time;
     return cached;
   };
 }
