@@ -29,7 +29,7 @@ services:
       dockerfile: deploy/Dockerfile.web
     restart: unless-stopped
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?Set the public hostname}
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set the public hostname}${EXTRA_ADDRESSES:-}
     ports:
       - "${HTTP_BIND:-80}:80"
       - "${HTTPS_BIND:-443}:443"

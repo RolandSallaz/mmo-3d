@@ -1,4 +1,7 @@
 {$SITE_ADDRESS} {
+    @aliases host www.starrift.online starrift.ru www.starrift.ru
+    redir @aliases https://starrift.online{uri} 308
+
     handle_path /mmo/* {
         reverse_proxy game:2567
     }
