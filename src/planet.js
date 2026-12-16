@@ -1,6 +1,6 @@
+import { bindNoiseTexture } from "./noise-texture.js";
 import surfaceUrl from "./planet-surface.webp";
 
-const PLANET_FRAME_MS = 1000 / 24;
 export const ATMOSPHERE_SCALE = 1.12;
 
 export const RING_SCALE = 2.18;
@@ -24,6 +24,7 @@ const fragmentSource = `
   precision highp float;
   varying vec2 point;
   uniform sampler2D surface;
+  uniform sampler2D lattice;
   uniform float rotation;
   uniform vec2 sunDirection;
 
@@ -49,11 +50,9 @@ const fragmentSource = `
     vec3 i = floor(p);
     vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
-    float n = dot(i, vec3(1.0, 43.0, 113.0));
-    vec4 a = fract(sin(n + vec4(0.0, 1.0, 43.0, 44.0)) * 43758.5453);
-    vec4 b = fract(sin(n + vec4(113.0, 114.0, 156.0, 157.0)) * 43758.5453);
-    vec4 layers = mix(a, b, f.z);
-    return mix(mix(layers.x, layers.y, f.x), mix(layers.z, layers.w, f.x), f.y);
+    vec2 uv = i.xy + f.xy + i.z * vec2(37.0, 17.0);
+    vec2 layers = texture2D(lattice, (uv + 0.5) / 256.0).rg;
+    return mix(layers.x, layers.y, f.z);
   }
 
   #ifdef DESERT
@@ -189,7 +188,7 @@ function compile(gl, type, source) {
 export async function createPlanetRenderer({ desert = false } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 384;
-  const gl = canvas.getContext("webgl", { premultipliedAlpha: false, preserveDrawingBuffer: true });
+  const gl = canvas.getContext("webgl", { premultipliedAlpha: false, depth: false, antialias: false });
   if (!gl) return null;
 
   const program = gl.createProgram();
@@ -205,6 +204,7 @@ export async function createPlanetRenderer({ desert = false } = {}) {
     return null;
   }
   gl.useProgram(program);
+  bindNoiseTexture(gl, program);
 
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -237,8 +237,9 @@ export async function createPlanetRenderer({ desert = false } = {}) {
   // All remote planets share this GL context, but retain independent snapshots.
   return (time, lightX, lightY, lowDetail = false, pixels = 384, planet = null) => {
     if (gl.isContextLost()) return null;
-    const size = planet?.rings && lowDetail ? 512 :
-      lowDetail || pixels <= 384 ? 384 : pixels <= 640 ? 640 : 896;
+    // Size the texture to the apparent diameter, including portal previews.
+    const maxSize = planet?.rings ? (lowDetail ? 384 : 768) : (lowDetail ? 256 : 640);
+    const size = Math.min(maxSize, Math.max(96, Math.ceil(pixels / 64) * 64));
     if (!frames.has(planet)) {
       const image = document.createElement("canvas");
       frames.set(planet, { paint: image.getContext("2d"), last: -Infinity });
@@ -249,7 +250,9 @@ export async function createPlanetRenderer({ desert = false } = {}) {
       cached.width = cached.height = size;
       frame.last = -Infinity;
     }
-    if (time - frame.last < PLANET_FRAME_MS * (lowDetail ? 2 : 1) - 1) return cached;
+    // The surface moves slowly. Keep orbital translation at display rate.
+    const interval = lowDetail ? 125 : size <= 320 ? 83 : 55;
+    if (time - frame.last < interval - 1) return cached;
     if (canvas.width !== size) {
       canvas.width = canvas.height = size;
       gl.viewport(0, 0, size, size);
@@ -265,7 +268,7 @@ export async function createPlanetRenderer({ desert = false } = {}) {
     if (planet) gl.uniform3fv(tint, planet.tint);
     gl.uniform2f(sunDirection, lightX, lightY);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    frame.paint.clearRect(0, 0, size, size);
+    frame.paint.globalCompositeOperation = "copy";
     frame.paint.drawImage(canvas, 0, 0);
     frame.last = time;
     return cached;

@@ -61,24 +61,47 @@ function event(c, w, h, t, zone) {
   }
 }
 
+const skySettings = {
+  performance: { limit: 480, interval: .25, particles: 28 },
+  low: { limit: 480, interval: .125, particles: 52 },
+  medium: { limit: 720, interval: .08, particles: points.length },
+  high: { limit: 1080, interval: .05, particles: points.length },
+  ultra: { limit: 1600, interval: .033, particles: points.length },
+};
+
 export function createLiveSpace() {
   let galaxy;
   let nebula, lastX, lastY, lastTime, vx = 0, vy = 0;
-  return (c, w, h, x, y, time, system, quality) => {
-    const zone = zones[system] ?? 0;
-    const low = quality === "low";
-    const t = time / 1000;
-    const dt = t - lastTime;
-    if (dt > 0 && dt < .25 && Math.hypot(x - lastX, y - lastY) < 400) {
-      const blend = 1 - Math.exp(-dt * 9);
-      vx += ((x - lastX) / dt - vx) * blend;
-      vy += ((y - lastY) / dt - vy) * blend;
-    } else vx = vy = 0;
-    lastTime = t;
-    lastX = x;
-    lastY = y;
-    c.save();
-    c.globalCompositeOperation = "lighter";
+  // Slow distant effects share a surface. Nearby particles and parallax
+  // remain at display rate, independent of the sky's refresh interval.
+  const sky = document.createElement("canvas");
+  const paint = sky.getContext("2d", { alpha: false });
+  let previousSystem, previousQuality, lastPaint = -Infinity;
+  function drawSky(target, w, h, x, y, t, zone, system, quality, low) {
+    const { limit, interval } = skySettings[quality];
+    const ratio = Math.min(target.getTransform().a, limit / Math.max(w, h));
+    const width = Math.max(1, Math.round(w * ratio));
+    const height = Math.max(1, Math.round(h * ratio));
+    if (sky.width !== width || sky.height !== height) {
+      sky.width = width;
+      sky.height = height;
+      lastPaint = -Infinity;
+    }
+    if (system !== previousSystem || quality !== previousQuality || t - lastPaint >= interval - .001) {
+      previousSystem = system;
+      previousQuality = quality;
+      lastPaint = t;
+      paint.save();
+      paint.setTransform(width / w, 0, 0, height / h, 0, 0);
+      paint.clearRect(0, 0, w, h);
+      paint.globalCompositeOperation = "lighter";
+      paintSky(paint, w, h, x, y, t, zone, system, quality, low);
+      paint.restore();
+    }
+    target.drawImage(sky, 0, 0, w, h);
+  }
+
+  function paintSky(c, w, h, x, y, t, zone, system, quality, low) {
     const px = w * (.215 - Math.sin(x / 16000) * .035);
     const py = h * (.255 - Math.sin(y / 16000) * .055);
     const scale = Math.min(w / 680, h / 425);
@@ -98,9 +121,28 @@ export function createLiveSpace() {
       galaxy(c, galaxyX, galaxyY, Math.min(w * .34, h * .53) * (home ? 1 : .35), t, low);
     }
     drawSkyObject(c, system, px, py, scale, t, low);
+  }
+
+  return (c, w, h, x, y, time, system, quality) => {
+    const zone = zones[system] ?? 0;
+    const low = quality === "low" || quality === "performance";
+    const t = time / 1000;
+    const dt = t - lastTime;
+    if (dt > 0 && dt < .25 && Math.hypot(x - lastX, y - lastY) < 400) {
+      const blend = 1 - Math.exp(-dt * 9);
+      vx += ((x - lastX) / dt - vx) * blend;
+      vy += ((y - lastY) / dt - vy) * blend;
+    } else vx = vy = 0;
+    lastTime = t;
+    lastX = x;
+    lastY = y;
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    drawSky(c, w, h, x, y, t, zone, system, quality, low);
     const speed = Math.hypot(vx, vy);
     const stretch = Math.min(24, speed * .038) / Math.max(1, speed);
-    for (let i = 0; i < (low ? 52 : points.length); i++) {
+    const count = skySettings[quality].particles;
+    for (let i = 0; i < count; i++) {
       const { u, v, depth, phase } = points[i];
       const dust = i % 3 !== 0;
       const z = dust ? .35 + depth * .58 : .09;

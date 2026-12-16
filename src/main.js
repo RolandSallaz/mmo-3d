@@ -54,6 +54,7 @@ import {
 } from "../shared/world.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import planetUrl from "./spawn-planet.webp";
+import freightStationUrl from "./lumena-freight-station.webp";
 import pirateStationUrl from "./pirate-station.webp";
 import { ATMOSPHERE_SCALE, RING_SCALE, ringAxes, createPlanetRenderer } from "./planet.js";
 import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
@@ -161,7 +162,7 @@ if (document.fullscreenEnabled) {
     if (!fullscreen && mobileInput.matches) screen.orientation?.unlock?.();
   });
 }
-const context = world.getContext("2d");
+const context = world.getContext("2d", { alpha: false });
 const minimap = createMap("#map-hud", "#minimap", "#minimap-open", { initiallyOpen: !mobileInput.matches });
 const worldMap = createMap("#world-map-hud", "#world-map", "#world-map-open",
   { initiallyOpen: false, range: 36000, maxWidth: 760, startQuestTravel });
@@ -171,6 +172,8 @@ planet.addEventListener("load", () => {
   if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
 });
 planet.src = planetUrl;
+const freightStationImage = new Image();
+freightStationImage.src = freightStationUrl;
 const pirateStationImage = new Image();
 pirateStationImage.addEventListener("load", () => {
   if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
@@ -1430,7 +1433,8 @@ function drawWorldFrame(time) {
   if (stats && !frameMetrics.parentElement.hidden) {
     frameMetrics.textContent = `${stats.fps} FPS · ${stats.frameMs.toFixed(1)} мс · ${graphics.preset.label}`;
   }
-  const deviceRatio = Math.min(devicePixelRatio, graphics.preset.pixelRatio);
+  const pixelLimit = graphics.preset.id === "performance" ? Math.sqrt(960000 / (viewWidth * viewHeight)) : Infinity;
+  const deviceRatio = Math.min(devicePixelRatio, graphics.preset.pixelRatio, pixelLimit);
   const ratio = deviceRatio * cameraZoom;
   const pixelWidth = Math.round(viewWidth * deviceRatio);
   const pixelHeight = Math.round(viewHeight * deviceRatio);
@@ -1439,7 +1443,6 @@ function drawWorldFrame(time) {
     world.height = pixelHeight;
   }
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.clearRect(0, 0, width, height);
 
   const motionTime = time - (serverClockOffset ?? 0) - MOTION_BUFFER_MS;
   let animating = cameraZoom !== targetCameraZoom || Boolean(flightPointer?.steering);
@@ -1481,7 +1484,7 @@ function drawWorldFrame(time) {
     sunY + glowRadius > 0 && sunY - glowRadius < height;
   if (sunVisible) {
     renderSun ??= createSunRenderer();
-    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.preset.id === "low");
+    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.lowDetail);
     animating = true;
   }
 
@@ -1493,7 +1496,7 @@ function drawWorldFrame(time) {
   if (planetLeft - halo < width && planetTop - halo < height &&
       planetLeft + diameter + halo > 0 && planetTop + diameter + halo > 0) {
     const rotatingPlanet = renderPlanet?.(time, (sun.x - planetX) / PLANET_ORBIT_RADIUS,
-      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.preset.id === "low", diameter * ATMOSPHERE_SCALE * ratio);
+      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.lowDetail, diameter * ATMOSPHERE_SCALE * ratio);
     if (rotatingPlanet || planet.naturalWidth) {
       const padding = rotatingPlanet ? halo : 0;
       context.drawImage(rotatingPlanet ?? planet, planetLeft - padding, planetTop - padding,
@@ -1600,7 +1603,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
     if (body.heatRadius) {
       renderSun ??= createSunRenderer();
       if (body.id === "star:nival") target.filter = "hue-rotate(175deg)";
-      renderSun(target, x, y, radius, time, graphics.preset.id === "low");
+      renderSun(target, x, y, radius, time, graphics.lowDetail);
     } else {
       if (!remotePlanetInputs.has(body.id)) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
@@ -1615,7 +1618,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
       const { a, b } = target.getTransform();
       const density = Math.hypot(a, b);
       const image = renderPlanet?.(time, Math.cos(angle), -Math.sin(angle),
-        graphics.preset.id === "low", outer * 2 * density, planet);
+        graphics.lowDetail, outer * 2 * density, planet);
       if (image) {
         target.drawImage(image, x - outer, y - outer, outer * 2, outer * 2);
       } else {
@@ -1778,7 +1781,7 @@ function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
   }
   const lightX = (sun.x - desert.x) / DESERT_ORBIT_RADIUS;
   const lightY = (desert.y - sun.y) / DESERT_ORBIT_RADIUS;
-  const image = renderDesertPlanet?.(time, lightX, lightY, graphics.preset.id === "low",
+  const image = renderDesertPlanet?.(time, lightX, lightY, graphics.lowDetail,
     2 * extent * context.getTransform().a);
   if (image) {
     context.drawImage(image, x - extent, y - extent, extent * 2, extent * 2);
@@ -1999,6 +2002,11 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
   for (const station of stations) include(station, station.radius * 1.5);
   for (const alien of aliens) include(alien, alien.radius * 1.5);
 
+  // A single centered ship needs no extra tile padding for camera movement.
+  if (ships.length === 1 && ships[0].sprite.local && !ships[0].droid &&
+      !missiles.length && !meteors.length && !stations.length && !aliens.length) {
+    return { left, right, top, bottom };
+  }
   // Round to physical pixel tiles so moving objects don't reallocate the canvas each frame.
   const tile = 128 / ratio;
   left = Math.max(0, Math.floor(left / tile) * tile);
@@ -2114,10 +2122,22 @@ function drawShips(time, width, height, ratio, stations) {
         matriarch: alien.kind === NOCTIL_MATRIARCH, hp: alien.hp, maxHp: alien.maxHp });
     }
   }
-  const region = modelRegion(width, height, ratio, entries, projectiles, meteors, visibleStations, aliens);
+  // Large stations can stretch the shared 3D buffer across most of the screen.
+  const modelStations = [];
+  for (const station of visibleStations) {
+    const image = station.id === PIRATE_STATION_ID ? pirateStationImage : freightStationImage;
+    if (graphics.preset.id !== "performance" || !image.naturalWidth) {
+      modelStations.push(station);
+      continue;
+    }
+    const scale = station.radius * 2 / Math.max(image.naturalWidth, image.naturalHeight);
+    const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+    context.drawImage(image, station.x - w / 2, station.y - h / 2, w, h);
+  }
+  const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens);
   if (graphics.preset.trails) engineTrails(context, entries, localSprite, width, height, time);
   const star = closestSystem(worldTopology().stars, localSprite);
-  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, visibleStations,
+  const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, modelStations,
     region, aliens, graphics.preset, star, localSprite);
   if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   if (!models || !renderShipModels.hasLocalHull) drawPilotProfile(context, localSprite, width / 2, height / 2);

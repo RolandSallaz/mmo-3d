@@ -41,3 +41,32 @@ test("dialogs, suspended tabs and manual quality choices bypass automatic change
   run(graphics, 14500, 10000, 10);
   assert.equal(graphics.preset.id, "low");
 });
+
+test("auto uses the performance preset only under sustained load, then recovers", () => {
+  const graphics = createGraphics();
+  graphics.sample(0);
+  run(graphics, 0, 3000, 100);
+  assert.equal(graphics.preset.id, "performance");
+  run(graphics, 3000, 8000, 20);
+  assert.equal(graphics.preset.id, "low");
+  run(graphics, 11000, 4000, 30);
+  assert.equal(graphics.preset.id, "low");
+  graphics.select("performance");
+  run(graphics, 15000, 12000, 10);
+  assert.equal(graphics.preset.id, "performance");
+});
+
+test("one long pause does not change quality, consecutive stalls trigger the fallback", () => {
+  const graphics = createGraphics();
+  graphics.sample(0);
+  graphics.sample(1400);
+  assert.equal(graphics.preset.id, "high");
+  graphics.sample(3000);
+  assert.equal(graphics.preset.id, "performance");
+  assert.equal(graphics.lowDetail, true);
+  graphics.select("high");
+  graphics.sample(0);
+  graphics.sample(2000);
+  graphics.sample(4000);
+  assert.equal(graphics.preset.id, "high");
+});

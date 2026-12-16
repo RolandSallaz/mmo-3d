@@ -1,3 +1,5 @@
+import { bindNoiseTexture } from "./noise-texture.js";
+
 // Low-resolution, time-varying density field. The full-size stars stay sharp on Canvas.
 const fragment = `#version 300 es
 precision highp float;
@@ -7,16 +9,11 @@ uniform vec3 lens;
 uniform int zone;
 in vec2 uv;
 out vec4 color;
-float hash(vec2 p) {
-  vec3 q = fract(p.xyx * vec3(.1031,.1030,.0973));
-  q += dot(q,q.yzx+33.33);
-  return fract((q.x+q.y)*q.z);
-}
+uniform sampler2D lattice;
 float noise(vec2 p) {
   vec2 i=floor(p), f=fract(p);
   f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
-             mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+  return texture(lattice,(i+f+.5)/256.).r;
 }
 float gas(vec2 p) {
   float d=0., a=.52;
@@ -90,6 +87,7 @@ export function createNebula() {
       return;
     }
     gl.useProgram(program);
+    bindNoiseTexture(gl, program);
     uniforms = Object.fromEntries(["aspect","time","origin","zone","lens"].map(k => [k, gl.getUniformLocation(program,k)]));
     last = -Infinity;
   }
@@ -100,7 +98,7 @@ export function createNebula() {
   const ctx = cache.getContext("2d", { alpha: false });
   return (width, height, x, y, time, zone, quality, px, py, scaleFactor) => {
     if (!program || gl.isContextLost()) return;
-    const steps = { medium: 256, high: 384, ultra: 560 };
+    const steps = { medium: 224, high: 320, ultra: 560 };
     const scale = steps[quality] / Math.max(width, height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     if (canvas.width !== w || canvas.height !== h) {
@@ -109,7 +107,7 @@ export function createNebula() {
       gl.viewport(0, 0, w, h);
       last = -Infinity;
     }
-    if (time - last >= (quality === "medium" ? .1 : .05) || zone !== previousZone) {
+    if (time - last >= (quality === "medium" ? .125 : quality === "high" ? .08 : .05) || zone !== previousZone) {
       last = time;
       previousZone = zone;
       gl.uniform2f(uniforms.aspect, width / height, 1);

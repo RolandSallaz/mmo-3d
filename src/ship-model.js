@@ -268,6 +268,7 @@ export async function createShipRenderer(spriteSize, {
   let previousPixelsX = 0;
   let previousPixelsY = 0;
   let dirty = true;
+  let poseFrame = -Infinity;
   canvas.addEventListener("webglcontextlost", () => onContextLost?.());
   canvas.addEventListener("webglcontextrestored", () => {
     dirty = true;
@@ -424,8 +425,8 @@ export async function createShipRenderer(spriteSize, {
       const dx = star.x - observer.x;
       const dz = (star.y - observer.y) / CAMERA_ELEVATION_SINE;
       const scale = 5 / Math.max(1, Math.hypot(dx, dz));
-      if (litBy !== star.id || Math.abs(sunlight.position.x - dx * scale) > .005 ||
-          Math.abs(sunlight.position.z - dz * scale) > .005) {
+      if (litBy !== star.id || Math.abs(sunlight.position.x - dx * scale) > .035 ||
+          Math.abs(sunlight.position.z - dz * scale) > .035) {
         sunlight.position.set(dx * scale, 6, dz * scale);
         sunlight.color.setHex(star.id === "nival" ? 0xb9dbff : star.id === "saffron" ? 0xffcb93 : 0xfff2df);
         litBy = star.id;
@@ -483,6 +484,10 @@ export async function createShipRenderer(spriteSize, {
       dirty = true;
     }
 
+    // Limit only cosmetic motion. Positions, aim and heading always use live values.
+    const poseMs = quality?.poseMs ?? 0;
+    const animate = time !== undefined && (time - poseFrame >= poseMs - 1 || time < poseFrame);
+    if (animate) poseFrame = time;
     for (const [index, instance] of instances.entries()) {
       const { group, attitude, hull, jets, mounts, mounted } = instance;
       const entry = entries[index];
@@ -496,8 +501,8 @@ export async function createShipRenderer(spriteSize, {
       if (!source) continue;
       const offset = entry.sprite.local ? pilotOffset : undefined;
       if (offset) draw.hasLocalHull = true;
-      if (engineEffects.update(jets, entry.sprite, time)) dirty = true;
-      if (time !== undefined) {
+      if (engineEffects.update(jets, entry.sprite, time, animate || instance.source !== source)) dirty = true;
+      if (animate) {
         const idle = jets.visible ? 0 : 1;
         const elapsed = Math.max(0, time - (instance.poseTime ?? time - 16));
         instance.poseTime = time;

@@ -59,14 +59,14 @@ export function createEngineEffects() {
     return group;
   }
 
-  function update(jets, sprite, time) {
+  function update(jets, sprite, time, animate = true) {
     const pirate = sprite.model === "pirate";
     const patrol = sprite.model === PATROL_HULL;
     const capsule = sprite.model === "capsule";
     const visible = time !== undefined && (pirate || patrol || time < (sprite.thrustUntil ?? 0));
     const changed = jets.visible !== visible;
     jets.visible = visible;
-    if (!visible) return changed;
+    if (!visible || (!animate && !changed)) return changed;
 
     clock.value = time / 1000;
     const nozzle = patrol ? PATROL_NOZZLE : pirate ? PIRATE_NOZZLE : undefined;
