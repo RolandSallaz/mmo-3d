@@ -3,12 +3,19 @@ import surfaceUrl from "./planet-surface.webp";
 const PLANET_FRAME_MS = 1000 / 24;
 export const ATMOSPHERE_SCALE = 1.12;
 
+export const RING_SCALE = 2.18;
+export const ringAxes = {
+  "planet:nival:1": [-0.48, 0.88, 0.32],
+  "planet:saffron:1": [0.34, 0.94, 0.46],
+};
+
 const vertexSource = `
   attribute vec2 position;
+  uniform float extent;
   varying vec2 point;
 
   void main() {
-    point = position * ${ATMOSPHERE_SCALE};
+    point = position * extent;
     gl_Position = vec4(position, 0.0, 1.0);
   }
 `;
@@ -23,6 +30,15 @@ const fragmentSource = `
   uniform vec3 tint;
   uniform float weather;
   uniform float variation;
+  uniform vec3 ringAxis;
+
+  float ringDensity(float r) {
+    float inner = smoothstep(1.19, 1.47, r) * (1.0 - smoothstep(1.78, 1.81, r));
+    float outer = smoothstep(1.85, 1.87, r) * (1.0 - smoothstep(2.04, 2.09, r));
+    float stripes = 0.83 + 0.08 * sin(83.0*r) + 0.05 * sin(217.0*r) + 0.04 * sin(412.0*r);
+    return stripes * (inner * (0.42 + 0.54 * smoothstep(1.41, 1.48, r)) + outer * 0.63)
+      + 0.34 * (1.0 - smoothstep(0.003, 0.012, abs(r - 2.13)));
+  }
 
   // Sample on the sphere so the cloud field wraps without a longitude seam.
   vec3 sphere(float angle, float lat) {
@@ -73,22 +89,43 @@ const fragmentSource = `
     #else
     vec3 haze = variation == 0.0 ? vec3(.38, .68, 1.) : normalize(tint) * 1.36;
     #endif
+    vec3 sunlight = normalize(vec3(sunDirection, 0.42));
+    bool ringed = ringAxis.z > 0.0;
+    vec3 axis = normalize(ringed ? ringAxis : vec3(-0.23 + 0.48 * sin(variation), 0.94, 0.25));
+    vec4 ring = vec4(0.0);
+    if (ringed) {
+      // Intersect the camera ray with the planet's equatorial plane.
+      vec3 hit = vec3(point, -dot(point, axis.xy) / axis.z);
+      float r = length(hit);
+      if (r >= 1.19 && r <= 2.15 && (distanceFromCenter > 1.0 || hit.z > 0.0)) {
+        float along = dot(hit, sunlight);
+        float shadow = along < 0.0 ? smoothstep(0.94, 1.05, length(hit - along * sunlight)) : 1.0;
+        vec3 dust = tint.b > tint.r ? vec3(0.71, 0.85, 1.0) : vec3(1.0, 0.79, 0.54);
+        ring = vec4(mix(dust, vec3(1.0), 0.26 + 0.17*sin(47.0*r)) * (0.21 + 0.79*shadow), ringDensity(r));
+      }
+    }
     if (distanceFromCenter > 1.0) {
+      if (distanceFromCenter >= ${ATMOSPHERE_SCALE}) {
+        gl_FragColor = ring;
+        return;
+      }
       float height = distanceFromCenter - 1.0;
       float daylight = max(0., dot(normalize(point), sunDirection));
       float scatter = .10 + .52 * daylight;
       float alpha = scatter * (.68 * exp(-95. * height) + .32 * exp(-26. * height));
-      gl_FragColor = vec4(haze, alpha * (1. - smoothstep(.074, .12, height)));
+      alpha *= 1. - smoothstep(.074, .12, height);
+      float glow = alpha * (1.0 - ring.a);
+      gl_FragColor = vec4((haze * glow + ring.rgb * ring.a) / max(glow + ring.a, 0.0001), glow + ring.a);
       return;
     }
 
     vec3 normal = vec3(point, sqrt(max(0.0, 1.0 - dot(point, point))));
-    vec3 axis = normalize(vec3(-0.23 + 0.48 * sin(variation), 0.94, 0.25));
+
     float latitude = asin(clamp(dot(normal, axis), -1.0, 1.0));
     vec3 east = normalize(cross(axis, vec3(0.0, 0.0, 1.0)));
     vec3 forward = cross(east, axis);
     float longitude = atan(dot(normal, east), dot(normal, forward));
-    vec3 sunlight = normalize(vec3(sunDirection, 0.42));
+
     float light = dot(normal, sunlight);
     #ifdef DESERT
     float spunLongitude = longitude - rotation * 6.2831853;
@@ -131,7 +168,13 @@ const fragmentSource = `
     #endif
     vec3 color = albedo * (0.29 + 0.92 * smoothstep(-0.35, 0.9, light));
     float atmosphere = pow(1.0 - normal.z, 3.5) * (0.12 + 0.6 * max(light, 0.0));
+    float incidence = dot(axis, sunlight);
+    if (ringed && light > 0.0 && abs(incidence) > 0.01) {
+      float t = -dot(normal, axis) / incidence;
+      if (t > 0.0) color *= 1.0 - 0.52 * ringDensity(length(normal + t * sunlight));
+    }
     color += haze * atmosphere;
+    color = mix(color, ring.rgb, ring.a);
     gl_FragColor = vec4(color, 1.0 - .38 * smoothstep(0.992, 1.0, distanceFromCenter));
   }
 `;
@@ -182,6 +225,9 @@ export async function createPlanetRenderer({ desert = false } = {}) {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
 
+  const extent = gl.getUniformLocation(program, "extent");
+  const ringAxis = gl.getUniformLocation(program, "ringAxis");
+  const noRings = [0, 0, 0];
   const rotation = gl.getUniformLocation(program, "rotation");
   const sunDirection = gl.getUniformLocation(program, "sunDirection");
   const tint = gl.getUniformLocation(program, "tint");
@@ -191,7 +237,8 @@ export async function createPlanetRenderer({ desert = false } = {}) {
   // All remote planets share this GL context, but retain independent snapshots.
   return (time, lightX, lightY, lowDetail = false, pixels = 384, planet = null) => {
     if (gl.isContextLost()) return null;
-    const size = lowDetail || pixels <= 384 ? 384 : pixels <= 640 ? 640 : 896;
+    const size = planet?.rings && lowDetail ? 512 :
+      lowDetail || pixels <= 384 ? 384 : pixels <= 640 ? 640 : 896;
     if (!frames.has(planet)) {
       const image = document.createElement("canvas");
       frames.set(planet, { paint: image.getContext("2d"), last: -Infinity });
@@ -210,6 +257,8 @@ export async function createPlanetRenderer({ desert = false } = {}) {
     // A negative period reverses the direction of both surface and wind.
     const period = planet?.period ?? (desert ? -117000 : 90000);
     const turns = time / period;
+    gl.uniform1f(extent, planet?.rings ? RING_SCALE : ATMOSPHERE_SCALE);
+    gl.uniform3fv(ringAxis, planet?.rings ?? noRings);
     gl.uniform1f(rotation, turns % 1);
     gl.uniform1f(weather, (turns * 1.38) % 1);
     gl.uniform1f(variation, planet ? 1 + (planet.seed >>> 0) % 137 / 10 : 0);

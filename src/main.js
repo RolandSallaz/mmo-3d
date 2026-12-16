@@ -54,7 +54,7 @@ import {
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import planetUrl from "./spawn-planet.webp";
 import pirateStationUrl from "./pirate-station.webp";
-import { ATMOSPHERE_SCALE, createPlanetRenderer } from "./planet.js";
+import { ATMOSPHERE_SCALE, RING_SCALE, ringAxes, createPlanetRenderer } from "./planet.js";
 import { createNoctilBurst, drawNoctilBursts } from "./noctil-death.js";
 import { drawLootPickup, LOOT_PICKUP_MS } from "./loot-pickup.js";
 
@@ -1591,7 +1591,8 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
     const x = width / 2 + (body.x - center.x) * scale;
     const y = height / 2 + (body.y - center.y) * scale;
     const radius = body.radius * scale;
-    const outer = radius * (body.heatRadius ? SUN_GLOW_SCALE : ATMOSPHERE_SCALE);
+    const rings = ringAxes[body.id];
+    const outer = radius * (body.heatRadius ? SUN_GLOW_SCALE : rings ? RING_SCALE : ATMOSPHERE_SCALE);
     if (x + outer < 0 || y + outer < 0 || x - outer > width || y - outer > height) continue;
     visible = true;
     target.save();
@@ -1604,7 +1605,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
         const seed = [...body.id].reduce((value, char) => Math.imul(value, 31) + char.charCodeAt(0), 0);
         remotePlanetInputs.set(body.id, {
-          seed, color, tint: color.map(value => value / 255),
+          seed, color, rings, tint: color.map(value => value / 255),
           period: spinPeriods[body.id] ?? 96000,
         });
       }
