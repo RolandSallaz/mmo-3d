@@ -50,6 +50,10 @@ export function drawExplosion(context, x, y, age, seed, view) {
       8 + phase * (18 + i % 3 * 4), fire);
   }
 
+  if (view.bursts?.explosion(x, y, progress, seed)) {
+    context.restore();
+    return true;
+  }
   for (let i = 0; i < 23; i += step) {
     const angle = seed + i * 2.39996;
     const distance = (42 + i * 23 % 102) * (1 - Math.exp(-progress * 2.5));

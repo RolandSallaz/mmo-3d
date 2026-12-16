@@ -35,6 +35,6 @@ export function createStarLayers(context) {
         stars.fillRect(x - .35, y - r * 4.2, .7, r * 8.4);
       }
     }
-    return { pattern: context.createPattern(tile, "repeat"), size, speed };
+    return { pattern: context.createPattern(tile, "repeat"), mapPattern: context.createPattern(tile, "repeat"), size, speed };
   });
 }

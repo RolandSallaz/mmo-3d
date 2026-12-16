@@ -47,9 +47,14 @@ function disk(layer) {
   return tile;
 }
 
+export const spiralPoints = Array.from({ length: 560 }, (_, i) => ({
+  r: hash(i, 7, 86),
+  angle: hash(i, 8, 201) * TAU,
+}));
+
 export function createSpiral() {
   const gas = disk(0), knots = disk(1);
-  return (c, x, y, radius, t, low) => {
+  return (c, x, y, radius, t, count) => {
     c.save();
     c.translate(x, y);
     c.rotate(-.43);
@@ -64,9 +69,9 @@ export function createSpiral() {
     c.globalAlpha = .65;
     c.drawImage(knots, -384, -384);
     c.rotate(-phase - offset);
-    for (let i = 0; i < (low ? 160 : 560); i++) {
-      const r = hash(i, 7, 86);
-      const angle = hash(i, 8, 201) * TAU + t * (.055 + .28 * (1-r) ** 2);
+    for (let i = 0; i < count; i++) {
+      const { r, angle: start } = spiralPoints[i];
+      const angle = start + t * (.055 + .28 * (1-r) ** 2);
       const px = 312 * r * Math.cos(angle), py = 312 * r * Math.sin(angle);
       c.globalAlpha = (.59 + .38 * Math.sin(i + t * 1.3)) * (1 - r ** 3);
       c.fillStyle = i % 4 ? "#deeaff" : "#ffbcf8";

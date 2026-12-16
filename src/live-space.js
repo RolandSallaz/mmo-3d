@@ -1,10 +1,12 @@
 import { glow, streak, drawSkyObject } from "./sky-objects.js";
-import { createSpiral } from "./spiral.js";
+import { createParticleRenderer } from "./particles-gl.js";
+import { createSpiral, spiralPoints } from "./spiral.js";
 import { createNebula } from "./nebula-gl.js";
 import { hash } from "./space-textures.js";
 
 const zones = { veil: 1, drift: 1, crucible: 2, ochre: 2, nival: 1, "frost-belt": 1, saffron: 2, "copper-belt": 2, "quiet-harbor": 3, "deep-field": 4 };
 const accents = ["#ffd89c", "#81fff0", "#ffba62", "#ff6151", "#59ffc1"];
+const colors = accents.map(hex => new Float32Array(hex.slice(1).match(/../g).map(value => parseInt(value, 16) / 255)));
 const wrap = (n, size) => n - Math.floor(n / size) * size;
 const points = Array.from({ length: 180 }, (_, i) => ({
   u: hash(i, 1, 23), v: hash(i, 2, 87), depth: hash(i, 3, 92), phase: hash(i, 4, 17) * 6.28,
@@ -70,7 +72,7 @@ const skySettings = {
 };
 
 export function createLiveSpace() {
-  let galaxy;
+  let galaxy, spiral, particles, gpu = false;
   let nebula, lastX, lastY, lastTime, vx = 0, vy = 0;
   // Slow distant effects share a surface. Nearby particles and parallax
   // remain at display rate, independent of the sky's refresh interval.
@@ -113,17 +115,26 @@ export function createLiveSpace() {
     } else {
       glow(c, w * (.5 + .3 * Math.sin(t * .04)), h * .35, h * .6, accents[zone], .13);
     }
+    spiral = undefined;
     if (system === "lumena" || (!low && system === "belt")) {
       galaxy ??= createSpiral();
       const home = system === "lumena";
       const galaxyX = w * ((home ? .19 : .72) - Math.sin(x / 16000) * .035);
       const galaxyY = h * (.23 - Math.sin(y / 16000) * .055);
-      galaxy(c, galaxyX, galaxyY, Math.min(w * .34, h * .53) * (home ? 1 : .35), t, low);
+      const radius = Math.min(w * .34, h * .53) * (home ? 1 : .35);
+      const count = low ? 160 : spiralPoints.length;
+      spiral = { x: galaxyX, y: galaxyY, radius, count, width: w, height: h };
+      galaxy(c, galaxyX, galaxyY, radius, t, gpu ? 0 : count);
     }
     drawSkyObject(c, system, px, py, scale, t, low);
   }
 
-  return (c, w, h, x, y, time, system, quality) => {
+  function renderer() {
+    if (particles === undefined) particles = createParticleRenderer(points, spiralPoints) ?? null;
+    return particles;
+  }
+
+  function draw(c, w, h, x, y, time, system, quality) {
     const zone = zones[system] ?? 0;
     const low = quality === "low" || quality === "performance";
     const t = time / 1000;
@@ -138,10 +149,31 @@ export function createLiveSpace() {
     lastY = y;
     c.save();
     c.globalCompositeOperation = "lighter";
+    const ready = Boolean(renderer()?.ready);
+    if (gpu !== ready) {
+      gpu = ready;
+      lastPaint = -Infinity;
+    }
     drawSky(c, w, h, x, y, t, zone, system, quality, low);
+    const count = skySettings[quality].particles;
+    if (gpu) {
+      // Zoom can change the world bounds between cached sky refreshes.
+      if (spiral && (spiral.width !== w || spiral.height !== h)) {
+        spiral.x *= w / spiral.width;
+        spiral.y *= h / spiral.height;
+        spiral.radius *= w / spiral.width;
+        spiral.width = w;
+        spiral.height = h;
+      }
+      particles.draw(c, w, h, x, y, vx, vy, t, colors[zone], zone === 3, count, spiral);
+    } else drawCanvasParticles(c, w, h, x, y, t, zone, count);
+    event(c, w, h, t, zone);
+    c.restore();
+  }
+
+  function drawCanvasParticles(c, w, h, x, y, t, zone, count) {
     const speed = Math.hypot(vx, vy);
     const stretch = Math.min(24, speed * .038) / Math.max(1, speed);
-    const count = skySettings[quality].particles;
     for (let i = 0; i < count; i++) {
       const { u, v, depth, phase } = points[i];
       const dust = i % 3 !== 0;
@@ -167,17 +199,22 @@ export function createLiveSpace() {
         c.restore();
       }
     }
-    event(c, w, h, t, zone);
-    c.restore();
-  };
+  }
+  draw.tunnel = (ctx, x, y, w, h, progress) => drawTunnel(ctx, x, y, w, h, progress, renderer());
+  draw.beginBursts = ctx => renderer()?.beginBursts(ctx);
+  return draw;
 }
 
-export function drawTunnel(c, x, y, width, height, progress) {
+export function drawTunnel(c, x, y, width, height, progress, particles) {
   const extent = Math.hypot(width, height);
   c.save();
   c.translate(x, y);
   c.globalCompositeOperation = "lighter";
   c.globalAlpha = Math.sin(progress * Math.PI) * .68;
+  if (particles?.drawTunnel(c, x, y, width, height, progress)) {
+    c.restore();
+    return;
+  }
   c.strokeStyle = "#96ddff";
   for (const { u, depth, phase } of points) {
     const d = wrap(u + progress * 1.35, 1);

@@ -48,11 +48,15 @@ export function drawIceBolt(ctx, x, y, heading, age) {
   ctx.restore();
 }
 
-export function drawIceBurst(ctx, x, y, progress, step = 1) {
+export function drawIceBurst(ctx, x, y, progress, step = 1, bursts) {
   ctx.save();
   ctx.translate(x, y);
   ctx.globalAlpha = 1 - progress;
   halo(ctx, 42, "#adfaff");
+  if (bursts?.ice(x, y, progress)) {
+    ctx.restore();
+    return;
+  }
   for (let i = 0; i < 18; i += step) {
     ctx.save();
     ctx.rotate(i * (step === 1 ? 2.4 : TAU / 18));
@@ -132,7 +136,7 @@ export function drawFrostStrike(ctx, boss, now, offsetX, offsetY, view) {
     const x = zone.x + offsetX, y = zone.y + offsetY;
     if (!circleVisible(x, y, left > 0 ? Math.hypot(r + 32, 64) : 52, view.width, view.height)) continue;
     if (left <= 0) {
-      drawIceBurst(ctx, x, y, -left / 480, view.particleStep);
+      drawIceBurst(ctx, x, y, -left / 480, view.particleStep, view.bursts);
       continue;
     }
     ctx.save();

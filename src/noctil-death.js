@@ -3,20 +3,23 @@ const DURATION = 1100;
 const TAU = Math.PI * 2;
 
 export function createNoctilBurst({ x, y, radius }, time) {
-  const fragments = Array.from({ length: 27 }, (_, index) => ({
+  return { x, y, radius, time };
+}
+
+function canvasFragments(radius) {
+  return Array.from({ length: 27 }, (_, index) => ({
     angle: index / 27 * TAU + Math.random() * .26,
     reach: radius * (1.25 + Math.random() * 2.2),
     size: 1.5 + Math.random() * 3,
     spin: (Math.random() - .5) * 12,
     shell: index % 3 === 0,
   }));
-  return { x, y, radius, time, fragments };
 }
 
 export function drawNoctilBursts(context, bursts, originX, originY, time, view) {
   let visible = false;
   for (let i = bursts.length - 1; i >= 0; i--) {
-    const { x, y, radius, time: start, fragments } = bursts[i];
+    const { x, y, radius, time: start } = bursts[i];
     const age = Math.max(0, time - start);
     const progress = age / DURATION;
     if (progress >= 1) {
@@ -38,6 +41,11 @@ export function drawNoctilBursts(context, bursts, originX, originY, time, view) 
     context.fillStyle = glow;
     context.fillRect(-glowRadius, -glowRadius, glowRadius * 2, glowRadius * 2);
 
+    if (view.bursts?.noctil(originX + x, originY + y, progress, start / 1000, radius)) {
+      context.restore();
+      continue;
+    }
+    const fragments = bursts[i].fragments ??= canvasFragments(radius);
     const count = view.particleStep === 3 ? 10 : Math.ceil(fragments.length / view.particleStep);
     for (let j = 0; j < count; j++) {
       const { angle, reach, size, spin, shell } = fragments[Math.floor(j * fragments.length / count)];

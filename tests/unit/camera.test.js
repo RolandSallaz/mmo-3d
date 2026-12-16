@@ -55,3 +55,21 @@ test("a laser and the tail of a departed missile still cross the camera", () => 
   assert.equal(drawMissiles(ctx, new Map([[1, missile]]), [], 0, 0, 100, view), true);
   assert.equal(strokes, 1);
 });
+
+test("alien bursts only allocate individual fragments on the Canvas fallback", () => {
+  const bursts = [createNoctilBurst({ x: 20, y: 25, radius: 12 }, 0)];
+  const ctx = {
+    save() {}, restore() {}, translate() {}, rotate() {}, fillRect() {}, beginPath() {},
+    lineTo() {}, moveTo() {}, closePath() {}, fill() {}, stroke() {}, ellipse() {},
+    createRadialGradient() { return { addColorStop() {} }; },
+  };
+  const gpu = { noctil: () => true };
+  drawNoctilBursts(ctx, bursts, 0, 0, 100, { ...view, bursts: gpu });
+  assert.equal(bursts[0].fragments, undefined);
+  gpu.noctil = () => false;
+  drawNoctilBursts(ctx, bursts, 0, 0, 200, { ...view, bursts: gpu });
+  const fragments = bursts[0].fragments;
+  assert.equal(fragments.length, 27);
+  drawNoctilBursts(ctx, bursts, 0, 0, 300, view);
+  assert.equal(bursts[0].fragments, fragments);
+});

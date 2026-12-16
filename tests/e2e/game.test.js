@@ -942,3 +942,99 @@ test("camera reveals cropped planet pixels immediately and reuses gate renders",
     await page.close();
   }
 });
+
+test("GPU particles render two sky batches and one mixed impact batch, then recover context", { timeout: 45000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(game.baseURL);
+    const result = await page.evaluate(async () => {
+      const { createParticleRenderer } = await import("/src/particles-gl.js");
+      const { spiralPoints } = await import("/src/spiral.js");
+      const canvas = document.createElement("canvas");
+      canvas.width = 480;
+      canvas.height = 180;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const gl = document.createElement("canvas").getContext("webgl2", { depth: false, antialias: false });
+      const calls = [];
+      const draw = gl.drawArraysInstanced.bind(gl);
+      gl.drawArraysInstanced = (...args) => {
+        calls.push(args[3]);
+        draw(...args);
+      };
+      const points = Array.from({ length: 180 }, (_, i) => ({ u: i/180, v: .5, depth: .6, phase: i }));
+      const layer = createParticleRenderer(points, spiralPoints, gl);
+      const sky = t => {
+        ctx.clearRect(0, 0, 480, 180);
+        layer.draw(ctx, 480, 180, t*100, 0, 150, 0, t, [1,.6,.4], false, 180, { x: 100, y: 80, radius: 70, count: 560 });
+        return canvas.toDataURL();
+      };
+      const visible = sky(1) !== sky(2);
+      ctx.clearRect(0, 0, 480, 180);
+      const batch = layer.beginBursts(ctx);
+      batch.ice(80, 90, .35);
+      batch.explosion(240, 90, .2, 7);
+      batch.noctil(400, 90, .4, .5, 15);
+      batch.flush(ctx, 480, 180, 1);
+      const hits = [0,160,320].map(x => ctx.getImageData(x,0,160,180).data.some((v,i) => i%4===3 && v > 0));
+      ctx.clearRect(0, 0, 480, 180);
+      const empty = canvas.toDataURL();
+      layer.drawTunnel(ctx, 240, 90, 480, 180, .5);
+      const tunnel = canvas.toDataURL() !== empty;
+      const error = gl.getError();
+      const ext = gl.getExtension("WEBGL_lose_context");
+      const wait = event => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Missing " + event)), 5000);
+        gl.canvas.addEventListener(event, () => {
+          clearTimeout(timer);
+          // Finish dispatching the cancelable loss event before restoring.
+          setTimeout(resolve, 0);
+        }, { once: true });
+      });
+      const lost = wait("webglcontextlost");
+      ext.loseContext();
+      await lost;
+      const stopped = !layer.ready && !layer.beginBursts(ctx);
+      const restored = wait("webglcontextrestored");
+      ext.restoreContext();
+      await restored;
+      return { visible, calls, hits, tunnel, error, stopped, ready: layer.ready && Boolean(layer.beginBursts(ctx)) };
+    });
+    assert.deepEqual(result, { visible: true, calls: [180, 560, 180, 560, 3, 180], hits: [true, true, true], tunnel: true, error: 0, stopped: true, ready: true });
+  } finally {
+    await page.close();
+  }
+});
+
+test("sector map reuses a padded layer while panning and invalidates it on zoom and resize", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(game.baseURL);
+    const result = await page.evaluate(async () => {
+      const { drawMapBackground } = await import("/src/map-background.js");
+      const { createStarLayers } = await import("/src/starfield.js");
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 200;
+      const ctx = canvas.getContext("2d");
+      const cache = {};
+      const input = { size: 200, pixels: 200, left: 0, top: 0, range: 2000, topology: { zones: [] },
+        stars: createStarLayers(ctx), layers: 2, opacity: .42, sun: { x: 8000, y: 4000 },
+        extras: [{ exitId: "gate", x: 900, y: 800 }] };
+      const render = changes => {
+        const previous = cache.background;
+        ctx.clearRect(0,0,200,200);
+        drawMapBackground(ctx, cache, Object.assign(input, changes));
+        return previous === cache.background;
+      };
+      render({});
+      const reused = render({ left: 100 });
+      // Gate centre has moved from x=90 to x=80. Its rim is at x=84.5.
+      const rim = ctx.getImageData(84,80,1,1).data[3];
+      const rebuilt = [render({left: 300}), render({range: 4000}), render({pixels: 300}), render({layers: 1})];
+      return { reused, rim, rebuilt };
+    });
+    assert.ok(result.reused && result.rim > 120);
+    assert.deepEqual(result.rebuilt, [false,false,false,false]);
+  } finally {
+    await page.close();
+  }
+});

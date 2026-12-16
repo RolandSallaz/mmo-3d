@@ -12,8 +12,9 @@ import { paintResource } from "./resource-sprites.js";
 import { drawAnomalySignal } from "./anomaly-effect.js";
 import { ITEMS, NOCTIL_LOOT_RADIUS, NOCTIL_SLIME, NOCTIL_NAME, repairDroidDeployed } from "../shared/inventory.js";
 import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH, NOCTIL_VARIANTS } from "../shared/noctils.js";
-import { drawCryoniteMarker, drawGalaxyMap, drawLocationGrid, setupMapWindow } from "./minimap-window.js";
-import { createLiveSpace, drawTunnel } from "./live-space.js";
+import { drawMapBackground } from "./map-background.js";
+import { drawCryoniteMarker, drawGalaxyMap, setupMapWindow } from "./minimap-window.js";
+import { createLiveSpace } from "./live-space.js";
 import { createStarLayers } from "./starfield.js";
 import { createSpaceBackdrop } from "./space-backdrop.js";
 import { PLANET_FILL } from "./space-textures.js";
@@ -1136,8 +1137,9 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   };
 
   mapContext.clearRect(0, 0, size, size);
-  if (starLayers) drawStarLayers(mapContext, size, size, center.x, center.y, showContacts ? .42 : .55);
-  drawLocationGrid(mapContext, size, left, top, scale);
+  drawMapBackground(mapContext, cache, { size, pixels, left, top, range, topology: worldTopology(),
+    stars: starLayers, layers: graphics.preset.stars, opacity: showContacts ? .42 : .55, sun, extras });
+  mapContext.lineWidth = 1;
   mapContext.strokeStyle = "#8ea8d466";
   mapContext.strokeRect(
     (localSprite.x - viewWidth / 2 - left) * scale,
@@ -1145,24 +1147,6 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     viewWidth * scale,
     viewHeight * scale,
   );
-  const sunX = (sun.x - left) * scale;
-  const sunY = (sun.y - top) * scale;
-  mapContext.strokeStyle = "#ffc48455";
-  mapContext.beginPath();
-  mapContext.arc(sunX, sunY, PLANET_ORBIT_RADIUS * scale, 0, Math.PI * 2);
-  mapContext.stroke();
-  mapContext.strokeStyle = "#dca37955";
-  mapContext.beginPath();
-  mapContext.arc(sunX, sunY, DESERT_ORBIT_RADIUS * scale, 0, Math.PI * 2);
-  mapContext.stroke();
-  mapContext.strokeStyle = "#ff875bc0";
-  mapContext.beginPath();
-  mapContext.arc(sunX, sunY, SUN_HEAT_RADIUS * scale, 0, Math.PI * 2);
-  mapContext.stroke();
-  mapContext.fillStyle = "#ffad4b";
-  mapContext.beginPath();
-  mapContext.arc(sunX, sunY, Math.max(2, SUN_RADIUS * scale), 0, Math.PI * 2);
-  mapContext.fill();
   mark(sun, SUN_RADIUS * scale, "Веспар · Звезда");
   mapContext.fillStyle = "#ad84da";
   mapContext.beginPath();
@@ -1183,57 +1167,43 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
       mark(body, Math.max(8, body.radius * scale), body.station ? body.label : `${body.label} · Пиратская станция`);
       continue;
     }
-    if (!body.exitId) {
-      const { system, orbit, heatRadius, color } = body;
-      mapContext.strokeStyle = `${color}55`;
-      mapContext.beginPath();
-      mapContext.arc(((system ?? body).x - left) * scale, ((system ?? body).y - top) * scale,
-        (orbit ?? heatRadius) * scale, 0, Math.PI * 2);
-      mapContext.stroke();
-      mapContext.fillStyle = color;
+    if (body.exitId) {
+      mark(body, 8);
+      continue;
+    }
+    if (!body.heatRadius) {
+      mapContext.fillStyle = body.color;
       mapContext.beginPath();
       mapContext.arc((body.x - left) * scale, (body.y - top) * scale, Math.max(2, body.radius * scale), 0, Math.PI * 2);
       mapContext.fill();
-      mark(body, body.radius * scale);
-      continue;
     }
-    const gate = body;
-    const x = (gate.x - left) * scale;
-    const y = (gate.y - top) * scale;
-    mapContext.strokeStyle = "#80e9ff";
-    mapContext.lineWidth = 1.5;
-    mapContext.beginPath();
-    mapContext.arc(x, y, 4.5, 0, Math.PI * 2);
-    mapContext.stroke();
-    mark(gate, 8);
+    mark(body, body.radius * scale);
   }
   for (const zone of zones) {
     const x = (zone.x - left) * scale;
     const y = (zone.y - top) * scale;
     const radius = Math.max(6, zone.radius * scale);
-    mapContext.save();
-    const highlighted = questTarget === zone.id;
-    mapContext.strokeStyle = highlighted ? "#ffe58a" : zone.color;
-    mapContext.beginPath();
-    mapContext.arc(x, y, radius, 0, Math.PI * 2);
-    if (highlighted) {
+    if (x < -radius - 2 || y < -radius - 2 || x > size + radius + 2 || y > size + radius + 2) continue;
+    if (questTarget === zone.id) {
+      mapContext.save();
+      mapContext.strokeStyle = "#ffe58a";
+      mapContext.beginPath();
+      mapContext.arc(x, y, radius, 0, Math.PI * 2);
       mapContext.fillStyle = "#ffdc6950";
       mapContext.fill();
       mapContext.lineWidth = 2.5;
+      mapContext.stroke();
+      mapContext.restore();
     }
-    mapContext.stroke();
-    mapContext.restore();
-    if (x > 0 && x < size && y > 0 && y < size) {
-      mapContext.fillStyle = zone.color;
-      mapContext.fillRect(x - 2, y - 2, 4, 4);
-      mark(zone, 9, `${zone.label} · ${zone.description}`);
-    }
-    markers.push({ x, y, radius, label: `${zone.label} · ${zone.description}`, hoverOnly: true });
+    const label = `${zone.label} · ${zone.description}`;
+    mark(zone, 9, label);
+    markers.push({ x, y, radius, label, hoverOnly: true });
   }
   mapContext.fillStyle = "#71e4ff";
   mapContext.fillRect((station.x - left) * scale - 3, (station.y - top) * scale - 3, 6, 6);
   mark(station, 7);
   for (const [id, loot] of spaceLoot ?? []) {
+    if (!circleVisible((loot.x - left) * scale, (loot.y - top) * scale, 8, size, size)) continue;
     const target = spaceLootTarget(id, loot);
     mapContext.fillStyle = loot.item === NOCTIL_SLIME ? "#9be8e1" : ITEMS[loot.item]?.oreColor ?? "#e5ba8f";
     if (loot.anomalyUntil) drawAnomalySignal(mapContext, (loot.x - left) * scale, (loot.y - top) * scale, time, true);
@@ -1573,7 +1543,7 @@ function drawJumpTransition(width, height, time) {
   context.clip("evenodd");
   context.drawImage(image, 0, 0, width, height);
   context.restore();
-  if (liveSpaceToggle.checked) drawTunnel(context, x, y, width, height, progress);
+  if (liveSpaceToggle.checked) liveSpace.tunnel(context, x, y, width, height, progress);
   return true;
 }
 
@@ -2021,6 +1991,10 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
 
 function drawShips(time, width, height, ratio, stations) {
   const view = { width, height, particleStep: graphics.particleStep };
+  if (slimeImpacts.length || noctilBursts.length || missileImpacts.length || laserEffects.length ||
+      wildNoctils.get(`npc:noctil:${FROST_HEART}`)?.strikeAt) {
+    view.bursts = liveSpace.beginBursts(context);
+  }
   const entries = [];
   const trailShips = graphics.preset.trails ? [] : null;
   const firingAt = new Map();
@@ -2198,6 +2172,10 @@ function drawShips(time, width, height, ratio, stations) {
       return { x: shooter.x + muzzle.x, y: shooter.y + muzzle.y };
     }, view);
 
+  const missilesVisible = drawMissiles(context, missileSprites, missileImpacts,
+    width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
+  view.bursts?.flush(context, width, height, view.particleStep);
+
   let showShield = false;
   for (const { sprite, x, y } of entries) {
     const shield = SHIELD_MODELS[sprite.shieldModel];
@@ -2220,8 +2198,6 @@ function drawShips(time, width, height, ratio, stations) {
       context.fillRect(x - 19, textY + 4, 38 * sprite.hp / sprite.maxHp, 3);
     }
   }
-  const missilesVisible = drawMissiles(context, missileSprites, missileImpacts,
-    width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
   return visibleStations.length > 0 || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
     noctilBurstVisible || lootVisible || lasersVisible || missilesVisible ||
     entries.some(({ sprite }) => sprite.model !== "pirate");
@@ -2372,7 +2348,7 @@ function drawSlimeCharges(originX, originY, time, view) {
     if (!circleVisible(x + originX, y + originY, 52, view.width, view.height)) continue;
     visible = true;
     if (slimeImpacts[i].ice) {
-      drawIceBurst(context, x + originX, y + originY, progress, view.particleStep);
+      drawIceBurst(context, x + originX, y + originY, progress, view.particleStep, view.bursts);
       continue;
     }
     const spread = 1 - (1 - progress) ** 2;
@@ -2873,6 +2849,7 @@ async function connect(nickname, reconnectionToken) {
       for (const { window: mapWindow, cache } of maps) {
         mapWindow.setAvailable(false);
         cache.bounds = undefined;
+        cache.background = undefined;
       }
       activeRoom = undefined;
       pendingTravelTarget = undefined;
