@@ -62,6 +62,7 @@ export function createGraphics(initialMode) {
     select, sample, reset,
     get mode() { return mode; },
     get preset() { return presets[level]; },
+    get particleStep() { return level === 0 ? 3 : level === 1 ? 2 : 1; },
     get lowDetail() { return level <= 1; },
   };
 }

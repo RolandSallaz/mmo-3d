@@ -52,6 +52,7 @@ import {
   pirateStationPosition, pirateSystem, planetPosition,
   remoteCelestials, remotePlanets, remoteStations, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
+import { circleVisible, segmentVisible } from "./camera.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import planetUrl from "./spawn-planet.webp";
 import freightStationUrl from "./lumena-freight-station.webp";
@@ -238,7 +239,7 @@ let orbitSampleAt = 0;
 let serverClockOffset;
 let previousFrame;
 let renderSun;
-let gateImages;
+let renderGate;
 const remotePlanetInputs = new Map();
 // Signed rotation periods in milliseconds, independent of orbital motion.
 const spinPeriods = {
@@ -1480,11 +1481,10 @@ function drawWorldFrame(time) {
   const sunX = centerX + sun.x - localSprite.x;
   const sunY = centerY + sun.y - localSprite.y;
   const glowRadius = SUN_RADIUS * SUN_GLOW_SCALE;
-  const sunVisible = sunX + glowRadius > 0 && sunX - glowRadius < width &&
-    sunY + glowRadius > 0 && sunY - glowRadius < height;
+  const sunVisible = circleVisible(sunX, sunY, glowRadius, width, height);
   if (sunVisible) {
     renderSun ??= createSunRenderer();
-    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.lowDetail);
+    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.lowDetail, width, height);
     animating = true;
   }
 
@@ -1493,10 +1493,10 @@ function drawWorldFrame(time) {
   const planetTop = centerY + planetY - localSprite.y - PLANET_RADIUS;
   const diameter = PLANET_RADIUS * 2;
   const halo = PLANET_RADIUS * (ATMOSPHERE_SCALE - 1);
-  if (planetLeft - halo < width && planetTop - halo < height &&
-      planetLeft + diameter + halo > 0 && planetTop + diameter + halo > 0) {
+  if (circleVisible(planetLeft + PLANET_RADIUS, planetTop + PLANET_RADIUS, PLANET_RADIUS + halo, width, height)) {
     const rotatingPlanet = renderPlanet?.(time, (sun.x - planetX) / PLANET_ORBIT_RADIUS,
-      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.lowDetail, diameter * ATMOSPHERE_SCALE * ratio);
+      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.lowDetail, diameter * ATMOSPHERE_SCALE * ratio, null,
+      { x: planetLeft + PLANET_RADIUS, y: planetTop + PLANET_RADIUS, extent: PLANET_RADIUS + halo, width, height });
     if (rotatingPlanet || planet.naturalWidth) {
       const padding = rotatingPlanet ? halo : 0;
       context.drawImage(rotatingPlanet ?? planet, planetLeft - padding, planetTop - padding,
@@ -1597,13 +1597,12 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
     const radius = body.radius * scale;
     const rings = ringAxes[body.id];
     const outer = radius * (body.heatRadius ? SUN_GLOW_SCALE : rings ? RING_SCALE : ATMOSPHERE_SCALE);
-    if (x + outer < 0 || y + outer < 0 || x - outer > width || y - outer > height) continue;
+    if (!circleVisible(x, y, outer, width, height)) continue;
     visible = true;
     target.save();
     if (body.heatRadius) {
       renderSun ??= createSunRenderer();
-      if (body.id === "star:nival") target.filter = "hue-rotate(175deg)";
-      renderSun(target, x, y, radius, time, graphics.lowDetail);
+      renderSun(target, x, y, radius, time, graphics.lowDetail, width, height, body.id === "star:nival");
     } else {
       if (!remotePlanetInputs.has(body.id)) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
@@ -1618,7 +1617,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
       const { a, b } = target.getTransform();
       const density = Math.hypot(a, b);
       const image = renderPlanet?.(time, Math.cos(angle), -Math.sin(angle),
-        graphics.lowDetail, outer * 2 * density, planet);
+        graphics.lowDetail, outer * 2 * density, planet, { x, y, extent: outer, width, height });
       if (image) {
         target.drawImage(image, x - outer, y - outer, outer * 2, outer * 2);
       } else {
@@ -1640,19 +1639,19 @@ function drawJumpGates(gates, centerX, centerY, width, height, time) {
     const x = centerX + gate.x - localSprite.x;
     const y = centerY + gate.y - localSprite.y;
     const radius = gate.radius;
-    if (x + radius < 0 || y + radius < 0 || x - radius > width || y - radius > height) continue;
+    if (!circleVisible(x, y, radius, width, height)) continue;
     visible = true;
-    if (gateImages === undefined) {
-      gateImages = null;
-      import("./jump-gate-model.js").then(({ renderJumpGateModels }) => renderJumpGateModels(GATE_TILT, gates))
-        .then((images) => { gateImages = images; }).catch(console.warn);
+    if (renderGate === undefined) {
+      renderGate = null;
+      import("./jump-gate-model.js").then(({ createJumpGateRenderer }) => createJumpGateRenderer(GATE_TILT))
+        .then((render) => { renderGate = render; }).catch(console.warn);
     }
     const exit = gates.find(({ id }) => id === gate.exitId);
     const aperture = JUMP_GATE_APERTURE_RADIUS;
     const roll = Math.atan2(gate.exitY, gate.exitX);
     const side = (localSprite.x - gate.x) * gate.exitX + (localSprite.y - gate.y) * gate.exitY < 0 ? -1 : 1;
-    drawGateDestination(x, y, aperture, roll, exit, side, time);
-    const gateImage = gateImages?.get(gate.id);
+    if (circleVisible(x, y, aperture, width, height)) drawGateDestination(x, y, aperture, roll, exit, side, time);
+    const gateImage = renderGate?.(roll, graphics.lowDetail);
     if (gateImage) {
       context.drawImage(gateImage, x - radius, y - radius, radius * 2, radius * 2);
     } else {
@@ -1667,7 +1666,7 @@ function drawJumpGates(gates, centerX, centerY, width, height, time) {
     context.save();
     context.strokeStyle = "#8deaff";
     context.lineWidth = 1.3;
-    context.shadowBlur = 11;
+    if (!graphics.lowDetail) context.shadowBlur = 11;
     context.shadowColor = "#4bcaff";
     context.beginPath();
     gateEllipse(x, y, aperture - 1, roll, time / 900, time / 900 + 1.1);
@@ -1689,7 +1688,7 @@ function drawGateDestination(x, y, aperture, roll, exit, side, time) {
     view = { canvas, paint: canvas.getContext("2d"), lastFrame: -Infinity };
     portalViews.set(exit.id, view);
   }
-  if (side !== view.side || time - view.lastFrame >= 50) {
+  if (side !== view.side || time - view.lastFrame >= (graphics.lowDetail ? 125 : 50)) {
     updatePortalView(view.paint, exit, side, time);
     view.side = side;
     view.lastFrame = time;
@@ -1742,12 +1741,15 @@ function updatePortalView(context, exit, side, time) {
     context.restore();
   }
   for (const { x: mx, y: my } of missileSprites.values()) {
+    const x = (mx - remoteX) * scale, y = (my - remoteY) * scale;
+    if (x * x + y * y > (aperture + 3) ** 2) continue;
     context.fillStyle = "#ffb278";
-    context.fillRect((mx - remoteX) * scale, (my - remoteY) * scale, 1.7, 1.7);
+    context.fillRect(x, y, 1.7, 1.7);
   }
   for (const shot of laserEffects) {
     const opacity = Math.max(0, 1 - (time - shot.time) / shot.model.lifetime);
-    if (!opacity) continue;
+    if (!opacity || !segmentVisible(aperture + (shot.x - remoteX) * scale, aperture + (shot.y - remoteY) * scale,
+      aperture + (shot.endX - remoteX) * scale, aperture + (shot.endY - remoteY) * scale, 1, size, size)) continue;
     context.globalAlpha = Math.min(1, opacity);
     context.strokeStyle = shot.model.color;
     context.lineWidth = .85;
@@ -1771,7 +1773,7 @@ function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
   const x = centerX + desert.x - localSprite.x;
   const y = centerY + desert.y - localSprite.y;
   const extent = radius * ATMOSPHERE_SCALE;
-  if (x + extent < 0 || y + extent < 0 || x - extent > width || y - extent > height) return false;
+  if (!circleVisible(x, y, extent, width, height)) return false;
   if (renderDesertPlanet === undefined) {
     renderDesertPlanet = null;
     createPlanetRenderer({ desert: true }).then((renderer) => {
@@ -1782,7 +1784,7 @@ function drawDesertPlanet(desert, sun, centerX, centerY, width, height, time) {
   const lightX = (sun.x - desert.x) / DESERT_ORBIT_RADIUS;
   const lightY = (desert.y - sun.y) / DESERT_ORBIT_RADIUS;
   const image = renderDesertPlanet?.(time, lightX, lightY, graphics.lowDetail,
-    2 * extent * context.getTransform().a);
+    2 * extent * context.getTransform().a, null, { x, y, extent, width, height });
   if (image) {
     context.drawImage(image, x - extent, y - extent, extent * 2, extent * 2);
     return true;
@@ -2018,7 +2020,9 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
 }
 
 function drawShips(time, width, height, ratio, stations) {
+  const view = { width, height, particleStep: graphics.particleStep };
   const entries = [];
+  const trailShips = graphics.preset.trails ? [] : null;
   const firingAt = new Map();
   for (const shot of laserEffects) {
     if (time - shot.time < 120) firingAt.set(shot.shooterId, { x: shot.targetX, y: shot.targetY });
@@ -2027,6 +2031,8 @@ function drawShips(time, width, height, ratio, stations) {
     if (!sprite.hp) return;
     const x = width / 2 + (sprite.x - localSprite.x);
     const y = height / 2 + (sprite.y - localSprite.y);
+    if (!sprite.local && !circleVisible(x, y, sprite.repairDroid || trailShips ? 320 : 92, width, height)) return;
+    trailShips?.push(sprite);
     const flight = sprite.repairDroid && advanceRepairDroidFlight(sprite, time);
     let droid;
     if (flight) {
@@ -2056,7 +2062,7 @@ function drawShips(time, width, height, ratio, stations) {
   for (const missile of missileSprites.values()) {
     const x = width / 2 + missile.x - localSprite.x;
     const y = height / 2 + missile.y - localSprite.y;
-    if (x >= -24 && y >= -24 && x <= width + 24 && y <= height + 24) {
+    if (circleVisible(x, y, 36, width, height)) {
       projectiles.push({ x, y, heading: missile.heading });
     }
   }
@@ -2065,20 +2071,22 @@ function drawShips(time, width, height, ratio, stations) {
     const x = width / 2 + rock.x - localSprite.x;
     const y = height / 2 + rock.y - localSprite.y;
     const r = rock.radius * 1.3;
-    if (x >= -r && y >= -r && x <= width + r && y <= height + r) {
+    if ((rock.vx || rock.vy) && circleVisible(x, y, r + 18 + .22 * Math.hypot(rock.vx, rock.vy), width, height)) {
+      drawMeteoriteWake(context, rock, id, x, y, time, view.particleStep);
+    }
+    if (circleVisible(x, y, r, width, height)) {
       const stationary = !rock.vx && !rock.vy;
       const rotation = stationary ? beltAsteroidRotation(id, time) : undefined;
       meteors.push({ id, x, y, radius: rock.radius, rotation });
-      drawMeteoriteWake(context, rock, id, x, y, time);
     }
   }
   const rockBreaking = drawMeteoriteBreakups(context, meteoriteImpacts, meteors, width, height,
-    width / 2 - localSprite.x, height / 2 - localSprite.y, time);
+    width / 2 - localSprite.x, height / 2 - localSprite.y, time, view.particleStep);
   const visibleStations = stations.flatMap((station) => {
     const x = width / 2 + station.x - localSprite.x;
     const y = height / 2 + station.y - localSprite.y;
     const padding = station.radius * 1.5;
-    return x >= -padding && y >= -padding && x <= width + padding && y <= height + padding
+    return circleVisible(x, y, padding, width, height)
       ? [{ ...station, x, y }] : [];
   });
   const aliens = [];
@@ -2104,7 +2112,7 @@ function drawShips(time, width, height, ratio, stations) {
   }
   const simulationTime = time - (serverClockOffset ?? 0) - MOTION_BUFFER_MS;
   drawFrostStrike(context, wildNoctils.get(`npc:noctil:${FROST_HEART}`), simulationTime,
-    width / 2 - localSprite.x, height / 2 - localSprite.y);
+    width / 2 - localSprite.x, height / 2 - localSprite.y, view);
   for (const alien of wildNoctils.values()) {
     if (!alien?.hp) continue;
     const x = width / 2 + alien.x - localSprite.x;
@@ -2135,7 +2143,7 @@ function drawShips(time, width, height, ratio, stations) {
     context.drawImage(image, station.x - w / 2, station.y - h / 2, w, h);
   }
   const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens);
-  if (graphics.preset.trails) engineTrails(context, entries, localSprite, width, height, time);
+  if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time);
   const star = closestSystem(worldTopology().stars, localSprite);
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, modelStations,
     region, aliens, graphics.preset, star, localSprite);
@@ -2178,8 +2186,8 @@ function drawShips(time, width, height, ratio, stations) {
       drawFrozenHull(context, localSprite, width / 2, height / 2, ICE.duration - elapsed, true);
     }
   }
-  const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time);
-  const noctilBurstVisible = drawNoctilBursts(context, noctilBursts, width / 2 - localSprite.x, height / 2 - localSprite.y, time);
+  const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
+  const noctilBurstVisible = drawNoctilBursts(context, noctilBursts, width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
   const lootVisible = drawSpaceLoot(width / 2 - localSprite.x, height / 2 - localSprite.y, width, height, time);
   const lasersVisible = drawLaserShots(context, laserEffects, width / 2 - localSprite.x,
     height / 2 - localSprite.y, time, (shot) => {
@@ -2188,7 +2196,7 @@ function drawShips(time, width, height, ratio, stations) {
       const { muzzle } = laserAim(shooter.heading, shot.slotIndex, shot.modelId,
         shot.targetX - shooter.x, shot.targetY - shooter.y, shooter.model);
       return { x: shooter.x + muzzle.x, y: shooter.y + muzzle.y };
-    });
+    }, view);
 
   let showShield = false;
   for (const { sprite, x, y } of entries) {
@@ -2212,8 +2220,8 @@ function drawShips(time, width, height, ratio, stations) {
       context.fillRect(x - 19, textY + 4, 38 * sprite.hp / sprite.maxHp, 3);
     }
   }
-  const missilesVisible = drawMissiles(context, missileSprites, missileImpacts, width, height,
-    width / 2 - localSprite.x, height / 2 - localSprite.y, time);
+  const missilesVisible = drawMissiles(context, missileSprites, missileImpacts,
+    width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
   return visibleStations.length > 0 || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
     noctilBurstVisible || lootVisible || lasersVisible || missilesVisible ||
     entries.some(({ sprite }) => sprite.model !== "pirate");
@@ -2297,6 +2305,7 @@ function drawSpaceLoot(originX, originY, width, height, time) {
     const y = originY + effect.y;
     const shipX = originX + (ship?.x ?? effect.shipX);
     const shipY = originY + (ship?.y ?? effect.shipY);
+    if (!segmentVisible(x, y, shipX, shipY, 36, width, height)) continue;
     const paint = (ctx, phase) => paintResource(effect.item, ctx, phase);
     drawLootPickup(context, x, y, shipX, shipY, age, time / 950 + effect.x, paint);
     visible = true;
@@ -2304,11 +2313,13 @@ function drawSpaceLoot(originX, originY, width, height, time) {
   return visible;
 }
 
-function drawSlimeCharges(originX, originY, time) {
+function drawSlimeCharges(originX, originY, time, view) {
+  let visible = false;
   if (!slimeCharges.size && !slimeImpacts.length) return false;
   context.save();
   for (const { x, y, heading, age, ice } of slimeCharges.values()) {
-    if (age < 0) continue;
+    if (age < 0 || !circleVisible(x + originX, y + originY, ice ? 48 : 32, view.width, view.height)) continue;
+    visible = true;
     if (ice) {
       drawIceBolt(context, x + originX, y + originY, heading, age);
       continue;
@@ -2358,8 +2369,10 @@ function drawSlimeCharges(originX, originY, time) {
       slimeImpacts.splice(i, 1);
       continue;
     }
+    if (!circleVisible(x + originX, y + originY, 52, view.width, view.height)) continue;
+    visible = true;
     if (slimeImpacts[i].ice) {
-      drawIceBurst(context, x + originX, y + originY, progress);
+      drawIceBurst(context, x + originX, y + originY, progress, view.particleStep);
       continue;
     }
     const spread = 1 - (1 - progress) ** 2;
@@ -2381,7 +2394,7 @@ function drawSlimeCharges(originX, originY, time) {
     context.stroke();
     context.restore();
     context.globalAlpha = (1 - progress) ** 1.4;
-    for (let index = 0; index < 11; index++) {
+    for (let index = 0; index < 11; index += view.particleStep) {
       const angle = heading + (index - 5) * .36;
       const distance = 4 + spread * (7 + (index * 13) % 23);
       const dropX = originX + x + Math.cos(angle) * distance;
@@ -2394,7 +2407,7 @@ function drawSlimeCharges(originX, originY, time) {
     }
   }
   context.restore();
-  return Boolean(slimeCharges.size || slimeImpacts.length);
+  return visible;
 }
 
 function beltAsteroidRotation(id, time) {

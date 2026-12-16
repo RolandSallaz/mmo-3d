@@ -3,9 +3,9 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import gateUrl from "./jump-gate.glb?url";
 
-export async function renderJumpGateModels(tilt, gates) {
+export async function createJumpGateRenderer(tilt) {
   const canvas = document.createElement("canvas");
-  const context = canvas.getContext("webgl2", { alpha: true, antialias: true, preserveDrawingBuffer: true });
+  const context = canvas.getContext("webgl2", { alpha: true, antialias: true });
   if (!context) return null;
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   try {
@@ -20,17 +20,27 @@ export async function renderJumpGateModels(tilt, gates) {
     scene.add(key);
     const camera = new OrthographicCamera(-6.9, 6.9, 6.9, -6.9, .1, 40);
     camera.position.z = 18;
-    return new Map(gates.map(({ id, exitX, exitY }) => {
-      const roll = Math.atan2(exitY, exitX);
+    // Only bake the orientations seen by this camera. Nearby gates typically
+    // share a roll. Bound the snapshots even when travelling across the galaxy.
+    const images = new Map();
+    return (roll, lowDetail) => {
+      const size = lowDetail ? 256 : 512;
+      const key = size + ":" + roll;
+      if (images.has(key)) return images.get(key);
+      if (context.isContextLost()) return null;
+      if (canvas.width !== size) renderer.setSize(size, size, false);
       gate.rotation.set(0, tilt, -roll, "ZYX");
       renderer.render(scene, camera);
       const image = document.createElement("canvas");
-      image.width = image.height = 512;
+      image.width = image.height = size;
       image.getContext("2d").drawImage(canvas, 0, 0);
-      return [id, image];
-    }));
-  } finally {
+      if (images.size >= 8) images.delete(images.keys().next().value);
+      images.set(key, image);
+      return image;
+    };
+  } catch (error) {
     renderer.dispose();
     renderer.forceContextLoss();
+    throw error;
   }
 }

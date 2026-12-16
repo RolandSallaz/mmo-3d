@@ -1,3 +1,4 @@
+import { circleVisible } from "./camera.js";
 export const EXPLOSION_MS = 1550;
 
 const textures = new Map();
@@ -22,12 +23,14 @@ const smoke = [[0, "rgba(69, 60, 68, .58)"], [0.52, "rgba(46, 40, 51, .4)"], [1,
 const fire = [[0, "#fff6d5"], [0.22, "rgba(255, 203, 105, .92)"],
   [0.55, "rgba(235, 84, 22, .61)"], [1, "rgba(184, 41, 6, 0)"]];
 
-export function drawExplosion(context, x, y, age, seed) {
+export function drawExplosion(context, x, y, age, seed, view) {
+  if (!circleVisible(x, y, 148, view.width, view.height)) return false;
+  const step = view.particleStep;
   const progress = age / EXPLOSION_MS;
   if (progress >= 1) return;
   context.save();
   context.globalAlpha = Math.sin(Math.PI * progress ** 0.65) * 0.82;
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 9; i += step) {
     const angle = seed + i * 2.39996;
     const drift = (13 + i * 3.2) * Math.sqrt(progress);
     cloud(context, x + Math.cos(angle) * drift, y + Math.sin(angle) * drift,
@@ -37,7 +40,7 @@ export function drawExplosion(context, x, y, age, seed) {
   context.globalCompositeOperation = "lighter";
   context.globalAlpha = Math.max(0, 1 - age / 160) ** 1.4;
   if (context.globalAlpha > 0) cloud(context, x, y, 48 + age * 0.08, fire);
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 7; i += step) {
     const phase = (age - i * 15) / (260 + i * 21);
     if (phase < 0 || phase >= 1) continue;
     const angle = seed - i * 2.21;
@@ -47,7 +50,7 @@ export function drawExplosion(context, x, y, age, seed) {
       8 + phase * (18 + i % 3 * 4), fire);
   }
 
-  for (let i = 0; i < 23; i++) {
+  for (let i = 0; i < 23; i += step) {
     const angle = seed + i * 2.39996;
     const distance = (42 + i * 23 % 102) * (1 - Math.exp(-progress * 2.5));
     const dx = Math.cos(angle);
@@ -81,4 +84,5 @@ export function drawExplosion(context, x, y, age, seed) {
     }
   }
   context.restore();
+  return true;
 }

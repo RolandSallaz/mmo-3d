@@ -1,3 +1,4 @@
+import { circleVisible } from "./camera.js";
 const IMPACT_DURATION = 1150;
 let dustTexture;
 
@@ -21,14 +22,14 @@ function dust(ctx, x, y, size) {
   ctx.drawImage(dustTexture, x - size, y - size, size * 2, size * 2);
 }
 
-export function drawMeteoriteWake(ctx, rock, id, x, y, time) {
+export function drawMeteoriteWake(ctx, rock, id, x, y, time, step) {
   const speed = Math.hypot(rock.vx, rock.vy);
   if (!speed) return;
   const nx = -rock.vy / speed;
   const ny = rock.vx / speed;
   const tick = Math.floor(time / 22);
   ctx.save();
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 12; i += step) {
     const emitted = tick - i;
     const seed = emitted * 317 + Number(id) * 1723;
     const age = (time - emitted * 22) / 1000;
@@ -49,7 +50,9 @@ export function drawMeteoriteWake(ctx, rock, id, x, y, time) {
   ctx.restore();
 }
 
-export function drawMeteoriteBreakups(ctx, impacts, models, width, height, originX, originY, time) {
+export function drawMeteoriteBreakups(ctx, impacts, models, width, height, originX, originY, time, step) {
+  if (!impacts.length) return false;
+  let visible = false;
   for (let index = impacts.length - 1; index >= 0; index--) {
     if (time - impacts[index].time >= IMPACT_DURATION) impacts.splice(index, 1);
   }
@@ -58,20 +61,21 @@ export function drawMeteoriteBreakups(ctx, impacts, models, width, height, origi
     const age = (time - impact.time) / 1000;
     const x = originX + impact.x;
     const y = originY + impact.y;
-    if (age < 0 || x < -230 || y < -230 || x > width + 230 || y > height + 230) continue;
+    if (age < 0 || !circleVisible(x, y, 230, width, height)) continue;
+    visible = true;
     const seed = Math.floor(impact.x * 11 + impact.y * 3);
     const bearing = Math.atan2(impact.vy, impact.vx);
     const distance = 1 - Math.exp(-age * 1.6);
     const fade = Math.max(0, 1 - age / 1.15);
 
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 14; i += step) {
       const n = noise(seed + i * 31);
       const angle = i * 2.399 + bearing;
       const spread = distance * (16 + 52 * n);
       ctx.globalAlpha = fade ** 1.7 * (.15 + n * .2);
       dust(ctx, x + Math.cos(angle) * spread, y + Math.sin(angle) * spread, 4 + n * 8 + age * 13);
     }
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 16; i += step) {
       const n = noise(seed + 61 + i * 25);
       const angle = bearing + i * 2.399;
       const travel = distance * (24 + n * 105);
@@ -88,16 +92,17 @@ export function drawMeteoriteBreakups(ctx, impacts, models, width, height, origi
       ctx.closePath();
       ctx.fill();
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 4; i += step) {
       const n = noise(seed + i * 41);
       const angle = bearing + i * 1.72;
       const travel = distance * (33 + n * 81);
       const radius = (impact.radius ?? 19) * (.24 + n * .19) * Math.min(1, fade * 3.2);
       if (radius < .4) continue;
+      const px = x + Math.cos(angle) * travel + impact.vx * age * .065;
+      const py = y + Math.sin(angle) * travel + impact.vy * age * .065;
+      if (!circleVisible(px, py, radius * 1.6, width, height)) continue;
       models.push({
-        id: i,
-        x: x + Math.cos(angle) * travel + impact.vx * age * .065,
-        y: y + Math.sin(angle) * travel + impact.vy * age * .065,
+        id: i, x: px, y: py,
         radius,
         rotation: [angle + age * (3.2 + n), age * (4.5 + n) - i, -angle + age * 2.7],
         stretch: [.72 + n * .33, .58 + n * .24, 1.16 - n * .21],
@@ -105,5 +110,5 @@ export function drawMeteoriteBreakups(ctx, impacts, models, width, height, origi
     }
   }
   ctx.restore();
-  return impacts.length > 0;
+  return visible;
 }

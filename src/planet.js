@@ -1,3 +1,4 @@
+import { textureBounds } from "./camera.js";
 import { bindNoiseTexture } from "./noise-texture.js";
 import surfaceUrl from "./planet-surface.webp";
 
@@ -235,7 +236,7 @@ export async function createPlanetRenderer({ desert = false } = {}) {
   const weather = gl.getUniformLocation(program, "weather");
   const frames = new Map();
   // All remote planets share this GL context, but retain independent snapshots.
-  return (time, lightX, lightY, lowDetail = false, pixels = 384, planet = null) => {
+  return (time, lightX, lightY, lowDetail = false, pixels = 384, planet = null, view) => {
     if (gl.isContextLost()) return null;
     // Size the texture to the apparent diameter, including portal previews.
     const maxSize = planet?.rings ? (lowDetail ? 384 : 768) : (lowDetail ? 256 : 640);
@@ -252,7 +253,12 @@ export async function createPlanetRenderer({ desert = false } = {}) {
     }
     // The surface moves slowly. Keep orbital translation at display rate.
     const interval = lowDetail ? 125 : size <= 320 ? 83 : 55;
-    if (time - frame.last < interval - 1) return cached;
+    if (time - frame.last < interval - 1) {
+      const needed = textureBounds(size, view);
+      const crop = frame.crop;
+      if (needed.left >= crop.left && needed.top >= crop.top &&
+          needed.right <= crop.right && needed.bottom <= crop.bottom) return cached;
+    }
     if (canvas.width !== size) {
       canvas.width = canvas.height = size;
       gl.viewport(0, 0, size, size);
@@ -267,7 +273,16 @@ export async function createPlanetRenderer({ desert = false } = {}) {
     gl.uniform1f(variation, planet ? 1 + (planet.seed >>> 0) % 137 / 10 : 0);
     if (planet) gl.uniform3fv(tint, planet.tint);
     gl.uniform2f(sunDirection, lightX, lightY);
+    // Skip fragment shading outside the camera. GL's scissor starts at the bottom.
+    const crop = frame.crop = textureBounds(size, view, Math.ceil(size * .08));
+    const clipped = crop.left || crop.top || crop.right < size || crop.bottom < size;
+    if (clipped) {
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(crop.left, size - crop.bottom, crop.right - crop.left, crop.bottom - crop.top);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (clipped) gl.disable(gl.SCISSOR_TEST);
     frame.paint.globalCompositeOperation = "copy";
     frame.paint.drawImage(canvas, 0, 0);
     frame.last = time;

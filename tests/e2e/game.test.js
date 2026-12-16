@@ -914,3 +914,31 @@ test("reconnect screen restores a dropped connection and allows login after an e
     assert.equal(await page.isVisible("#reconnect"), false);
   });
 });
+
+test("camera reveals cropped planet pixels immediately and reuses gate renders", { timeout: 45000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(game.baseURL);
+    const result = await page.evaluate(async () => {
+      const { createPlanetRenderer } = await import("/src/planet.js");
+      const { createJumpGateRenderer } = await import("/src/jump-gate-model.js");
+      const planet = await createPlanetRenderer({ desert: true });
+      const view = { x: 64, y: -32, extent: 64, width: 128, height: 128 };
+      const image = planet(1000, 1, 0, true, 128, null, view);
+      const ctx = image.getContext("2d");
+      const alpha = y => ctx.getImageData(64, y, 1, 1).data[3];
+      const bottomOnly = [alpha(32), alpha(100)];
+      planet(1001, 1, 0, true, 128, null, { ...view, y: 64 });
+      const restored = alpha(32);
+      const render = await createJumpGateRenderer(Math.PI / 3);
+      const first = render(.5, true);
+      const pixels = first.getContext("2d").getImageData(0, 0, first.width, first.height).data;
+      return { bottomOnly, restored, reused: first === render(.5, true),
+        nonempty: pixels.some((value, i) => i % 4 === 3 && value > 0),
+        resolutions: [first.width, render(.5, false).width] };
+    });
+    assert.deepEqual(result, { bottomOnly: [0, 255], restored: 255, reused: true, nonempty: true, resolutions: [256, 512] });
+  } finally {
+    await page.close();
+  }
+});

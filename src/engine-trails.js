@@ -1,3 +1,4 @@
+import { segmentVisible } from "./camera.js";
 import { engineModel } from "../shared/equipment.js";
 import { PATROL_HULL, PATROL_NOZZLE, PIRATE_NOZZLE, SHIP_HULL_Y, projectShipPoint, shipYaw } from "../shared/ship-geometry.js";
 
@@ -10,7 +11,7 @@ function createTrail() {
   return { points: Array.from({ length: CAPACITY }, () => ({})), head: 0, count: 0, last: -Infinity };
 }
 
-function drawTrail(ctx, trail, time, x, y, originX, originY, color, thrust) {
+function drawTrail(ctx, trail, time, x, y, originX, originY, color, thrust, width, height) {
   const { points, head } = trail;
   const previous = points[head];
   if (time - trail.last > LIFETIME || Math.abs(previous.x - x) > 160 || Math.abs(previous.y - y) > 160) {
@@ -29,7 +30,7 @@ function drawTrail(ctx, trail, time, x, y, originX, originY, color, thrust) {
     const point = points[(trail.head + CAPACITY - i) % CAPACITY];
     const power = 1 - (time - point.time) / LIFETIME;
     if (power <= 0) break;
-    if (i || thrust) {
+    if ((i || thrust) && segmentVisible(originX + x, originY + y, originX + point.x, originY + point.y, 5, width, height)) {
       ctx.beginPath();
       ctx.moveTo(originX + x, originY + y);
       ctx.lineTo(originX + point.x, originY + point.y);
@@ -51,7 +52,7 @@ export function createEngineTrails() {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     ctx.lineCap = "round";
-    for (const { sprite } of entries) {
+    for (const sprite of entries) {
       const thrust = time < sprite.thrustUntil;
       let pair = trails.get(sprite);
       if (!thrust && (!pair || time - pair[0].last > LIFETIME)) continue;
@@ -68,7 +69,7 @@ export function createEngineTrails() {
           nozzle?.y ?? (SHIP_HULL_Y + (capsule ? 0 : .06)), (nozzle?.z ?? (capsule ? 1.3 : 1.75)) + .65, yaw);
         const engine = i && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
         drawTrail(ctx, pair[i], time, sprite.x + offset.x, sprite.y + offset.y,
-          width / 2 - observer.x, height / 2 - observer.y, pirate ? "#ff902c" : engineModel(engine).exhaust[0], thrust);
+          width / 2 - observer.x, height / 2 - observer.y, pirate ? "#ff902c" : engineModel(engine).exhaust[0], thrust, width, height);
       }
     }
     ctx.restore();

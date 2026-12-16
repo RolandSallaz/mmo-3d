@@ -1,3 +1,4 @@
+import { circleVisible, segmentVisible } from "./camera.js";
 import { LASER_MODELS } from "../shared/equipment.js";
 
 import { drawExplosion, EXPLOSION_MS } from "./explosion-effect.js";
@@ -9,7 +10,9 @@ export function receiveLaserShots(effects, shots, time) {
   }
 }
 
-export function drawLaserShots(context, effects, originX, originY, time, getMuzzle) {
+export function drawLaserShots(context, effects, originX, originY, time, getMuzzle, view) {
+  let visible = false;
+  const { width, height, particleStep } = view;
   for (let index = effects.length - 1; index >= 0; index--) {
     const shot = effects[index];
     const age = Math.max(0, time - shot.time);
@@ -20,17 +23,19 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
     }
 
     if (shot.explosion) {
-      drawExplosion(context, originX + shot.explosion.x, originY + shot.explosion.y, age, shot.time / 1000);
+      if (drawExplosion(context, originX + shot.explosion.x, originY + shot.explosion.y, age, shot.time / 1000, view)) visible = true;
     }
     const progress = age / shot.model.lifetime;
     if (progress >= 1) continue;
 
-    const opacity = (1 - progress) ** 1.35;
     const muzzle = getMuzzle(shot);
     const startX = originX + muzzle.x;
     const startY = originY + muzzle.y;
     const x = originX + shot.endX;
     const y = originY + shot.endY;
+    if (!segmentVisible(startX, startY, x, y, 24, width, height)) continue;
+    visible = true;
+    const opacity = (1 - progress) ** 1.35;
     context.save();
     context.globalCompositeOperation = "lighter";
     context.lineCap = "round";
@@ -50,11 +55,11 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
     context.stroke();
 
     const flash = 1 - age / 75;
-    if (flash > 0) {
+    if (flash > 0 && circleVisible(startX, startY, 24, width, height)) {
       context.globalAlpha = flash;
       context.fillStyle = shot.model.color;
       context.shadowColor = shot.model.color;
-      context.shadowBlur = 9;
+      if (particleStep === 1) context.shadowBlur = 9;
       context.beginPath();
       context.arc(startX, startY, 2 + 2 * flash, 0, Math.PI * 2);
       context.fill();
@@ -62,7 +67,7 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
       context.globalAlpha = opacity;
     }
 
-    if (shot.hit && !shot.explosion) {
+    if (shot.hit && !shot.explosion && circleVisible(x, y, 23, width, height)) {
       const radius = 18 * progress + 3;
       context.beginPath();
       context.arc(x, y, radius, 0, Math.PI * 2);
@@ -71,7 +76,7 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
       context.stroke();
 
       context.beginPath();
-      for (let spark = 0; spark < 5; spark++) {
+      for (let spark = 0; spark < 5; spark += particleStep) {
         const angle = spark * 2.4 + shot.time / 1000;
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
@@ -82,5 +87,5 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
     }
     context.restore();
   }
-  return effects.length > 0;
+  return visible;
 }

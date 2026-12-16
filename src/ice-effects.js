@@ -1,3 +1,4 @@
+import { circleVisible } from "./camera.js";
 import { ICE, FROST, frostZones } from "../shared/cryonite.js";
 
 const TAU = Math.PI * 2;
@@ -47,14 +48,14 @@ export function drawIceBolt(ctx, x, y, heading, age) {
   ctx.restore();
 }
 
-export function drawIceBurst(ctx, x, y, progress) {
+export function drawIceBurst(ctx, x, y, progress, step = 1) {
   ctx.save();
   ctx.translate(x, y);
   ctx.globalAlpha = 1 - progress;
   halo(ctx, 42, "#adfaff");
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 18; i += step) {
     ctx.save();
-    ctx.rotate(i * 2.4);
+    ctx.rotate(i * (step === 1 ? 2.4 : TAU / 18));
     ctx.translate((18 + i % 5 * 6) * (1 - (1 - progress) ** 3), 0);
     ctx.rotate(progress * (i % 2 ? 3 : -3));
     shard(ctx, 3 + i % 4, 1.4);
@@ -122,15 +123,16 @@ export function drawFrozenHull(ctx, sprite, x, y, remaining, demo = false) {
   ctx.restore();
 }
 
-export function drawFrostStrike(ctx, boss, now, offsetX, offsetY) {
+export function drawFrostStrike(ctx, boss, now, offsetX, offsetY, view) {
   if (!boss?.strikeAt) return;
   const left = boss.strikeAt - now;
   if (left < -480 || left > FROST.warningMs) return;
   const r = FROST.blastRadius;
   for (const zone of frostZones(boss)) {
     const x = zone.x + offsetX, y = zone.y + offsetY;
+    if (!circleVisible(x, y, left > 0 ? Math.hypot(r + 32, 64) : 52, view.width, view.height)) continue;
     if (left <= 0) {
-      drawIceBurst(ctx, x, y, -left / 480);
+      drawIceBurst(ctx, x, y, -left / 480, view.particleStep);
       continue;
     }
     ctx.save();

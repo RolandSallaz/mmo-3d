@@ -1,4 +1,22 @@
+// Small stars reuse the same radial profile at different positions and sizes.
+const glows = new Map();
 export function glow(c, x, y, radius, color, alpha) {
+  if (radius <= 24) {
+    let tile = glows.get(color);
+    if (!tile) {
+      tile = document.createElement("canvas");
+      tile.width = tile.height = 64;
+      paintGlow(tile.getContext("2d"), 32, 32, 32, color, 1);
+      glows.set(color, tile);
+    }
+    c.globalAlpha = alpha;
+    c.drawImage(tile, x - radius, y - radius, radius * 2, radius * 2);
+    return;
+  }
+  paintGlow(c, x, y, radius, color, alpha);
+}
+
+function paintGlow(c, x, y, radius, color, alpha) {
   const gradient = c.createRadialGradient(x, y, 0, x, y, radius);
   gradient.addColorStop(0, color);
   gradient.addColorStop(.24, color + "65");

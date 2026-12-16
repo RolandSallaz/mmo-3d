@@ -1,3 +1,4 @@
+import { circleVisible } from "./camera.js";
 const DURATION = 1100;
 const TAU = Math.PI * 2;
 
@@ -12,7 +13,8 @@ export function createNoctilBurst({ x, y, radius }, time) {
   return { x, y, radius, time, fragments };
 }
 
-export function drawNoctilBursts(context, bursts, originX, originY, time) {
+export function drawNoctilBursts(context, bursts, originX, originY, time, view) {
+  let visible = false;
   for (let i = bursts.length - 1; i >= 0; i--) {
     const { x, y, radius, time: start, fragments } = bursts[i];
     const age = Math.max(0, time - start);
@@ -22,6 +24,8 @@ export function drawNoctilBursts(context, bursts, originX, originY, time) {
       continue;
     }
 
+    if (!circleVisible(originX + x, originY + y, radius * 3.6 + 9, view.width, view.height)) continue;
+    visible = true;
     context.save();
     context.translate(originX + x, originY + y);
     const expansion = 1 - (1 - progress) ** 3;
@@ -34,7 +38,9 @@ export function drawNoctilBursts(context, bursts, originX, originY, time) {
     context.fillStyle = glow;
     context.fillRect(-glowRadius, -glowRadius, glowRadius * 2, glowRadius * 2);
 
-    for (const { angle, reach, size, spin, shell } of fragments) {
+    const count = view.particleStep === 3 ? 10 : Math.ceil(fragments.length / view.particleStep);
+    for (let j = 0; j < count; j++) {
+      const { angle, reach, size, spin, shell } = fragments[Math.floor(j * fragments.length / count)];
       const travel = shell ? progress * .55 + expansion * .45 : expansion;
       const distance = radius * .15 + reach * travel;
       context.save();
@@ -63,5 +69,5 @@ export function drawNoctilBursts(context, bursts, originX, originY, time) {
     }
     context.restore();
   }
-  return bursts.length > 0;
+  return visible;
 }
