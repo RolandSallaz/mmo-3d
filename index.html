@@ -617,6 +617,21 @@
         <p id="chat-status" role="status"></p>
       </aside>
     </main>
+    <dialog id="reconnect" aria-labelledby="reconnect-title" aria-describedby="reconnect-detail">
+      <svg width="52" height="52" viewBox="0 0 52 52" fill="none" aria-hidden="true">
+        <circle cx="26" cy="26" r="9" fill="currentColor"/>
+        <circle cx="26" cy="26" r="20" stroke="currentColor" stroke-opacity=".28" stroke-width="2"/>
+        <path d="M6 26a20 20 0 0 1 20-20" stroke="currentColor" stroke-width="2"/>
+        <circle cx="26" cy="6" r="3" fill="currentColor"/>
+      </svg>
+      <h2 id="reconnect-title"></h2>
+      <p id="reconnect-detail" aria-live="polite"></p>
+      <output></output>
+      <footer hidden>
+        <button type="button">Повторить</button>
+        <button type="button">Ко входу</button>
+      </footer>
+    </dialog>
     <section id="landscape-prompt" aria-labelledby="landscape-title" hidden>
       <div class="landscape-card">
         <span class="landscape-device" aria-hidden="true"></span>

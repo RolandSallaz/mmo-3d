@@ -869,3 +869,48 @@ test("the shipyard builds Vega and offers three specializations", { timeout: 600
     await page.locator(".hangar-fleet").getByText("Вега М‑3", { exact: true }).waitFor();
   });
 });
+
+test("reconnect screen restores a dropped connection and allows login after an expired session", { timeout: 65000 }, async () => {
+  await inBrowser("reconnect", { nickname: "Связист" }, async page => {
+    await page.waitForSelector("#dock-launch");
+    await page.addInitScript(() => {
+      const NativeSocket = window.WebSocket;
+      window.WebSocket = class extends NativeSocket {
+        constructor(...args) {
+          super(...args);
+          window.gameSocket = this;
+        }
+      };
+    });
+    await page.reload();
+    await page.waitForSelector("#dock-launch");
+    await page.evaluate(() => {
+      const dialog = document.querySelector("#reconnect");
+      new MutationObserver(() => {
+        if (dialog.open) window.sawReconnect = true;
+      }).observe(dialog, { attributes:true, attributeFilter:["open"] });
+      window.gameSocket.close();
+    });
+    await page.waitForFunction(() => window.sawReconnect && !document.querySelector("#reconnect").open);
+    await page.waitForSelector("#dock-launch");
+    const reconnectURL = "**/matchmake/reconnect/**";
+    await page.route(reconnectURL, route => route.abort());
+    await page.reload();
+    const retry = page.getByRole("button", { name:"Повторить", exact:true });
+    await retry.waitFor();
+    await page.screenshot({path:"test-results/reconnect-failed.png"});
+    await page.unroute(reconnectURL);
+    await retry.click();
+    await page.waitForSelector("#dock-launch");
+    assert.equal(await page.isVisible("#reconnect"), false);
+    await page.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("mmo-session:"));
+      sessionStorage.setItem(key, "invalid:expired");
+    });
+    await page.reload();
+    await page.getByRole("button", { name:"Повторить", exact:true }).waitFor();
+    await page.getByRole("button", { name:"Ко входу" }).click();
+    await page.waitForSelector("#nickname");
+    assert.equal(await page.isVisible("#reconnect"), false);
+  });
+});

@@ -6,6 +6,7 @@ import { drawOutpost, setupOutposts } from "./outposts.js";
 import { FACTIONS, sameFaction, rivalFaction } from "../shared/factions.js";
 import { bindNetwork } from "./port-network.js";
 import { joinAccount, showAccount, accountError } from "./accounts.js";
+import { showReconnect, hideReconnect, reconnectFailed } from "./reconnect.js";
 import { monitorConnection } from "./network-stats.js";
 import { paintResource } from "./resource-sprites.js";
 import { drawAnomalySignal } from "./anomaly-effect.js";
@@ -2473,7 +2474,17 @@ menu.addEventListener("submit", async (event) => {
   await connect(nickname);
 });
 
+function offerReconnect(nickname, token) {
+  reconnectFailed(() => connect(nickname, token), () => {
+    sessionStorage.removeItem(sessionKey);
+    sessionStorage.removeItem(pilotKey);
+    hideReconnect();
+    nicknameInput.focus();
+  });
+}
+
 async function connect(nickname, reconnectionToken) {
+  if (reconnectionToken) showReconnect();
   const restoring = Boolean(reconnectionToken || nickname === sessionStorage.getItem(pilotKey));
   button.disabled = true;
   nicknameInput.disabled = true;
@@ -2481,6 +2492,7 @@ async function connect(nickname, reconnectionToken) {
 
   try {
     if (!await prepareWorldRenderers()) {
+      hideReconnect();
       status.textContent = "Для игры нужен WebGL 2.0. Включите аппаратное ускорение браузера и попробуйте снова.";
       nicknameInput.disabled = false;
       button.disabled = false;
@@ -2492,9 +2504,13 @@ async function connect(nickname, reconnectionToken) {
     if (nickname) sessionStorage.setItem(pilotKey, nickname);
     const saveToken = () => sessionStorage.setItem(sessionKey, room.reconnectionToken);
     saveToken();
-    room.onReconnect(saveToken);
+    room.reconnection.minUptime = 0;
     room.onReconnect(() => {
-      if (activeRoom === room) market.tradeResult("");
+      if (activeRoom !== room) return;
+      // Colyseus updates its token just after dispatching onReconnect.
+      queueMicrotask(saveToken);
+      market.tradeResult("");
+      hideReconnect();
     });
     room.onMessage("market:result", ({ error }) => {
       if (activeRoom === room) market.tradeResult(error);
@@ -2636,6 +2652,8 @@ async function connect(nickname, reconnectionToken) {
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
     room.onDrop(() => {
+      if (activeRoom !== room) return;
+      showReconnect(room.reconnection);
       pirateCall.reset();
       outposts.reset();
       gameAudio.setInGame(false);
@@ -2646,6 +2664,7 @@ async function connect(nickname, reconnectionToken) {
       selectionId = undefined;
     });
     activeRoom = room;
+    hideReconnect();
     showAccount(room);
     monitorConnection(room);
     bindNetwork(room);
@@ -2802,8 +2821,12 @@ async function connect(nickname, reconnectionToken) {
       missileSprites.clear();
       meteoriteSprites.clear();
       meteoriteImpacts.length = 0;
-      sessionStorage.removeItem(sessionKey);
-      sessionStorage.removeItem(pilotKey);
+      const interrupted = code === CloseCode.FAILED_TO_RECONNECT || room.reconnection.isReconnecting;
+      if (!interrupted) {
+        hideReconnect();
+        sessionStorage.removeItem(sessionKey);
+        sessionStorage.removeItem(pilotKey);
+      }
       status.textContent = code === CloseCode.WITH_ERROR && reason?.includes("not registered")
         ? "Клиент и сервер используют разные версии игры."
         : "Соединение закрыто.";
@@ -2850,9 +2873,10 @@ async function connect(nickname, reconnectionToken) {
       menu.hidden = false;
       nicknameInput.disabled = false;
       button.disabled = false;
+      if (interrupted) offerReconnect(nickname, room.reconnectionToken);
     });
   } catch (error) {
-    if (restoring) sessionStorage.removeItem(sessionKey);
+    if (reconnectionToken) offerReconnect(nickname, reconnectionToken);
     const message = accountError(error);
     if (message !== undefined) status.textContent = message;
     else {
