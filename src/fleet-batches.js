@@ -1,0 +1,74 @@
+import { DynamicDrawUsage, InstancedMesh } from "three";
+
+// The camera already culled the ships. Group rigid parts and additive jets by
+// shared geometry and material, after Three has updated their world matrices.
+export function createFleetBatches(scene) {
+  const byGeometry = new Map();
+  const active = [];
+  function collect(part) {
+    if (!part.isMesh || part.children.length || part.isSkinnedMesh || part.isInstancedMesh ||
+        part.morphTargetInfluences || Array.isArray(part.material)) return;
+    const { material } = part;
+    if (!material.userData.fleetJet && (!material.isMeshStandardMaterial || material.transparent)) return;
+    if (part.matrixWorld.determinant() <= 0) return;
+    let materials = byGeometry.get(part.geometry);
+    if (!materials) {
+      materials = new Map();
+      byGeometry.set(part.geometry, materials);
+    }
+    let batch = materials.get(part.material);
+    if (!batch) {
+      batch = { parts: [], mesh: null };
+      materials.set(part.material, batch);
+    }
+    if (!batch.parts.length) active.push(batch);
+    batch.parts.push(part);
+  }
+
+  function prepare(instances) {
+    let visible = 0;
+    for (const instance of instances) {
+      if (!instance.local && instance.group.visible) visible++;
+    }
+    if (visible < 3) return;
+    for (const instance of instances) {
+      if (!instance.local && instance.group.visible) instance.group.traverseVisible(collect);
+    }
+    for (const batch of active) {
+      const parts = batch.parts;
+      if (parts.length < 2) continue;
+      if (!batch.mesh || batch.mesh.instanceMatrix.count < parts.length) {
+        if (batch.mesh) {
+          scene.remove(batch.mesh);
+          batch.mesh.dispose();
+        }
+        const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, parts.length)));
+        const mesh = new InstancedMesh(parts[0].geometry, parts[0].material, capacity);
+        mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+        mesh.frustumCulled = false;
+        scene.add(mesh);
+        batch.mesh = mesh;
+      }
+      const mesh = batch.mesh;
+      mesh.count = parts.length;
+      mesh.visible = true;
+      for (let i = 0; i < parts.length; i++) {
+        mesh.setMatrixAt(i, parts[i].matrixWorld);
+        parts[i].visible = false;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  // Keep the original hierarchy available for raycasts, equipment changes
+  // and the next frame, including when a render throws.
+  function restore() {
+    for (const batch of active) {
+      if (batch.mesh) batch.mesh.visible = false;
+      for (const part of batch.parts) part.visible = true;
+      batch.parts.length = 0;
+    }
+    active.length = 0;
+  }
+  return { prepare, restore };
+}

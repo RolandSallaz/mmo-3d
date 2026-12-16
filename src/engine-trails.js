@@ -11,7 +11,7 @@ function createTrail() {
   return { points: Array.from({ length: CAPACITY }, () => ({})), head: 0, count: 0, last: -Infinity };
 }
 
-function drawTrail(ctx, trail, time, x, y, originX, originY, color, thrust, width, height) {
+function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width, height) {
   const { points, head } = trail;
   const previous = points[head];
   if (time - trail.last > LIFETIME || Math.abs(previous.x - x) > 160 || Math.abs(previous.y - y) > 160) {
@@ -25,21 +25,20 @@ function drawTrail(ctx, trail, time, x, y, originX, originY, color, thrust, widt
     point.time = trail.last = time;
     trail.count = Math.min(CAPACITY, trail.count + 1);
   }
-  ctx.strokeStyle = color;
   for (let i = 0; i < trail.count; i++) {
     const point = points[(trail.head + CAPACITY - i) % CAPACITY];
     const power = 1 - (time - point.time) / LIFETIME;
     if (power <= 0) break;
     if ((i || thrust) && segmentVisible(originX + x, originY + y, originX + point.x, originY + point.y, 5, width, height)) {
-      ctx.beginPath();
-      ctx.moveTo(originX + x, originY + y);
-      ctx.lineTo(originX + point.x, originY + point.y);
-      ctx.globalAlpha = power * .13;
-      ctx.lineWidth = 9 * power;
-      ctx.stroke();
-      ctx.globalAlpha = power * power * .58;
-      ctx.lineWidth = 3 * power;
-      ctx.stroke();
+      // Ships normally sample at exactly the same frame time. One shared
+      // path per age and color preserves the original width and fade.
+      let path = paths.get(point.time);
+      if (!path) {
+        path = new Path2D();
+        paths.set(point.time, path);
+      }
+      path.moveTo(originX + x, originY + y);
+      path.lineTo(originX + point.x, originY + point.y);
     }
     x = point.x;
     y = point.y;
@@ -48,16 +47,19 @@ function drawTrail(ctx, trail, time, x, y, originX, originY, color, thrust, widt
 
 export function createEngineTrails() {
   const trails = new WeakMap();
+  const groups = new Map();
   return (ctx, entries, observer, width, height, time) => {
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    ctx.lineCap = "round";
+    for (const paths of groups.values()) paths.clear();
     for (const sprite of entries) {
       const thrust = time < sprite.thrustUntil;
       let pair = trails.get(sprite);
-      if (!thrust && (!pair || time - pair[0].last > LIFETIME)) continue;
+      if (pair && pair.model !== sprite.model) {
+        trails.delete(sprite);
+        pair = undefined;
+      }
+      if (!thrust && (!pair || time - pair.jets[0].last > LIFETIME)) continue;
       if (!pair) {
-        pair = [createTrail(), createTrail()];
+        pair = { model: sprite.model, jets: [createTrail(), createTrail()] };
         trails.set(sprite, pair);
       }
       const capsule = sprite.model === "capsule";
@@ -68,8 +70,26 @@ export function createEngineTrails() {
         const offset = projectShipPoint(capsule ? 0 : (nozzle?.x ?? .69) * (i ? 1 : -1),
           nozzle?.y ?? (SHIP_HULL_Y + (capsule ? 0 : .06)), (nozzle?.z ?? (capsule ? 1.3 : 1.75)) + .65, yaw);
         const engine = i && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
-        drawTrail(ctx, pair[i], time, sprite.x + offset.x, sprite.y + offset.y,
-          width / 2 - observer.x, height / 2 - observer.y, pirate ? "#ff902c" : engineModel(engine).exhaust[0], thrust, width, height);
+        const color = pirate ? "#ff902c" : engineModel(engine).exhaust[0];
+        if (!groups.has(color)) groups.set(color, new Map());
+        collectTrail(groups.get(color), pair.jets[i], time, sprite.x + offset.x, sprite.y + offset.y,
+          width / 2 - observer.x, height / 2 - observer.y, thrust, width, height);
+      }
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    for (const [color, paths] of groups) {
+      if (!paths.size) continue;
+      ctx.strokeStyle = color;
+      for (const [when, path] of paths) {
+        const power = 1 - (time - when) / LIFETIME;
+        ctx.globalAlpha = power * .13;
+        ctx.lineWidth = 9 * power;
+        ctx.stroke(path);
+        ctx.globalAlpha = power * power * .58;
+        ctx.lineWidth = 3 * power;
+        ctx.stroke(path);
       }
     }
     ctx.restore();

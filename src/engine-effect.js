@@ -25,8 +25,11 @@ export function createEngineEffects() {
         varying float rim;
         void main() {
           flame = uv;
-          rim = abs(dot(normalize(normalMatrix * normal), vec3(0., 0., 1.)));
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+          vec3 objectNormal = normal;
+          vec3 transformed = position;
+          #include <defaultnormal_vertex>
+          #include <project_vertex>
+          rim = abs(normalize(transformedNormal).z);
         }
       `,
       fragmentShader: `
@@ -44,6 +47,8 @@ export function createEngineEffects() {
         }
       `,
     });
+    // Additive plumes do not require depth sorting and can share a draw.
+    material.userData.fleetJet = true;
     materials.set(model, material);
     return material;
   }

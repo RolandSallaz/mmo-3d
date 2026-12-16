@@ -64,3 +64,45 @@ test("the pilot stays visible through overlaps, loading and zoom changes", { tim
   assert.deepEqual(result.frames, Array(11).fill(true));
   assert.equal(result.afterDeath, false);
 });
+
+test("the fleet renders intact through grouping, dispersal and regrouping", { timeout: 60_000 }, async t => {
+  const web = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  t.after(() => web.close());
+  await web.listen();
+  const browser = await chromium.launch({
+    channel: process.env.E2E_BROWSER_CHANNEL || undefined,
+    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  await page.route("**/test-fleet", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto(web.resolvedUrls.local[0] + "test-fleet");
+  const frames = await page.evaluate(async () => {
+    const { createShipRenderer } = await import("/src/ship-model.js");
+    const render = await createShipRenderer(64, { includeWorldModels: true });
+    const ships = Array.from({ length: 5 }, (_, i) => ({
+      x: 48 + 96*i, y: 48,
+      sprite: { local: !i, model: "capsule", hp: 20, heading: i*.8, thrustUntil: 5000 },
+    }));
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    ctx.canvas.width = 480;
+    ctx.canvas.height = 96;
+    const result = [];
+    for (const count of [5, 2, 1, 5]) {
+      const image = render(ships.slice(0, count), 480, 96, 1, 1000 + result.length * 50);
+      ctx.clearRect(0, 0, 480, 96);
+      ctx.drawImage(image, 0, 0);
+      const gl = image.getContext("webgl2");
+      const hulls = ships.map(ship => ctx.getImageData(ship.x - 5, ship.y - 5, 10, 10).data
+        .some((v, i) => i % 4 === 3 && v > 100));
+      result.push({ pilot: render.hasLocalHull, hulls, error: gl.getError() });
+    }
+    return result;
+  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(frames, [5, 2, 1, 5].map(count => ({
+    pilot: true, error: 0, hulls: Array.from({ length: 5 }, (_, i) => i < count),
+  })));
+});

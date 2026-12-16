@@ -1,6 +1,7 @@
 import frostHeartUrl from "../assets/frost-heart.glb?url";
 import cryoniteUrl from "../assets/cryonite.glb?url";
 import { createVegaModel } from "./vega-model.js";
+import { createFleetBatches } from "./fleet-batches.js";
 import { batchParts } from "./batch-parts.js";
 import {
   AnimationMixer, PointLight, Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
@@ -259,6 +260,8 @@ export async function createShipRenderer(spriteSize, {
   let droidEffects;
   const updateMissiles = createMissileModels(scene, units);
   const instances = [];
+  const fleet = includeWorldModels && createFleetBatches(scene);
+  if (fleet) scene.onBeforeRender = () => fleet.prepare(instances);
   let previousWidth = 0;
   let previousHeight = 0;
   let previousLeft = 0;
@@ -479,7 +482,7 @@ export async function createShipRenderer(spriteSize, {
       const jets = engineEffects.create();
       attitude.add(hull, jets, ...mounts);
       group.add(attitude);
-      scene.add(group);
+      group.visible = false;
       instances.push({ group, attitude, hull, jets, mounts, idleBlend: 0, poseTime: undefined, mounted: WEAPON_MOUNTS.map(() => ""), source: null });
       dirty = true;
     }
@@ -494,12 +497,16 @@ export async function createShipRenderer(spriteSize, {
       const source = entry && shipSource(entry.sprite, shipLevel);
       if (group.visible !== Boolean(source)) {
         group.visible = Boolean(source);
+        // Keep pooled hulls for reuse without updating offscreen matrices.
+        if (source) scene.add(group);
+        else group.removeFromParent();
         dirty = true;
       }
       const showDroid = source && droidSource && entry.droid;
       if (!showDroid && droidEffects?.hide(instance.droid)) dirty = true;
       if (!source) continue;
-      const offset = entry.sprite.local ? pilotOffset : undefined;
+      instance.local = entry.sprite.local;
+      const offset = instance.local ? pilotOffset : undefined;
       if (offset) draw.hasLocalHull = true;
       if (engineEffects.update(jets, entry.sprite, time, animate || instance.source !== source)) dirty = true;
       if (animate) {
@@ -644,8 +651,12 @@ export async function createShipRenderer(spriteSize, {
     }
 
     if (dirty) {
-      renderer.render(scene, camera);
-      dirty = false;
+      try {
+        renderer.render(scene, camera);
+        dirty = false;
+      } finally {
+        if (fleet) fleet.restore();
+      }
     }
     return canvas;
   };
