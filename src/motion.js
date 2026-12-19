@@ -21,6 +21,15 @@ export function sampleMotion(sprite, state, time, reset = false) {
   } else if (time === last.time) {
     slot = (head + length - 1) % CAPACITY;
   } else {
+    // Retain both edges of a stationary interval, including its last
+    // timestamp so interpolation cannot start the next movement early.
+    if (length >= 2 && last.x === state.x && last.y === state.y && last.heading === state.heading) {
+      const previous = samples[(head + length - 2) % CAPACITY];
+      if (previous.x === last.x && previous.y === last.y && previous.heading === last.heading) {
+        last.time = time;
+        return;
+      }
+    }
     slot = (head + length) % CAPACITY;
     if (length === CAPACITY) history.head = (head + 1) % CAPACITY;
     else history.length++;
@@ -46,12 +55,12 @@ export function interpolateMotion(sprite, time) {
   const t = to.time > from.time ? Math.max(0, Math.min(1, (time - from.time) / (to.time - from.time))) : 0;
   const x = from.x + (to.x - from.x) * t;
   const y = from.y + (to.y - from.y) * t;
-  const moved = Math.hypot(sprite.x - x, sprite.y - y) > .001;
+  const moved = (sprite.x - x) ** 2 + (sprite.y - y) ** 2 > .001 ** 2;
   sprite.x = x;
   sprite.y = y;
   if (from.heading !== undefined && to.heading !== undefined) {
     const turn = to.heading - from.heading;
-    sprite.heading = from.heading + Math.atan2(Math.sin(turn), Math.cos(turn)) * t;
+    sprite.heading = turn === 0 ? from.heading : from.heading + Math.atan2(Math.sin(turn), Math.cos(turn)) * t;
   }
   return moved;
 }

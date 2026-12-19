@@ -4,7 +4,7 @@ import { createVegaModel } from "./vega-model.js";
 import { createFleetBatches } from "./fleet-batches.js";
 import { batchParts } from "./batch-parts.js";
 import {
-  AnimationMixer, PointLight, Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
+  AnimationMixer, Color, Box3, BoxGeometry, Mesh, MeshStandardMaterial, DirectionalLight, DynamicDrawUsage, Group, HemisphereLight, InstancedMesh, Object3D, OrthographicCamera,
   Scene, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -324,19 +324,34 @@ export async function createShipRenderer(spriteSize, {
   const courier = levels("courier-02", courierUrl);
   const alienPools = [];
   const swimmers = [], hearts = [];
+  const iceTint = new Color(0x219fff);
+  const rageTint = new Color(0xe47dff);
   function swimmerFactory(instances) {
     return (model, [clip]) => index => {
       if (instances[index]) return instances[index];
       const body = model.clone();
       const mixer = new AnimationMixer(body);
       mixer.clipAction(clip).play();
-      const glow = new PointLight(0x219fff, 1, 2.1);
-      glow.position.set(.095, 1.08, .095);
-      body.add(glow);
+      // The light belongs to the creature. Varying the scene's light count
+      // would recompile shaders for every hull and asteroid in view.
+      const glow = new Map();
+      body.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        const source = mesh.material;
+        if (!source.emissive || !/Pulse|Subdermal|Frosted membrane|Aurora glass|Tendril/.test(source.name)) return;
+        if (!glow.has(source)) {
+          const material = source.clone();
+          const strength = /Pulse|Subdermal/.test(source.name) ? .35 : /Tendril/.test(source.name) ? .085 : .22;
+          glow.set(source, { material, strength });
+        }
+        mesh.material = glow.get(source).material;
+      });
       const root = new Group();
       root.add(body);
-      scene.add(root);
-      return instances[index] = { root, body, mixer, glow };
+      const channels = Array.from(glow, ([source, { material, strength }]) => ({
+        base: source.emissive, color: material.emissive, strength,
+      }));
+      return instances[index] = { root, body, mixer, channels };
     };
   }
   const cryonite = loadOnDemand(cryoniteUrl, swimmerFactory(swimmers));
@@ -405,6 +420,13 @@ export async function createShipRenderer(spriteSize, {
     if (model === PATROL_HULL) return security.read(level);
     if (model === "pirate") return pirate.read(level);
     return model === COURIER_HULL ? courier.read(level) : civilian.read();
+  }
+
+  function hideSwimmers(pool, used) {
+    for (let i = used; i < pool.length && pool[i].root.parent; i++) {
+      pool[i].root.removeFromParent();
+      dirty = true;
+    }
   }
 
   function updateAlienModel(model, alien, width, height) {
@@ -483,7 +505,7 @@ export async function createShipRenderer(spriteSize, {
       attitude.add(hull, jets, ...mounts);
       group.add(attitude);
       group.visible = false;
-      instances.push({ group, attitude, hull, jets, mounts, idleBlend: 0, poseTime: undefined, mounted: WEAPON_MOUNTS.map(() => ""), source: null });
+      instances.push({ group, attitude, hull, jets, mounts, idleBlend: 0, poseTime: undefined, mounted: WEAPON_MOUNTS.map(() => ""), weapons: [], source: null });
       dirty = true;
     }
 
@@ -546,7 +568,7 @@ export async function createShipRenderer(spriteSize, {
         const model = entry.sprite[WEAPON_MOUNTS[slotIndex].field];
         const next = Object.hasOwn(weaponModels.weapons, model) ? model : "";
         const mount = mounts[slotIndex];
-        let weapon = mount.getObjectByName("weapon");
+        let weapon = instance.weapons[slotIndex];
         if (mounted[slotIndex] !== next) {
           if (weapon) mount.remove(weapon);
           weapon = next ? weaponModels.weapons[next].clone() : undefined;
@@ -554,6 +576,7 @@ export async function createShipRenderer(spriteSize, {
             weapon.name = "weapon";
             mount.add(weapon);
           }
+          instance.weapons[slotIndex] = weapon;
           mounted[slotIndex] = next;
           dirty = true;
         }
@@ -610,15 +633,19 @@ export async function createShipRenderer(spriteSize, {
         if (alien.cryonite) {
           const swimmer = alien.heart ? frostHeart.read()?.(heartCount++) : cryonite.read()?.(swimming++);
           if (swimmer) {
-            const { root, body, mixer, glow } = swimmer;
-            updateAlienModel(root, alien, width, height);
-            root.rotation.y = 0;
+            const { root, body, mixer, channels } = swimmer;
+            if (!root.parent) scene.add(root);
+            dirty = true;
+            root.position.set((alien.x - width / 2) * units, 0,
+              (alien.y - height / 2) * units / CAMERA_ELEVATION_SINE);
             root.scale.setScalar(alien.radius * units / (alien.heart ? 2.58 : 1.86));
             body.rotation.set(-.73, 0, .12 * Math.sin(alien.phase * 2 * Math.PI) - .16);
             mixer.setTime(1 / 24 + 2.5 * alien.phase);
             const enraged = alien.heart && alien.hp <= alien.maxHp / 2;
-            glow.color.setHex(enraged ? 0xe47dff : 0x219fff);
-            glow.intensity = alien.charging ? 3 : .42 + 1.5 * Math.exp(-((alien.phase - .25) ** 2) / .016);
+            const pulse = alien.charging ? 3 : .42 + 1.5 * Math.exp(-((alien.phase - .25) ** 2) / .016);
+            for (const { base, color, strength } of channels) {
+              color.copy(enraged ? rageTint : iceTint).multiplyScalar(pulse * strength).add(base);
+            }
           }
           continue;
         }
@@ -640,8 +667,8 @@ export async function createShipRenderer(spriteSize, {
         updateAlienModel(pool.models[pool.count++], alien, width, height);
       }
     }
-    for (let i = heartCount; i < hearts.length; i++) updateAlienModel(hearts[i].root, undefined, width, height);
-    for (let i = swimming; i < swimmers.length; i++) updateAlienModel(swimmers[i].root, undefined, width, height);
+    hideSwimmers(hearts, heartCount);
+    hideSwimmers(swimmers, swimming);
     for (const pool of alienPools) {
       if (pool.matriarch) updateAlienModel(pool.matriarch, pool.boss, width, height);
       if (pool.count || pool.boss) pool.animate(time, quality?.tentacleMs);

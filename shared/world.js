@@ -187,16 +187,20 @@ export function systemRoute(from, to) {
   return [];
 }
 
+function movePlanet(body, { period, phase }, elapsedMs) {
+  const angle = phase + 2 * Math.PI * (elapsedMs % (period * 60_000)) / (period * 60_000);
+  body.x = body.system.x + Math.cos(angle) * body.orbit;
+  body.y = body.system.y + Math.sin(angle) * body.orbit;
+  return body;
+}
+
 export function remoteCelestials(worldSize, elapsedMs) {
   return solarSystems(worldSize).slice(1).flatMap((system) => [
     { ...system, id: `star:${system.id}`, label: system.star, description: "Опасная зона · тепловой урон" },
-    ...system.planets.map(({ name, color, radius, orbit, period, phase }, index) => {
-      const angle = phase + 2 * Math.PI * (elapsedMs % (period * 60_000)) / (period * 60_000);
-      return {
-        id: `planet:${system.id}:${index}`, label: name, color, radius, orbit, system,
-        x: system.x + Math.cos(angle) * orbit, y: system.y + Math.sin(angle) * orbit,
-      };
-    }),
+    ...system.planets.map((planet, index) => movePlanet({
+      id: `planet:${system.id}:${index}`, label: planet.name, color: planet.color,
+      radius: planet.radius, orbit: planet.orbit, system,
+    }, planet, elapsedMs)),
   ]);
 }
 
@@ -267,36 +271,69 @@ export function sunPosition(worldSize) {
   return { x: worldSize / 2, y: worldSize / 2 };
 }
 
-export function planetPosition(worldSize, elapsedMs) {
-  const sun = sunPosition(worldSize);
+export function planetPosition(worldSize, elapsedMs, out = {}) {
   const angle = 2 * Math.PI * (elapsedMs % PLANET_ORBIT_MS) / PLANET_ORBIT_MS;
-  return {
-    x: sun.x + Math.cos(angle) * PLANET_ORBIT_RADIUS,
-    y: sun.y + Math.sin(angle) * PLANET_ORBIT_RADIUS,
-  };
+  out.x = worldSize / 2 + Math.cos(angle) * PLANET_ORBIT_RADIUS;
+  out.y = worldSize / 2 + Math.sin(angle) * PLANET_ORBIT_RADIUS;
+  return out;
 }
 
-export function desertPlanetPosition(worldSize, elapsedMs) {
-  const sun = sunPosition(worldSize);
+export function desertPlanetPosition(worldSize, elapsedMs, out = {}) {
   const angle = -.22 + 2 * Math.PI * (elapsedMs % DESERT_ORBIT_MS) / DESERT_ORBIT_MS;
-  return {
-    x: sun.x + Math.cos(angle) * DESERT_ORBIT_RADIUS,
-    y: sun.y + Math.sin(angle) * DESERT_ORBIT_RADIUS,
-  };
+  out.x = worldSize / 2 + Math.cos(angle) * DESERT_ORBIT_RADIUS;
+  out.y = worldSize / 2 + Math.sin(angle) * DESERT_ORBIT_RADIUS;
+  return out;
 }
 
-export function freightStationPosition(planet, sun) {
+export function freightStationPosition(planet, sun, out = {}) {
   const offset = 460 / (planet.orbit ?? PLANET_ORBIT_RADIUS);
-  return {
-    x: planet.x + (planet.x - sun.x) * offset,
-    y: planet.y + (planet.y - sun.y) * offset,
-  };
+  out.x = planet.x + (planet.x - sun.x) * offset;
+  out.y = planet.y + (planet.y - sun.y) * offset;
+  return out;
 }
 
 export function remoteStations(size, elapsed) {
-  return remotePlanets(size, elapsed).filter(body => body.id.endsWith(":0")).map(body => ({
+  return remotePlanets(size, elapsed).filter(body => body.id.endsWith(":0")).map(remoteStation);
+}
+
+function remoteStation(body) {
+  return {
     ...freightStationPosition(body,body.system), system:body.system, id:"station:" + body.system.id,
     label:body.system.id === "nival" ? "Торговая станция Нивали" : "Торговая станция Шафрана",
     radius:FREIGHT_STATION_RADIUS, color:"#91e9ef", station:true,
-  }));
+  };
+}
+
+// Reuse the topology while changing only coordinates. Each consumer owns its
+// frame so that map previews and the server's previous tick remain independent.
+export function createOrbitFrame(size) {
+  const sun = sunPosition(size);
+  const planet = {}, desert = {}, freight = {};
+  const bodies = remoteCelestials(size, 0);
+  const stations = [];
+  const docks = new Map();
+  const orbits = [];
+  let index = 0;
+  for (const body of bodies) {
+    if (!body.system) {
+      index = 0;
+      continue;
+    }
+    const station = index === 0 ? remoteStation(body) : undefined;
+    if (station) stations.push(station);
+    docks.set(body.id, body);
+    orbits.push({ body, orbit: body.system.planets[index++], station });
+  }
+  for (const station of stations) docks.set(station.id, station);
+  function update(elapsed) {
+    planetPosition(size, elapsed, planet);
+    desertPlanetPosition(size, elapsed, desert);
+    freightStationPosition(planet, sun, freight);
+    for (const { body, orbit, station } of orbits) {
+      movePlanet(body, orbit, elapsed);
+      if (station) freightStationPosition(body, body.system, station);
+    }
+  }
+  update(0);
+  return { sun, planet, desert, freight, bodies, stations, docks, update };
 }

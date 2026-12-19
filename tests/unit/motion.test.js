@@ -26,3 +26,18 @@ test("interpolation wraps headings across the shortest arc", () => {
   interpolateMotion(sprite,15);
   assert.ok(Math.abs(sprite.heading-Math.PI)<1e-8);
 });
+
+test("idle updates retain the stop time and do not start the next movement or turn early", () => {
+  const sprite = {};
+  sampleMotion(sprite, { x: 0, y: 0, heading: 0 }, 0);
+  for (let t = 10; t <= 1000; t += 10) sampleMotion(sprite, { x: 10, y: 0, heading: 0 }, t);
+  sampleMotion(sprite, { x: 20, y: 0, heading: 1 }, 1010);
+  interpolateMotion(sprite, 5);
+  assert.equal(sprite.x, 5);
+  interpolateMotion(sprite, 990);
+  assert.equal(sprite.x, 10);
+  assert.equal(sprite.heading, 0);
+  interpolateMotion(sprite, 1005);
+  assert.equal(sprite.x, 15);
+  assert.equal(sprite.heading, .5);
+});

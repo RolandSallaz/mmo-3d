@@ -39,9 +39,9 @@ import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
 import { advanceSafeFlight, planFlight } from "../shared/solar-navigation.js";
 import {
   ASTEROID_FIELD_RADIUS, closestSystem, DEEP_RIFT_ID, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS, PLANET_RADIUS, WORLD_SIZE,
-  desertPlanetPosition, freightStationPosition, jumpGateCapture, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS,
-  isStationDock, meteoritePosition, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID, pirateStationPosition, pirateSystem, planetPosition,
-  remotePlanets, remoteStations, solarSystems, sunPosition, systemRoute, travelSystems,
+  createOrbitFrame, freightStationPosition, jumpGateCapture, jumpGateCrossing, jumpGates, JUMP_GATE_RADIUS,
+  isStationDock, meteoritePosition, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID, pirateStationPosition, pirateSystem,
+  solarSystems, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 
 import {
@@ -297,8 +297,8 @@ class WorldRoom extends Room {
 
   onBeforePatch() {
     if (!this.clients.length) return;
-    const index = contactIndex(this.state);
-    for (const client of this.clients) updateView(this, client, index);
+    this.contactIndex = contactIndex(this.state, this.contactIndex);
+    for (const client of this.clients) updateView(this, client, this.contactIndex);
   }
 
   async onDispose() {
@@ -1231,13 +1231,19 @@ class WorldRoom extends Room {
     }
   }
 
+  // Collision detection still reads the previous tick's coordinates.
+  orbitFrames = [createOrbitFrame(WORLD_SIZE), createOrbitFrame(WORLD_SIZE)];
+  orbitIndex = 0;
   updateOrbit(now) {
     const elapsed = now - orbitStartedAt;
     this.state.simulationMs = Math.floor(elapsed);
     this.state.orbitSeconds = Math.floor(elapsed / 1000);
-    this.planet = planetPosition(WORLD_SIZE, elapsed);
-    this.desertPlanet = desertPlanetPosition(WORLD_SIZE, elapsed);
-    this.remotePlanets = new Map([...remotePlanets(WORLD_SIZE, elapsed), ...remoteStations(WORLD_SIZE, elapsed)].map((body) => [body.id, body]));
+    const frame = this.orbitFrames[this.orbitIndex];
+    this.orbitIndex = 1 - this.orbitIndex;
+    frame.update(elapsed);
+    this.planet = frame.planet;
+    this.desertPlanet = frame.desert;
+    this.remotePlanets = frame.docks;
     if (this.state.pirate) placePirate(this.state.pirate, this.pirateAngle, this.planet);
   }
 

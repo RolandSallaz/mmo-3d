@@ -49,9 +49,9 @@ import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 import {
   DESERT_ORBIT_RADIUS, DESERT_PLANET_RADIUS, FREIGHT_STATION_RADIUS,
   JUMP_GATE_APERTURE_RADIUS, JUMP_GATE_RADIUS, PLANET_ORBIT_RADIUS, PLANET_RADIUS, SUN_HEAT_RADIUS, SUN_RADIUS, WORLD_SIZE,
-  closestSystem, desertPlanetPosition, freightStationPosition, isStationDock, jumpGates, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID,
+  closestSystem, createOrbitFrame, isStationDock, jumpGates, miningSystems, PIRATE_FACTION, PIRATE_STATION_ID,
   pirateStationPosition, pirateSystem, planetPosition,
-  remoteCelestials, remotePlanets, remoteStations, sunPosition, systemRoute, travelSystems,
+  remotePlanets, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
 import { circleVisible, segmentVisible } from "./camera.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
@@ -383,51 +383,46 @@ function worldTopology() {
     ...gate, radius: JUMP_GATE_RADIUS, description: "Пролетите сквозь проём или нажмите ЛКМ",
   }));
   const systems = travelSystems(worldSize);
+  const orbits = createOrbitFrame(worldSize);
+  Object.assign(orbits.planet, { id: "planet", radius: PLANET_RADIUS, label: "Люмена" });
+  Object.assign(orbits.sun, { id: "sun", radius: SUN_RADIUS, label: "Веспар", description: "Опасная зона · тепловой урон" });
+  Object.assign(orbits.freight, { id: "freight-station", radius: FREIGHT_STATION_RADIUS, label: "Грузовая станция Люмены" });
+  Object.assign(orbits.desert, { id: "arid", radius: DESERT_PLANET_RADIUS, label: "Арид" });
+  for (const body of orbits.bodies) if (body.system) body.description = "Космопорт · Нажмите для посадки";
+  const pirateStation = { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" };
   topology = {
-    gates,
+    gates, orbits, pirateStation,
+    targets: [orbits.planet, orbits.sun, orbits.freight, orbits.desert,
+      ...gates, ...orbits.bodies, ...orbits.stations, pirateStation],
+    stations: [orbits.freight, ...orbits.stations, pirateStation],
     gateById: new Map(gates.map((gate) => [gate.id, gate])),
     systems,
     stars: systems.filter((system) => system.heatRadius),
     iceSites: new Map(cryoniteSites(miningSystems(worldSize)).map(site => [site.id, site])),
     zones: miningSystems(worldSize).map((system) => ({ ...system, id: system.fieldId })),
-    pirateStation: { ...pirateStationPosition(worldSize), description: "Пиратская станция · Нажмите для стыковки" },
   };
   topologySize = worldSize;
   return topology;
 }
 
 function celestialTargets(time) {
-  const planet = currentPlanet(time);
-  const sun = sunPosition(worldSize);
-  return [
-    { ...planet, id: "planet", radius: PLANET_RADIUS, label: "Люмена" },
-    { ...sun, id: "sun", radius: SUN_RADIUS, label: "Веспар", description: "Опасная зона · тепловой урон" },
-    {
-      ...freightStationPosition(planet, sun), id: "freight-station",
-      radius: FREIGHT_STATION_RADIUS, label: "Грузовая станция Люмены",
-    },
-    {
-      ...desertPlanetPosition(worldSize, orbitTime(time)), id: "arid",
-      radius: DESERT_PLANET_RADIUS, label: "Арид",
-    },
-    ...worldTopology().gates,
-    ...remoteCelestials(worldSize, orbitTime(time)).map((body) => body.system
-      ? { ...body, description: "Космопорт · Нажмите для посадки" }
-      : body),
-    ...remoteStations(worldSize, orbitTime(time)),
-    worldTopology().pirateStation,
-  ];
+  const { orbits, targets } = worldTopology();
+  orbits.update(orbitTime(time));
+  return targets;
 }
 
 function syncMeteorites(state, time) {
-  for (const [id, sprite] of meteoriteSprites) {
-    if (!state.has(id) && sprite.removeAt === undefined) meteoriteSprites.delete(id);
+  for (const sprite of meteoriteSprites.values()) {
+    if (!state.has(sprite.key) && sprite.removeAt === undefined) meteoriteSprites.delete(sprite.key);
   }
   for (const [id, rock] of state) {
     let sprite = meteoriteSprites.get(id);
-    if (!sprite || sprite.removeAt !== undefined || Math.hypot(sprite.targetX - rock.x, sprite.targetY - rock.y) > 100) {
+    if (sprite && sprite.removeAt === undefined && !rock.vx && !rock.vy && !sprite.vx && !sprite.vy &&
+        sprite.targetX === rock.x && sprite.targetY === rock.y && sprite.radius === rock.radius &&
+        sprite.hp === rock.hp && sprite.maxHp === rock.maxHp) continue;
+    if (!sprite || sprite.removeAt !== undefined || (sprite.targetX - rock.x) ** 2 + (sprite.targetY - rock.y) ** 2 > 100 ** 2) {
       sprite = {
-        id: `meteorite:${id}`, x: rock.x, y: rock.y, meteorite: true,
+        id: `meteorite:${id}`, key: id, x: rock.x, y: rock.y, meteorite: true,
         nickname: "Метеорит",
       };
       meteoriteSprites.set(id, sprite);
@@ -1421,8 +1416,8 @@ function drawWorldFrame(time) {
   for (const player of visiblePlayers.values()) {
     if (interpolateShip(player, time, motionTime)) animating = true;
   }
-  for (const [id, rock] of meteoriteSprites) {
-    if (motionTime >= (rock.removeAt ?? Infinity)) meteoriteSprites.delete(id);
+  for (const rock of meteoriteSprites.values()) {
+    if (motionTime >= (rock.removeAt ?? Infinity)) meteoriteSprites.delete(rock.key);
     else if (rock.vx || rock.vy || rock.removeAt !== undefined) interpolateMotion(rock, motionTime);
   }
   for (const missile of missileSprites.values()) interpolateMotion(missile, motionTime);
@@ -1447,7 +1442,7 @@ function drawWorldFrame(time) {
     animating = true;
   }
   const bodies = celestialTargets(time);
-  const [planetTarget, sun, station, desert] = bodies;
+  const [planetTarget, sun, , desert] = bodies;
   const sunX = centerX + sun.x - localSprite.x;
   const sunY = centerY + sun.y - localSprite.y;
   const glowRadius = SUN_RADIUS * SUN_GLOW_SCALE;
@@ -1475,9 +1470,8 @@ function drawWorldFrame(time) {
     }
   }
   if (drawDesertPlanet(desert, sun, centerX, centerY, width, height, time)) animating = true;
-  const { gates, pirateStation } = worldTopology();
-  const remoteBodies = bodies.slice(4 + gates.length, -1).filter(body => !body.station);
-  if (drawRemoteBodies(context, remoteBodies, localSprite, width, height, 1, time)) animating = true;
+  const { gates, orbits, stations } = worldTopology();
+  if (drawRemoteBodies(context, orbits.bodies, localSprite, width, height, 1, time)) animating = true;
   if (drawJumpGates(gates, centerX, centerY, width, height, time)) animating = true;
   for (const site of OUTPOSTS.values()) {
     const x = centerX + site.x - localSprite.x;
@@ -1500,7 +1494,7 @@ function drawWorldFrame(time) {
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
   context.font = "13px system-ui";
   context.textAlign = "center";
-  if (drawShips(time, width, height, ratio, [station, ...bodies.filter(body => body.station), pirateStation])) animating = true;
+  if (drawShips(time, width, height, ratio, stations)) animating = true;
   drawFlightPath(centerX, centerY, route);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
@@ -1680,11 +1674,12 @@ function updatePortalView(context, exit, side, time) {
   const scale = aperture / 730;
   context.save();
   drawSpaceBackdrop(context, size, size, remoteX, remoteY, drawStarLayers);
-  drawRemoteBodies(context, remoteCelestials(worldSize, orbitTime(time)),
+  drawRemoteBodies(context, worldTopology().orbits.bodies,
     { x: remoteX, y: remoteY }, size, size, scale, time);
   drawPirateStation(context, pirateStationPosition(worldSize), { x: remoteX, y: remoteY }, size, size, scale);
   context.translate(aperture, aperture);
-  for (const [id, rock] of meteoriteSprites) {
+  for (const rock of meteoriteSprites.values()) {
+    const id = rock.key;
     if (!rock.hp) continue;
     const rx = (rock.x - remoteX) * scale;
     const ry = (rock.y - remoteY) * scale;
@@ -1844,16 +1839,15 @@ function updateFlightEta(time) {
   lastEtaDockTarget = dockTarget;
 
   const elapsed = orbitTime(time);
-  const sun = sunPosition(worldSize);
+  const topology = worldTopology();
   const seconds = landing === "approach" && !flightRoute.some((point) => point.jumpExit)
     ? estimateMovingArrival(localSprite, (offset) => {
-      const arrival = elapsed + offset * 1000;
-      if (dockTarget === PIRATE_STATION_ID) return pirateStationPosition(worldSize);
-      if (dockTarget.startsWith("station:")) return remoteStations(worldSize, arrival).find(({id}) => id === dockTarget);
-      if (remotePlanetNames.has(dockTarget)) return remotePlanets(worldSize, arrival).find(({ id }) => id === dockTarget);
-      if (dockTarget === "arid") return desertPlanetPosition(worldSize, arrival);
-      const planet = planetPosition(worldSize, arrival);
-      return dockTarget === "freight-station" ? freightStationPosition(planet, sun) : planet;
+      if (dockTarget === PIRATE_STATION_ID) return topology.pirateStation;
+      const forecast = topology.forecast ??= createOrbitFrame(worldSize);
+      forecast.update(elapsed + offset * 1000);
+      if (dockTarget === "arid") return forecast.desert;
+      if (dockTarget === "freight-station") return forecast.freight;
+      return forecast.docks.get(dockTarget) ?? forecast.planet;
     }, worldSize)
     : estimatePointArrival();
   const remaining = Math.ceil(seconds);
@@ -1989,17 +1983,26 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
   return { left, right, top, bottom };
 }
 
+// drawShips and its consumers finish synchronously. Pool the frequently
+// used lists and let per-ship records go when a sprite leaves the view.
+const renderLists = {
+  entries: [], trails: [], projectiles: [], meteors: [], aliens: [], visibleStations: [], modelStations: [],
+  firingAt: new Map(), ships: new WeakMap(),
+};
+
 function drawShips(time, width, height, ratio, stations) {
   const view = { width, height, particleStep: graphics.particleStep };
   if (slimeImpacts.length || noctilBursts.length || missileImpacts.length || laserEffects.length ||
       wildNoctils.get(`npc:noctil:${FROST_HEART}`)?.strikeAt) {
     view.bursts = liveSpace.beginBursts(context);
   }
-  const entries = [];
-  const trailShips = graphics.preset.trails ? [] : null;
-  const firingAt = new Map();
+  const { entries, firingAt, projectiles, meteors, aliens, visibleStations, modelStations } = renderLists;
+  const trailShips = graphics.preset.trails ? renderLists.trails : null;
+  entries.length = renderLists.trails.length = projectiles.length = meteors.length = 0;
+  aliens.length = visibleStations.length = modelStations.length = 0;
+  firingAt.clear();
   for (const shot of laserEffects) {
-    if (time - shot.time < 120) firingAt.set(shot.shooterId, { x: shot.targetX, y: shot.targetY });
+    if (time - shot.time < 120) firingAt.set(shot.shooterId, shot);
   }
   const addVisibleShip = (sprite) => {
     if (!sprite.hp) return;
@@ -2019,20 +2022,35 @@ function drawShips(time, width, height, ratio, stations) {
       }
     }
     if (droid || (x >= -64 && y >= -64 && x <= width + 64 && y <= height + 64)) {
-      const target = firingAt.get(sprite.id) ?? combatEntity(sprite.attackTarget);
-      const aim = WEAPON_MOUNTS.map(({ field }, slot) => (
-        Object.hasOwn(LASER_MODELS, sprite[field])
-          ? laserAim(sprite.heading, slot, sprite[field], target && target.x - sprite.x,
-            target && target.y - sprite.y, sprite.model)
-          : undefined
-      ));
-      entries.push({ sprite, x, y, aim, droid });
+      let entry = renderLists.ships.get(sprite);
+      if (!entry) {
+        entry = { sprite, aim: [] };
+        renderLists.ships.set(sprite, entry);
+      }
+      entry.x = x;
+      entry.y = y;
+      entry.droid = droid;
+      const shot = firingAt.get(sprite.id);
+      const target = !shot && sprite.attackTarget && combatEntity(sprite.attackTarget);
+      // The renderer defaults to zero yaw without a target. Don't project
+      // the muzzle of every idle weapon every frame.
+      entry.aim.length = 0;
+      if (shot || target) {
+        const dx = (shot ? shot.targetX : target.x) - sprite.x;
+        const dy = (shot ? shot.targetY : target.y) - sprite.y;
+        for (let slot = 0; slot < WEAPON_MOUNTS.length; slot++) {
+          const model = sprite[WEAPON_MOUNTS[slot].field];
+          if (Object.hasOwn(LASER_MODELS, model)) {
+            entry.aim[slot] = laserAim(sprite.heading, slot, model, dx, dy, sprite.model);
+          }
+        }
+      }
+      entries.push(entry);
     }
   };
 
   if (pirateShip) addVisibleShip(pirateShip);
   for (const player of visiblePlayers.values()) addVisibleShip(player);
-  const projectiles = [];
   for (const missile of missileSprites.values()) {
     const x = width / 2 + missile.x - localSprite.x;
     const y = height / 2 + missile.y - localSprite.y;
@@ -2040,8 +2058,8 @@ function drawShips(time, width, height, ratio, stations) {
       projectiles.push({ x, y, heading: missile.heading });
     }
   }
-  const meteors = [];
-  for (const [id, rock] of meteoriteSprites) {
+  for (const rock of meteoriteSprites.values()) {
+    const id = rock.key;
     const x = width / 2 + rock.x - localSprite.x;
     const y = height / 2 + rock.y - localSprite.y;
     const r = rock.radius * 1.3;
@@ -2049,21 +2067,22 @@ function drawShips(time, width, height, ratio, stations) {
       drawMeteoriteWake(context, rock, id, x, y, time, view.particleStep);
     }
     if (circleVisible(x, y, r, width, height)) {
-      const stationary = !rock.vx && !rock.vy;
-      const rotation = stationary ? beltAsteroidRotation(id, time) : undefined;
-      meteors.push({ id, x, y, radius: rock.radius, rotation });
+      const entry = rock.renderEntry ??= { id };
+      entry.x = x;
+      entry.y = y;
+      entry.radius = rock.radius;
+      entry.rotation = rock.vx || rock.vy ? undefined : beltAsteroidRotation(id, time, entry.rotation);
+      meteors.push(entry);
     }
   }
   const rockBreaking = drawMeteoriteBreakups(context, meteoriteImpacts, meteors, width, height,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time, view.particleStep);
-  const visibleStations = stations.flatMap((station) => {
+  for (const station of stations) {
     const x = width / 2 + station.x - localSprite.x;
     const y = height / 2 + station.y - localSprite.y;
     const padding = station.radius * 1.5;
-    return circleVisible(x, y, padding, width, height)
-      ? [{ ...station, x, y }] : [];
-  });
-  const aliens = [];
+    if (circleVisible(x, y, padding, width, height)) visibleStations.push({ ...station, x, y });
+  }
   if (previewHeart) {
     const phase = time / 2500 % 1;
     aliens.push({ heart: true, cryonite: true, phase, radius: FROST.radius, angle: 0,
@@ -2105,7 +2124,6 @@ function drawShips(time, width, height, ratio, stations) {
     }
   }
   // Large stations can stretch the shared 3D buffer across most of the screen.
-  const modelStations = [];
   for (const station of visibleStations) {
     const image = station.id === PIRATE_STATION_ID ? pirateStationImage : freightStationImage;
     if (graphics.preset.id !== "performance" || !image.naturalWidth) {
@@ -2386,17 +2404,16 @@ function drawSlimeCharges(originX, originY, time, view) {
   return visible;
 }
 
-function beltAsteroidRotation(id, time) {
+function beltAsteroidRotation(id, time, out = []) {
   const seed = Number(id);
   const phase = seed * 1.9;
   const speed = .00013 + (seed % 7) * .000012;
   const spin = time * speed * (seed % 2 ? -1 : 1);
   const wobble = phase + time * speed * 1.4;
-  return [
-    .24 + .22 * Math.sin(wobble),
-    phase + spin,
-    -.23 + .22 * Math.cos(wobble),
-  ];
+  out[0] = .24 + .22 * Math.sin(wobble);
+  out[1] = phase + spin;
+  out[2] = -.23 + .22 * Math.cos(wobble);
+  return out;
 }
 
 function drawPortalAsteroid(paint, { x, y, radius, rotation }, time) {
@@ -2685,7 +2702,8 @@ async function connect(nickname, reconnectionToken) {
     serverClockOffset = undefined;
     previousFrame = undefined;
 
-    let partiesAvailable;
+    let partiesAvailable, lastPhase, lastDock, lastName;
+    let initialState = true;
     room.onStateChange((state) => {
       const localPlayer = state.players.get(room.sessionId);
       if (!localPlayer) return;
@@ -2763,7 +2781,8 @@ async function connect(nickname, reconnectionToken) {
       }
       for (const [id, player] of state.players) {
         if (id !== room.sessionId && (!player.online || player.landing === "landed" || player.landing === "landing")) continue;
-        const sprite = visiblePlayers.get(id) ?? {
+        const existing = visiblePlayers.get(id);
+        const sprite = existing ?? {
           id,
           x: player.x,
           y: player.y,
@@ -2777,21 +2796,27 @@ async function connect(nickname, reconnectionToken) {
         sprite.repairDroid = player.repairDroid;
         sprite.frozenUntil = player.frozenUntil;
         if (sprite.local && (sprite !== localSprite || sprite.model !== player.model)) preloadShipProfile(player.model);
-        sprite.model = player.model;
-        const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
-        sprite.friendly = !sprite.local && sameFaction(localPlayer.faction, player.faction);
-        sprite.hostile = player.faction === PIRATE_FACTION || rivalFaction(localPlayer.faction, player.faction);
-        const faction = FACTIONS[player.faction];
-        sprite.hoverLabel = faction ? `${player.nickname} · ${faction.name} · ${sprite.local ? "Вы" : sprite.friendly ? "Союзник" : "Противник"}`
-          : sprite.hostile ? `Пират · ${player.nickname}` : undefined;
-        sprite.labelColor = sprite.friendly ? "#82e5a5" : patrol ? "#7ee8ff" : undefined;
+        if (!existing || sprite.model !== player.model || sprite.faction !== player.faction ||
+            sprite.viewerFaction !== localPlayer.faction || sprite.nickname !== player.nickname) {
+          sprite.faction = player.faction;
+          sprite.viewerFaction = localPlayer.faction;
+          sprite.nickname = player.nickname;
+          sprite.model = player.model;
+          const patrol = player.model === PATROL_HULL || id.startsWith("npc:patrol:");
+          sprite.friendly = !sprite.local && sameFaction(localPlayer.faction, player.faction);
+          sprite.hostile = player.faction === PIRATE_FACTION || rivalFaction(localPlayer.faction, player.faction);
+          const faction = FACTIONS[player.faction];
+          sprite.hoverLabel = faction ? `${player.nickname} · ${faction.name} · ${sprite.local ? "Вы" : sprite.friendly ? "Союзник" : "Противник"}`
+            : sprite.hostile ? `Пират · ${player.nickname}` : undefined;
+          sprite.labelColor = sprite.friendly ? "#82e5a5" : patrol ? "#7ee8ff" : undefined;
+        }
         const resetMotion = (sprite.hp === 0 && player.hp > 0) ||
           (sprite.landing === "landed" && player.landing === "launching") ||
-          Math.hypot(player.x - sprite.x, player.y - sprite.y) > 1000;
+          (player.x - sprite.x) ** 2 + (player.y - sprite.y) ** 2 > 1000 ** 2;
         if (resetMotion) sprite.thrustUntil = 0;
         copyHull(sprite, player);
         sampleMotion(sprite, player, sampleAt, resetMotion);
-        visiblePlayers.set(id, sprite);
+        if (!existing) visiblePlayers.set(id, sprite);
         if (sprite.local) {
           if (player.attackTarget && sprite.attackTarget !== player.attackTarget) gameAudio.play("attack");
           localSprite = sprite;
@@ -2801,7 +2826,8 @@ async function connect(nickname, reconnectionToken) {
         sprite.dockTarget = player.dockTarget;
         if (resetMotion || !repairDroidDeployed(sprite)) resetRepairDroidFlight(sprite);
       }
-      recovery.hidden = localPlayer.hp !== 0;
+      const alive = localPlayer.hp !== 0;
+      if (recovery.hidden !== alive) recovery.hidden = alive;
       if (!localPlayer.hp) {
         jumpTransition = undefined;
         outposts.reset();
@@ -2811,9 +2837,20 @@ async function connect(nickname, reconnectionToken) {
         pendingTravelTarget = undefined;
         selectionId = undefined;
       }
-      inventoryPanel.setPilot(localPlayer.nickname);
-      market.updateQuotes(localPlayer.landing === "landed" ? localPlayer.dockTarget : undefined, state.tradeMarkets);
-      showDockPhase(localPlayer.landing, localPlayer.dockTarget);
+      if (lastName !== localPlayer.nickname) {
+        lastName = localPlayer.nickname;
+        inventoryPanel.setPilot(lastName);
+      }
+      const phaseChanged = initialState || lastPhase !== localPlayer.landing || lastDock !== localPlayer.dockTarget;
+      if (phaseChanged || localPlayer.landing === "landed") {
+        market.updateQuotes(localPlayer.landing === "landed" ? localPlayer.dockTarget : undefined, state.tradeMarkets);
+      }
+      if (phaseChanged) {
+        showDockPhase(localPlayer.landing, localPlayer.dockTarget);
+        lastPhase = localPlayer.landing;
+        lastDock = localPlayer.dockTarget;
+        initialState = false;
+      }
       gameAudio.setInGame(true);
       if (!world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
     });

@@ -106,3 +106,65 @@ test("the fleet renders intact through grouping, dispersal and regrouping", { ti
     pilot: true, error: 0, hulls: Array.from({ length: 5 }, (_, i) => i < count),
   })));
 });
+
+test("cryonite charging and boss rage stay local without new shader programs for a crowd", { timeout: 60_000 }, async t => {
+  const web = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  t.after(() => web.close());
+  await web.listen();
+  const browser = await chromium.launch({
+    channel: process.env.E2E_BROWSER_CHANNEL || undefined,
+    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/test-ice", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto(web.resolvedUrls.local[0] + "test-ice");
+  const result = await page.evaluate(async () => {
+    let links = 0;
+    const proto = WebGL2RenderingContext.prototype;
+    const link = proto.linkProgram;
+    proto.linkProgram = function(program) {
+      links++;
+      return link.call(this, program);
+    };
+    const { createShipRenderer } = await import("/src/ship-model.js");
+    let ready, loaded = 0;
+    const decoded = new Promise(resolve => { ready = resolve; });
+    const draw = await createShipRenderer(64, { includeWorldModels: true, onReady: () => {
+      if (++loaded === 2) ready();
+    } });
+    const aliens = [64, 192, 320].map((x, i) => ({
+      x, y: 64, angle: 0, radius: 44, cryonite: true, heart: i === 1, phase: .75, hp: 100, maxHp: 100,
+    }));
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    ctx.canvas.width = 384;
+    ctx.canvas.height = 128;
+    function frame(count) {
+      const canvas = draw([], 384, 128, 1, 1000, [], [], [], undefined, aliens.slice(0, count));
+      ctx.clearRect(0, 0, 384, 128);
+      ctx.drawImage(canvas, 0, 0);
+      return aliens.map(({ x }) => ctx.getImageData(x - 48, 16, 96, 96).data);
+    }
+    frame(2);
+    await decoded;
+    const initial = frame(2);
+    const warm = links;
+    const crowd = frame(3);
+    aliens[0].charging = true;
+    aliens[1].hp = 40;
+    const attack = frame(3);
+    const hidden = frame(0);
+    const back = frame(3);
+    const differs = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 2);
+    return {
+      changes: crowd.map((pixels, i) => differs(pixels, attack[i])),
+      extraPrograms: links - warm,
+      appeared: differs(initial[2], crowd[2]),
+      cleared: hidden.every(pixels => !pixels.some(Boolean)),
+      returned: back.every(pixels => pixels.some(Boolean)),
+    };
+  });
+  assert.deepEqual(result, {
+    changes: [true, true, false], extraPrograms: 0, appeared: true, cleared: true, returned: true,
+  });
+});

@@ -76,8 +76,7 @@ export function setupPlanetMarket(requestInventory, trade) {
   const comparison = document.querySelector("#ore-comparison-quotes");
   const routeHint = document.querySelector("#ore-route-hint");
   const workshopButton = document.querySelector("#planet-workshop");
-  let quotes = new Map();
-  let quoteSignature;
+  const quotes = new Map();
   let port;
   let inventory;
   let pending;
@@ -407,17 +406,28 @@ export function setupPlanetMarket(requestInventory, trade) {
       if (mode === "buy") showCatalog();
     },
     updateQuotes(location, markets) {
-      if (location !== port) {
+      const changedPort = location !== port;
+      if (changedPort) {
         port = location;
-        quoteSignature = undefined;
         tradeStatus.textContent = "";
         updatePurchases();
       }
-      const activeQuotes = port ? markets : undefined;
-      const signature = [...activeQuotes ?? []].map(([key, { stock, ask, bid }]) => `${key}=${stock}/${ask}/${bid}`).join(";");
-      if (signature === quoteSignature) return;
-      quoteSignature = signature;
-      quotes = new Map(activeQuotes);
+      // Colyseus mutates rows in place. Compare values with our last
+      // displayed snapshot instead of serializing the market on every patch.
+      const active = port ? markets : undefined;
+      let changed = changedPort || quotes.size !== (active?.size ?? 0);
+      if (active && !changed) {
+        for (const key of active.keys()) {
+          const row = active.get(key), old = quotes.get(key);
+          if (!old || old.stock !== row.stock || old.ask !== row.ask || old.bid !== row.bid) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) return;
+      quotes.clear();
+      if (active) for (const [key, { stock, ask, bid }] of active) quotes.set(key, { stock, ask, bid });
       const first = ORES.find((item) => quotes.has(`${port}:${item}`));
       exchange.hidden = !first;
       oreMarketEmpty.hidden = Boolean(first);
