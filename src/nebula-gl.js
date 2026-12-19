@@ -1,6 +1,6 @@
 import { bindNoiseTexture } from "./noise-texture.js";
 
-// Low-resolution, time-varying density field. The full-size stars stay sharp on Canvas.
+// Low-resolution, time-varying density field. The full-size stars are drawn separately.
 const fragment = `#version 300 es
 precision highp float;
 uniform vec2 aspect, origin;
@@ -58,11 +58,21 @@ void main() {
   color=vec4(clouds*(.33+rim*1.16)*(.5+dust),1.);
 }`;
 
-export function createNebula() {
-  const canvas = document.createElement("canvas");
-  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false });
+export const screenVertex = `#version 300 es
+out vec2 uv;
+void main(){
+  uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+  gl_Position=vec4(uv*2.-1.,0.,1.);
+}`;
+
+// In the shared sky renderer the density field stays entirely on the GPU.
+// The standalone path retains the previous bitmap cache for software WebGL.
+export function createNebula(shared) {
+  const canvas = shared?.canvas ?? document.createElement("canvas");
+  const gl = shared ?? canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false });
   if (!gl) return;
   let program, uniforms, last = -Infinity, previousZone;
+  let target, texture, widthPx, heightPx;
   function compile() {
     program = gl.createProgram();
     function attach(type, source) {
@@ -72,12 +82,7 @@ export function createNebula() {
       gl.attachShader(program, shader);
       gl.deleteShader(shader);
     }
-    attach(gl.VERTEX_SHADER, `#version 300 es
-      out vec2 uv;
-      void main(){
-        uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
-        gl_Position=vec4(uv*2.-1.,0.,1.);
-      }`);
+    attach(gl.VERTEX_SHADER, screenVertex);
     attach(gl.FRAGMENT_SHADER, fragment);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
@@ -89,35 +94,69 @@ export function createNebula() {
     gl.useProgram(program);
     bindNoiseTexture(gl, program);
     uniforms = Object.fromEntries(["aspect","time","origin","zone","lens"].map(k => [k, gl.getUniformLocation(program,k)]));
+    if (shared) {
+      target = gl.createFramebuffer();
+      texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
     last = -Infinity;
   }
   compile();
-  canvas.addEventListener("webglcontextlost", e => e.preventDefault());
-  canvas.addEventListener("webglcontextrestored", compile);
-  const cache = document.createElement("canvas");
-  const ctx = cache.getContext("2d", { alpha: false });
+  if (!shared) {
+    canvas.addEventListener("webglcontextlost", e => e.preventDefault());
+    canvas.addEventListener("webglcontextrestored", compile);
+  }
+  const cache = !shared && document.createElement("canvas");
+  const ctx = cache && cache.getContext("2d", { alpha: false });
   return (width, height, x, y, time, zone, quality, px, py, scaleFactor) => {
     if (!program || gl.isContextLost()) return;
     const steps = { medium: 224, high: 320, ultra: 560 };
     const scale = steps[quality] / Math.max(width, height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = cache.width = w;
-      canvas.height = cache.height = h;
-      gl.viewport(0, 0, w, h);
+    if (widthPx !== w || heightPx !== h) {
+      widthPx = w;
+      heightPx = h;
+      if (shared) {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (!complete) {
+          program = null;
+          return;
+        }
+      } else {
+        canvas.width = cache.width = w;
+        canvas.height = cache.height = h;
+      }
       last = -Infinity;
     }
     if (time - last >= (quality === "medium" ? .125 : quality === "high" ? .08 : .05) || zone !== previousZone) {
       last = time;
       previousZone = zone;
+      if (shared) {
+        gl.disable(gl.BLEND);
+        gl.bindVertexArray(null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+      }
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(program);
       gl.uniform2f(uniforms.aspect, width / height, 1);
       gl.uniform2f(uniforms.origin, x / 23000, -y / 23000);
       gl.uniform1f(uniforms.time, time);
       gl.uniform1i(uniforms.zone, zone);
       gl.uniform3f(uniforms.lens, px / width, 1 - py / height, 48 * scaleFactor / height);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      ctx.drawImage(canvas, 0, 0);
+      if (shared) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.enable(gl.BLEND);
+      } else ctx.drawImage(canvas, 0, 0);
     }
-    return cache;
+    return shared ? texture : cache;
   };
 }

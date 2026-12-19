@@ -111,6 +111,7 @@ const displayControls = document.querySelector("#display-controls");
 const gameAudio = createGameAudio();
 const graphics = createGraphics();
 const frameMetrics = document.querySelector("#frame-metrics");
+const modelMetrics = document.querySelector("#model-metrics");
 const engineTrails = createEngineTrails();
 setupGraphicsSettings(settingsDialog, graphics, () => {
   for (const map of maps) map.cache.lastDraw = -Infinity;
@@ -165,6 +166,33 @@ if (document.fullscreenEnabled) {
   });
 }
 const context = world.getContext("2d", { alpha: false });
+const labelCanvas = document.querySelector("#world-labels");
+const labelContext = labelCanvas.getContext("2d");
+let labels = context;
+
+// Only use a separate transparent surface when the scene is undersampled.
+function prepareLabels(width, height, deviceRatio) {
+  const density = Math.min(2, devicePixelRatio);
+  const separate = deviceRatio < density - .01;
+  if (labelCanvas.hidden === separate) {
+    labelCanvas.hidden = !separate;
+    if (!separate) labelCanvas.width = labelCanvas.height = 1;
+  }
+  labels = separate ? labelContext : context;
+  if (separate) {
+    const w = Math.round(width * density), h = Math.round(height * density);
+    if (labelCanvas.width !== w || labelCanvas.height !== h) {
+      labelCanvas.width = w;
+      labelCanvas.height = h;
+    }
+    labels.resetTransform();
+    labels.clearRect(0, 0, w, h);
+    const scale = density * cameraZoom;
+    labels.setTransform(scale, 0, 0, scale, 0, 0);
+  }
+  labels.font = "13px system-ui";
+  labels.textAlign = "center";
+}
 const minimap = createMap("#map-hud", "#minimap", "#minimap-open", { initiallyOpen: !mobileInput.matches });
 const worldMap = createMap("#world-map-hud", "#world-map", "#world-map-open",
   { initiallyOpen: false, range: 36000, maxWidth: 760, startQuestTravel });
@@ -224,6 +252,9 @@ async function prepareWorldRenderers() {
   });
   if (!renderShipModels) return false;
   starLayers = createStarLayers(context);
+  // Link the shared backdrop programs while the connection is opening.
+  if (window.requestIdleCallback) window.requestIdleCallback(liveSpace.hasSky, { timeout: 900 });
+  else setTimeout(liveSpace.hasSky, 0);
   createPlanetRenderer().then((renderer) => {
     renderPlanet = renderer;
     if (renderer && !world.hidden && !frame) frame = requestAnimationFrame(drawWorld);
@@ -573,6 +604,7 @@ function showDockPhase(phase, destination) {
     combatHud.hidden = true;
   }
   if (landed) {
+    graphics.reset();
     cancelAnimationFrame(frame);
     frame = 0;
     gameAudio.setThrust(false);
@@ -1396,11 +1428,7 @@ function drawWorldFrame(time) {
   const width = viewWidth / cameraZoom;
   const height = viewHeight / cameraZoom;
   const stats = graphics.sample(time, inventoryDialog.open || settingsDialog.open || document.hidden);
-  if (stats && !frameMetrics.parentElement.hidden) {
-    frameMetrics.textContent = `${stats.fps} FPS · ${stats.frameMs.toFixed(1)} мс · ${graphics.preset.label}`;
-  }
-  const pixelLimit = graphics.preset.id === "performance" ? Math.sqrt(960000 / (viewWidth * viewHeight)) : Infinity;
-  const deviceRatio = Math.min(devicePixelRatio, graphics.preset.pixelRatio, pixelLimit);
+  const deviceRatio = graphics.pixelRatio(viewWidth, viewHeight, devicePixelRatio);
   const ratio = deviceRatio * cameraZoom;
   const pixelWidth = Math.round(viewWidth * deviceRatio);
   const pixelHeight = Math.round(viewHeight * deviceRatio);
@@ -1434,12 +1462,17 @@ function drawWorldFrame(time) {
   gameAudio.setThrust(Boolean(localSprite.hp && time < (localSprite.thrustUntil ?? 0)));
   const centerX = width / 2;
   const centerY = height / 2;
-  drawSpaceBackdrop(context, width, height, localSprite.x, localSprite.y, drawStarLayers, liveSpaceToggle.checked);
+  const gpuSky = liveSpace.hasSky();
+  const opacity = drawSpaceBackdrop(context, width, height, localSprite.x, localSprite.y,
+    gpuSky ? undefined : drawStarLayers, liveSpaceToggle.checked);
 
   if (liveSpaceToggle.checked) {
     const sector = closestSystem(worldTopology().systems, localSprite);
-    liveSpace(context, width, height, localSprite.x, localSprite.y, time, sector.id, graphics.preset.id);
+    liveSpace(context, width, height, localSprite.x, localSprite.y, time, sector.id, graphics.preset.id,
+      starLayers, graphics.preset.stars, opacity);
     animating = true;
+  } else if (gpuSky) {
+    liveSpace.stars(context, width, height, localSprite.x, localSprite.y, starLayers, graphics.preset.stars, opacity);
   }
   const bodies = celestialTargets(time);
   const [planetTarget, sun, , desert] = bodies;
@@ -1492,9 +1525,14 @@ function drawWorldFrame(time) {
   const route = displayedFlightRoute();
   for (const map of maps) drawMap(map, width, height, bodies, missileRange, time, route);
   if (showRanges) drawWeaponRanges(centerX, centerY, missileRange);
-  context.font = "13px system-ui";
-  context.textAlign = "center";
+  prepareLabels(viewWidth, viewHeight, deviceRatio);
   if (drawShips(time, width, height, ratio, stations)) animating = true;
+  if (stats && !frameMetrics.parentElement.hidden) {
+    frameMetrics.textContent = `${stats.fps} FPS · ${stats.frameMs.toFixed(1)} мс · 1% low ${graphics.lowFps() ?? "…"}`;
+    const calls = renderShipModels.calls ?? 0;
+    const triangles = (renderShipModels.triangles ?? 0).toLocaleString("ru-RU");
+    modelMetrics.textContent = `${graphics.preset.label} · ${pixelWidth}×${pixelHeight} · 3D ${calls} выз. · ${triangles} треуг.`;
+  }
   drawFlightPath(centerX, centerY, route);
   updateFlightEta(time);
   if (!target) selectionId = undefined;
@@ -1507,7 +1545,7 @@ function drawWorldFrame(time) {
   }
   drawObjectHover(centerX, centerY, bodies);
   if (drawSolarHeat(time, width, height, worldTopology().stars)) animating = true;
-  if (drawDamageNumbers(context, damageNumbers, centerX - localSprite.x, centerY - localSprite.y,
+  if (drawDamageNumbers(labels, damageNumbers, centerX - localSprite.x, centerY - localSprite.y,
     width, height, time)) animating = true;
   if (drawJumpTransition(width, height, time)) animating = true;
   if (animating && !frame) frame = requestAnimationFrame(drawWorld);
@@ -2138,13 +2176,13 @@ function drawShips(time, width, height, ratio, stations) {
   if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time);
   const star = closestSystem(worldTopology().stars, localSprite);
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, modelStations,
-    region, aliens, graphics.preset, star, localSprite);
+    region, aliens, graphics.preset, star, localSprite, graphics.pressure);
   if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   if (!models || !renderShipModels.hasLocalHull) drawPilotProfile(context, localSprite, width / 2, height / 2);
   for (const station of visibleStations) {
     const { x, y, radius, label } = station;
-    context.fillStyle = station.color ?? "#a8ebff";
-    context.fillText(label, x, y + radius + 15);
+    labels.fillStyle = station.color ?? "#a8ebff";
+    labels.fillText(label, x, y + radius + 15);
   }
 
   for (const alien of aliens) {
@@ -2204,16 +2242,16 @@ function drawShips(time, width, height, ratio, stations) {
 
   for (const { sprite, x, y } of entries) {
     if (sprite.frozenUntil) drawFrozenHull(context, sprite, x, y, sprite.frozenUntil - simulationTime);
-    context.fillStyle = party.isAlly(sprite.id) ? PARTY_COLOR :
+    labels.fillStyle = party.isAlly(sprite.id) ? PARTY_COLOR :
       sprite.hostile ? HOSTILE_NAME_COLOR : sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
     const shield = SHIELD_MODELS[sprite.shieldModel];
     const textY = y + (shield && sprite.shield > 0 ? shield.radius + 15 : 42);
-    context.fillText(sprite.nickname, x, textY, 108);
+    labels.fillText(sprite.nickname, x, textY, 108);
     if (sprite.hp < sprite.maxHp) {
-      context.fillStyle = "#0a1224";
-      context.fillRect(x - 19, textY + 4, 38, 3);
-      context.fillStyle = "#ff7587";
-      context.fillRect(x - 19, textY + 4, 38 * sprite.hp / sprite.maxHp, 3);
+      labels.fillStyle = "#0a1224";
+      labels.fillRect(x - 19, textY + 4, 38, 3);
+      labels.fillStyle = "#ff7587";
+      labels.fillRect(x - 19, textY + 4, 38 * sprite.hp / sprite.maxHp, 3);
     }
   }
   return visibleStations.length > 0 || aliens.length > 0 || meteors.length > 0 || rockBreaking || showShield || slimeVisible ||
@@ -2256,20 +2294,20 @@ function drawNoctilStatus(alien, time) {
   }
   if (alien.heart) {
     const frenzy = alien.hp <= alien.maxHp / 2;
-    drawHeartStatus(context, alien, frenzy);
+    drawHeartStatus(labels, alien, frenzy);
     return;
   }
   const labelY = y + radius + 14;
-  context.fillStyle = alien.cryonite ? "#9fddff" : matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
-  context.fillText(alien.nickname, x, labelY);
+  labels.fillStyle = alien.cryonite ? "#9fddff" : matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
+  labels.fillText(alien.nickname, x, labelY);
   if (!matriarch) return;
-  context.fillStyle = "#231a2b";
-  context.fillRect(x - 49, labelY + 6, 98, 4);
-  context.fillStyle = MATRIARCH_COLOR;
-  context.fillRect(x - 49, labelY + 6, 98 * alien.hp / alien.maxHp, 4);
+  labels.fillStyle = "#231a2b";
+  labels.fillRect(x - 49, labelY + 6, 98, 4);
+  labels.fillStyle = MATRIARCH_COLOR;
+  labels.fillRect(x - 49, labelY + 6, 98 * alien.hp / alien.maxHp, 4);
   if (summoning) {
-    context.fillStyle = "#ffc2b2";
-    context.fillText("Призывает выводок", x, y - radius - 14);
+    labels.fillStyle = "#ffc2b2";
+    labels.fillText("Призывает выводок", x, y - radius - 14);
   }
 }
 
@@ -2704,6 +2742,8 @@ async function connect(nickname, reconnectionToken) {
 
     let partiesAvailable, lastPhase, lastDock, lastName;
     let initialState = true;
+    let nextWarmup = 0;
+    graphics.reset();
     room.onStateChange((state) => {
       const localPlayer = state.players.get(room.sessionId);
       if (!localPlayer) return;
@@ -2726,6 +2766,11 @@ async function connect(nickname, reconnectionToken) {
         orbitSampleAt = performance.now();
       }
       const received = performance.now();
+      if (received >= nextWarmup) {
+        const sector = closestSystem(worldTopology().systems, localPlayer);
+        renderShipModels.prewarm(localPlayer, state.players, state.wildNoctils ?? [], state.meteorites, sector);
+        nextWarmup = received + 3000;
+      }
       const sampleAt = typeof state.simulationMs === "number" ? state.simulationMs : received;
       if (typeof state.simulationMs === "number") {
         const observedOffset = received - sampleAt;

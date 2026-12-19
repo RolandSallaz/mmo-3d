@@ -229,18 +229,25 @@ main {
 #world[hidden] + #flight-metrics { display: none; }
 #flight-metrics {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
   top: max(6px, env(safe-area-inset-top));
   z-index: 3;
   color: var(--console-muted);
   background: #06121cd9;
   border-radius: var(--console-radius);
   font: .7rem/1.6 var(--console-type);
-  text-align: right;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 #flight-metrics > div:not(:empty) { padding-inline: .5rem; }
 #frame-metrics { color: var(--console-accent); }
+@media (max-height: 620px) {
+  #flight-metrics { font-size: .63rem; line-height: 1.35; }
+}
 
 @media (max-height: 620px) and (min-width: 610px) {
   #settings[open] {
@@ -466,6 +473,15 @@ main {
   .combat-button { gap: 7px; min-height: 44px; }
 }
 
+#world[hidden] ~ #world-labels { display: none; }
+#world-labels {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 #world {
   touch-action: none;
   position: fixed;
@@ -479,7 +495,7 @@ main {
   display: block;
 }
 
-#world.landing-zoom {
+#world.landing-zoom, #world.landing-zoom ~ #world-labels {
   animation: landing-zoom 1.7s cubic-bezier(.45, .02, .82, .98) both;
 }
 
@@ -1091,7 +1107,7 @@ main {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #world.landing-zoom, #landing-transition, #planet-surface:not([hidden]) {
+  #world.landing-zoom, #world.landing-zoom ~ #world-labels, #landing-transition, #planet-surface:not([hidden]) {
     animation: none;
   }
 }

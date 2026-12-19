@@ -10,12 +10,15 @@ export function createStarLayers(context) {
     const tile = document.createElement("canvas");
     tile.width = tile.height = size;
     const stars = tile.getContext("2d");
+    const seeds = new Float32Array(count * 4);
     for (let i = 0; i < count; i++) {
       const x = 12 + Math.random() * (size - 24);
       const y = 12 + Math.random() * (size - 24);
       const r = radius * (.44 + Math.random() * .56);
       const alpha = opacity * (.27 + Math.random() * .73);
-      const color = STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)];
+      const palette = Math.floor(Math.random() * STAR_COLORS.length);
+      const color = STAR_COLORS[palette];
+      seeds.set([x, y, r, palette + alpha], i * 4);
       if (index > 0) {
         const outer = r * (index === 2 ? 6 : 3);
         const glow = stars.createRadialGradient(x, y, 0, x, y, outer);
@@ -35,6 +38,6 @@ export function createStarLayers(context) {
         stars.fillRect(x - .35, y - r * 4.2, .7, r * 8.4);
       }
     }
-    return { pattern: context.createPattern(tile, "repeat"), mapPattern: context.createPattern(tile, "repeat"), size, speed };
+    return { seeds, pattern: context.createPattern(tile, "repeat"), mapPattern: context.createPattern(tile, "repeat"), size, speed };
   });
 }

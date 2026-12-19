@@ -115,8 +115,9 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
       }
       context.restore();
     }
-    drawStars(context, width, height, x, y, 1 - opacity * (live || region?.empty ? .12 : .5));
-    if (opacity === 1) return;
+    const starOpacity = 1 - opacity * (live || region?.empty ? .12 : .5);
+    drawStars?.(context, width, height, x, y, starOpacity);
+    if (opacity === 1) return starOpacity;
 
     context.save();
     context.globalAlpha *= 1 - opacity;
@@ -146,6 +147,7 @@ export function createSpaceBackdrop({ seed = 0x4c756d65, regions = [], onReady }
       }
     }
     context.restore();
+    return starOpacity;
   }
 
   // Keep the preview visible until the worker has finished the larger texture.

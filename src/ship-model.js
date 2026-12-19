@@ -1,3 +1,4 @@
+import { CRYONITE, FROST_HEART } from "../shared/cryonite.js";
 import frostHeartUrl from "../assets/frost-heart.glb?url";
 import cryoniteUrl from "../assets/cryonite.glb?url";
 import { createVegaModel } from "./vega-model.js";
@@ -275,24 +276,66 @@ export async function createShipRenderer(spriteSize, {
   canvas.addEventListener("webglcontextlost", () => onContextLost?.());
   canvas.addEventListener("webglcontextrestored", () => {
     dirty = true;
+    requested.clear();
+    scheduleWarmup();
     onContextRestored?.();
     onReady?.();
   });
 
+  // Queue only models reported in this sector. Serial idle tasks keep
+  // compilation and decoding off the first frame of a new encounter.
+  const pending = new Set();
+  const requested = new Set();
+  let warming = false;
+  function warm(task) {
+    if (requested.has(task)) return;
+    requested.add(task);
+    pending.add(task);
+    scheduleWarmup();
+  }
+  function scheduleWarmup() {
+    if (warming || !pending.size || context.isContextLost()) return;
+    warming = true;
+    const run = async () => {
+      const task = pending.values().next().value;
+      pending.delete(task);
+      try {
+        if (!context.isContextLost()) await task();
+      } catch (error) {
+        console.warn("Model warmup", error);
+      } finally {
+        warming = false;
+        scheduleWarmup();
+      }
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 1500 });
+    else setTimeout(run, 80);
+  }
+  const compile = model => renderer.extensions.has("KHR_parallel_shader_compile")
+    ? renderer.compileAsync(model, camera, scene)
+    : renderer.compile(model, camera, scene);
+  const warmCapsule = () => compile(capsule);
+
   function loadOnDemand(url, prepare = (model) => model, fallbackUrl) {
     let request;
     let asset;
-    function load() {
+    function load(preload = false) {
       request ??= loader.loadAsync(url)
         .catch((error) => {
           if (!fallbackUrl) throw error;
           return loader.loadAsync(fallbackUrl);
         })
-        .then(({ scene: model, animations }) => {
+        .then(async ({ scene: model, animations }) => {
+          if (preload && !context.isContextLost()) {
+            try { await compile(model); } catch (error) { console.warn("Shader warmup", error); }
+          }
           asset = prepare(model, animations);
           dirty = true;
           onReady?.();
           return asset;
+        }).catch(error => {
+          if (preload) request = undefined;
+          throw error;
         });
       return request;
     }
@@ -300,7 +343,7 @@ export async function createShipRenderer(spriteSize, {
       if (!request) void load().catch(console.warn);
       return asset;
     }
-    return { load, read };
+    return { load, read, preload: () => load(true) };
   }
 
   function levels(name, original, prepare) {
@@ -310,6 +353,7 @@ export async function createShipRenderer(spriteSize, {
     let last;
     return {
       load: full.load,
+      preload: assets[1].preload,
       read(level) {
         // Keep the previous mesh visible until the new level is decoded.
         last = assets[level].read() ?? last;
@@ -375,6 +419,10 @@ export async function createShipRenderer(spriteSize, {
   const station = loadOnDemand(stationUrl, (model) => addStation(model, -.35));
   let stationData;
   let pirateStationData;
+  function pirateDock() {
+    return pirateStationData ??= addStation(createPirateStationModel().group, -.35);
+  }
+  const warmPirateDock = () => compile(pirateDock().model);
   let updateAsteroids;
   if (!includeWorldModels) await Promise.all([civilian.load(), courier.load()]);
 
@@ -442,7 +490,8 @@ export async function createShipRenderer(spriteSize, {
   }
 
   const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = [],
-    quality, star, observer) => {
+    quality, star, observer, pressure = 0) => {
+    draw.calls = draw.triangles = 0;
     draw.hasLocalHull = false;
     if (context.isContextLost()) return null;
     if (star) {
@@ -464,7 +513,7 @@ export async function createShipRenderer(spriteSize, {
     const freight = stations.find(({ id }) => id === "freight-station" || id.startsWith("station:"));
     const pirateBase = stations.find(({ id }) => id === PIRATE_STATION_ID);
     if (includeWorldModels && freight) stationData ??= station.read();
-    if (includeWorldModels && pirateBase) pirateStationData ??= addStation(createPirateStationModel().group, -.35);
+    if (includeWorldModels && pirateBase) pirateDock();
 
     const left = region?.left ?? 0;
     const top = region?.top ?? 0;
@@ -496,6 +545,9 @@ export async function createShipRenderer(spriteSize, {
     }
 
     const shipLevel = includeWorldModels ? detailLevel(spriteSize * ratio) : 0;
+    // Keep the pilot at its normal zoom LOD. Under sustained load simplify
+    // the other hulls and fauna first, then coarsen the asteroid threshold.
+    const remoteLevel = Math.min(2, shipLevel + pressure);
     while (instances.length < entries.length) {
       const group = new Group();
       const attitude = new Group();
@@ -516,7 +568,7 @@ export async function createShipRenderer(spriteSize, {
     for (const [index, instance] of instances.entries()) {
       const { group, attitude, hull, jets, mounts, mounted } = instance;
       const entry = entries[index];
-      const source = entry && shipSource(entry.sprite, shipLevel);
+      const source = entry && shipSource(entry.sprite, entry.sprite.local ? shipLevel : remoteLevel);
       if (group.visible !== Boolean(source)) {
         group.visible = Boolean(source);
         // Keep pooled hulls for reuse without updating offscreen matrices.
@@ -621,7 +673,7 @@ export async function createShipRenderer(spriteSize, {
         }
       }
     }
-    if (updateAsteroids?.(meteors, width, height, ratio, time, quality?.nearRadius)) dirty = true;
+    if (updateAsteroids?.(meteors, width, height, ratio, time, (quality?.nearRadius ?? 38) * (1 + pressure * .6))) dirty = true;
 
     for (const pool of alienPools) {
       pool.count = 0;
@@ -649,7 +701,7 @@ export async function createShipRenderer(spriteSize, {
           }
           continue;
         }
-        const pool = noctils.read(detailLevel(2 * alien.radius * ratio));
+        const pool = noctils.read(Math.min(2, detailLevel(2 * alien.radius * ratio) + pressure));
         if (!pool) continue;
         if (alien.matriarch) {
           pool.boss = alien;
@@ -680,12 +732,32 @@ export async function createShipRenderer(spriteSize, {
     if (dirty) {
       try {
         renderer.render(scene, camera);
+        draw.calls = renderer.info.render.calls;
+        draw.triangles = renderer.info.render.triangles;
         dirty = false;
       } finally {
         if (fleet) fleet.restore();
       }
     }
     return canvas;
+  };
+  draw.prewarm = (pilot, players, aliens, rocks, sector) => {
+    warm(warmCapsule);
+    if (pilot.model === COURIER_HULL) warm(courier.preload);
+    else if (pilot.model !== STARTER_HULL) warm(civilian.preload);
+    if (sector?.heatRadius) warm(station.preload);
+    if (sector?.kind === "pirate") warm(warmPirateDock);
+    for (const player of players.values()) {
+      if (player.model === PATROL_HULL) warm(security.preload);
+      else if (player.model === "pirate") warm(pirate.preload);
+      else if (player.model === COURIER_HULL) warm(courier.preload);
+    }
+    if (rocks?.size) warm(asteroids.preload);
+    for (const alien of aliens.values()) {
+      if (alien.kind === CRYONITE) warm(cryonite.preload);
+      else if (alien.kind === FROST_HEART) warm(frostHeart.preload);
+      else warm(noctils.preload);
+    }
   };
   return draw;
 }

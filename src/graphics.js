@@ -10,22 +10,50 @@ const AUTO_MAX = presets.findIndex(entry => entry.id === "high");
 
 export function createGraphics(initialMode) {
   let mode, level, previous, duration, count, slowMs, fastMs, stalls;
+  let scale, pressure, misses, scaleWait, longest;
+  const intervals = new Float32Array(300);
+  const sorted = new Float32Array(intervals.length);
+  let cursor, used;
+  // Measured over up to 300 recent frames, not just the last half-second.
+  function lowFps() {
+    if (used < 100) return;
+    sorted.set(intervals);
+    sorted.sort();
+    const n = Math.ceil(used / 100);
+    let sum = 0;
+    for (let i = 1; i <= n; i++) sum += sorted[sorted.length - i];
+    return Math.round(1000 * n / sum);
+  }
+
+  function pixelRatio(width, height, device) {
+    const cap = presets[level].pixelRatio;
+    const area = Math.max(1, width * height);
+    if (mode !== "auto") return Math.min(device, cap, level === 0 ? Math.sqrt(960000 / area) : Infinity);
+    // Start around Full HD even on HiDPI displays. Small screens can use
+    // their native density. Never multiply an already reduced preset twice.
+    const base = Math.min(device, presets[AUTO_MAX].pixelRatio, Math.sqrt(2073600 / area));
+    return Math.min(device, cap, Math.max(.5, base * scale), level === 0 ? Math.sqrt(960000 / area) : Infinity);
+  }
+
   function reset() {
     previous = undefined;
-    stalls = 0;
+    cursor = used = misses = scaleWait = longest = stalls = 0;
+    intervals.fill(0);
     duration = count = slowMs = fastMs = 0;
   }
   function select(value) {
     const index = presets.findIndex((entry) => entry.id === value);
     mode = index < 0 ? "auto" : value;
     level = index < 0 ? AUTO_MAX : index;
+    scale = 1;
+    pressure = 0;
     reset();
   }
   select(initialMode);
 
   function sample(time, paused = false) {
     if (paused) {
-      reset();
+      if (previous !== undefined) reset();
       return;
     }
     const interval = time - previous;
@@ -35,31 +63,49 @@ export function createGraphics(initialMode) {
     stalls = interval > 1000 ? stalls + 1 : 0;
     if (stalls >= 2 && mode === "auto") level = 0;
     if (!(interval > 0) || interval > 1000) {
-      duration = count = slowMs = fastMs = 0;
+      duration = count = slowMs = fastMs = misses = longest = 0;
       return;
     }
+    intervals[cursor] = interval;
+    cursor = (cursor + 1) % intervals.length;
+    used = Math.min(used + 1, intervals.length);
+    longest = Math.max(longest, interval);
+    if (interval > 22) misses++;
     duration += interval;
     count++;
     if (duration < 500) return;
     const frameMs = duration / count;
     if (mode === "auto") {
-      // Ignore transient loading stalls and recover more slowly than we downshift.
-      // The last step trades more detail for responsiveness only below 30 FPS.
-      slowMs = frameMs > (level === 1 ? 33.34 : 25) ? slowMs + duration : 0;
-      fastMs = frameMs < (level === 0 ? 23 : 18.5) ? fastMs + duration : 0;
-      if (level > 0 && slowMs >= (frameMs > 65 ? 1000 : 2000)) {
+      // Ignore one loading spike per window. Repeated missed refreshes
+      // also count on displays where the mean is faster than 60 Hz.
+      const typical = (duration - longest) / Math.max(1, count - 1);
+      const strained = typical > 1000 / 58 || misses >= Math.max(2, count * .08);
+      slowMs = strained ? slowMs + duration : 0;
+      const stable = !strained && frameMs <= 17 && misses === 0;
+      fastMs = stable || (level === 0 && frameMs < 23) ? fastMs + duration : 0;
+      scaleWait = Math.max(0, scaleWait - duration);
+      if (slowMs >= 1000 && !scaleWait) {
+        scale = Math.max(.62, scale - (typical > 24 ? .14 : .08));
+        pressure = Math.min(2, pressure + 1);
+        scaleWait = 1000;
+      }
+      if (level > 0 && slowMs >= (typical > 65 ? 1000 : 2000) &&
+          (level > 1 ? typical > 22 || scale <= .7 : typical > 33.34)) {
         level--;
         slowMs = 0;
-      } else if (fastMs >= 8000 && level < AUTO_MAX) {
-        level++;
+      } else if (fastMs >= 8000) {
+        if (level < AUTO_MAX) level++;
+        pressure = Math.max(0, pressure - 1);
+        scale = Math.min(1, scale + .08);
         fastMs = 0;
       }
     }
-    duration = count = 0;
+    duration = count = misses = longest = 0;
     return { fps: Math.round(1000 / frameMs), frameMs };
   }
   return {
-    select, sample, reset,
+    select, sample, reset, pixelRatio, lowFps,
+    get pressure() { return pressure; },
     get mode() { return mode; },
     get preset() { return presets[level]; },
     get particleStep() { return level === 0 ? 3 : level === 1 ? 2 : 1; },

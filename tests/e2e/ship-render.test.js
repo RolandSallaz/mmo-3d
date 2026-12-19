@@ -168,3 +168,52 @@ test("cryonite charging and boss rage stay local without new shader programs for
     changes: [true, true, false], extraPrograms: 0, appeared: true, cleared: true, returned: true,
   });
 });
+
+test("sector warmup prepares couriers and load adaptation preserves the pilot mesh", { timeout: 60000 }, async t => {
+  const web = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  t.after(() => web.close());
+  await web.listen();
+  const browser = await chromium.launch({
+    channel: process.env.E2E_BROWSER_CHANNEL || undefined,
+    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/test-warmup", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto(web.resolvedUrls.local[0] + "test-warmup");
+  const result = await page.evaluate(async () => {
+    const { createShipRenderer } = await import("/src/ship-model.js");
+    const proto = WebGL2RenderingContext.prototype;
+    const link = proto.linkProgram;
+    let programs = 0;
+    proto.linkProgram = function(program) {
+      programs++;
+      return link.call(this, program);
+    };
+    let ready;
+    const draw = await createShipRenderer(64, { includeWorldModels: true, onReady: () => ready?.() });
+    const pilot = { model: "courier", heading: 0, local: true, hp: 100 };
+    const entries = [{ sprite: pilot, x: 48, y: 48 }, { sprite: { ...pilot, local: false }, x: 144, y: 48 }];
+    const warmed = new Promise(resolve => { ready = resolve; });
+    draw.prewarm(pilot, [pilot], [], null);
+    await warmed;
+    const compiled = programs > 0;
+    let time = 0;
+    function frame(count, pressure) {
+      draw(entries.slice(0, count), 192, 96, 1, time += 50, [], [], [], undefined, [], undefined, undefined, undefined, pressure);
+      return { pilot: draw.hasLocalHull, triangles: draw.triangles, calls: draw.calls };
+    }
+    const solo = frame(1, 0);
+    const both = frame(2, 0);
+    const loaded = new Promise(resolve => { ready = resolve; });
+    const switching = frame(2, 1);
+    await loaded;
+    const lighter = frame(2, 1);
+    const stillSolo = frame(1, 1);
+    return { compiled, solo, both, switching, lighter, stillSolo };
+  });
+  assert.ok(result.compiled && result.solo.calls > 0 && result.solo.pilot);
+  assert.ok(result.switching.pilot && result.lighter.pilot);
+  assert.equal(result.solo.triangles, result.stillSolo.triangles);
+  assert.ok(result.solo.triangles < result.lighter.triangles && result.lighter.triangles < result.both.triangles);
+});

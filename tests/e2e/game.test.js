@@ -160,12 +160,16 @@ test("a browser without WebGL 2 stays at the menu with an explanation", { timeou
   }
 });
 
-test("sound and graphics settings are available at the port and in flight, and persist on reload", { timeout: 55_000 }, async () => {
+test("sound and graphics settings stay out of the port, show flight metrics and persist on reload", { timeout: 80_000 }, async () => {
   await inBrowser("sound-settings", { nickname: "Пилот со своим звуком" }, async (page) => {
     const inventory = page.locator("#inventory");
     const openSettings = page.getByRole("button", { name: "Настройки", exact: true });
     const settings = page.getByRole("dialog", { name: "Настройки", exact: true });
-    await inventory.getByRole("button", { name: "Настройки", exact: true }).click();
+    await inventory.waitFor();
+    assert.equal(await inventory.locator("#settings-open").isVisible(), false);
+    await page.getByRole("button", { name: "Взлететь", exact: true }).click();
+    await inventory.waitFor({ state: "hidden" });
+    await openSettings.click();
     const sliders = ["Общая громкость", "Музыка", "Эффекты"].map((name) => settings.getByRole("slider", { name, exact: true }));
     const enabled = settings.getByRole("checkbox", { name: "Включить звук" });
     const quality = settings.getByRole("combobox", { name: "Качество" });
@@ -185,8 +189,13 @@ test("sound and graphics settings are available at the port and in flight, and p
     await enabled.uncheck();
     await page.keyboard.press("Escape");
     await settings.waitFor({ state: "hidden" });
-    await inventory.getByRole("button", { name: "Взлететь", exact: true }).click();
-    await inventory.waitFor({ state: "hidden" });
+    await page.locator("#frame-metrics").filter({ hasText: /FPS.*1% low/ }).waitFor();
+    await page.locator("#model-metrics").filter({ hasText: /3D.*выз.*треуг/ }).waitFor();
+    assert.equal(await page.evaluate(() => {
+      const world = document.querySelector("#world");
+      const labels = document.querySelector("#world-labels");
+      return !labels.hidden && labels.width === world.clientWidth && labels.width > world.width;
+    }), true);
     await openSettings.click();
     assert.equal(await enabled.isChecked(), false);
     assert.equal(await quality.inputValue(), "low");
@@ -1034,6 +1043,52 @@ test("sector map reuses a padded layer while panning and invalidates it on zoom 
     });
     assert.ok(result.reused && result.rim > 120);
     assert.deepEqual(result.rebuilt, [false,false,false,false]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the GPU sky combines the nebula and moving stars in one canvas copy and restores its resources", { timeout: 45000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(game.baseURL);
+    const result = await page.evaluate(async () => {
+      const { createParticleRenderer } = await import("/src/particles-gl.js");
+      const { createStarLayers } = await import("/src/starfield.js");
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const gl = document.createElement("canvas").getContext("webgl2", { depth: false, antialias: false });
+      const point = { u: .5, v: .5, depth: 1, phase: 0 };
+      const layer = createParticleRenderer([point], [{ r: .5, angle: 0 }], gl);
+      const layers = createStarLayers(ctx);
+      // Test deterministic parallax independently from the moving dust.
+      layers[0].seeds.set([30, 20, 2, .95]);
+      const sky = { layers, count: 3, opacity: 1, image: document.createElement("canvas"),
+        version: 1, field: [300, 150, 0, 0, 1, 0, "medium", 0, 0, 1] };
+      let copies = 0;
+      const copy = ctx.drawImage.bind(ctx);
+      ctx.drawImage = (...args) => { copies++; copy(...args); };
+      function frame(x) {
+        ctx.clearRect(0, 0, 300, 150);
+        layer.draw(ctx, 300, 150, x, 0, 0, 0, 1, [1,1,1], false, 0, null, sky);
+        return ctx.canvas.toDataURL();
+      }
+      const first = frame(0);
+      const moved = first !== frame(150);
+      const repeated = first === frame(0);
+      sky.field = null;
+      const clouds = frame(0) !== first;
+      const withoutClouds = frame(0);
+      const ext = gl.getExtension("WEBGL_lose_context");
+      const wait = event => new Promise(resolve => gl.canvas.addEventListener(event, () => setTimeout(resolve), { once: true }));
+      const lost = wait("webglcontextlost");
+      ext.loseContext();
+      await lost;
+      const restored = wait("webglcontextrestored");
+      ext.restoreContext();
+      await restored;
+      return { moved, repeated, clouds, restored: layer.hasSky && frame(0) === withoutClouds, copies, error: gl.getError() };
+    });
+    assert.deepEqual(result, { moved: true, repeated: true, clouds: true, restored: true, copies: 6, error: 0 });
   } finally {
     await page.close();
   }

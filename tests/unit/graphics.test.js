@@ -70,3 +70,45 @@ test("one long pause does not change quality, consecutive stalls trigger the fal
   graphics.sample(4000);
   assert.equal(graphics.preset.id, "high");
 });
+
+test("auto caps HiDPI, responds at 55 FPS and returns slowly without changing manual modes", () => {
+  const graphics = createGraphics("auto");
+  const ratio = () => graphics.pixelRatio(1920, 1080, 1.5);
+  assert.equal(ratio(), 1);
+  assert.equal(graphics.pixelRatio(1280, 720, 2), 1.5);
+  graphics.sample(0);
+  run(graphics, 0, 1260, 18);
+  assert.equal(graphics.preset.id, "high");
+  assert.ok(ratio() < 1 && ratio() > .8);
+  assert.equal(graphics.pressure, 1);
+  run(graphics, 1260, 10000, 16);
+  assert.equal(graphics.pressure, 0);
+  assert.equal(ratio(), 1);
+  graphics.select("high");
+  run(graphics, 0, 10000, 35);
+  assert.equal(ratio(), 1.5);
+  assert.equal(graphics.pressure, 0);
+});
+
+test("1% low averages the slowest frame times and excludes menus and hidden tabs", () => {
+  const graphics = createGraphics();
+  graphics.sample(0);
+  run(graphics, 0, 1980, 10);
+  graphics.sample(2010);
+  graphics.sample(2060);
+  assert.equal(graphics.lowFps(), 25);
+  run(graphics, 2060, 3000, 10);
+  assert.equal(graphics.lowFps(), 100);
+  graphics.sample(5061, true);
+  assert.equal(graphics.lowFps(), undefined);
+});
+
+test("isolated asset stalls do not reduce resolution, recurring misses do", () => {
+  const graphics = createGraphics();
+  graphics.sample(0);
+  let time = 0;
+  for (let i = 1; i <= 200; i++) graphics.sample(time += i === 81 ? 180 : 16);
+  assert.equal(graphics.pressure, 0);
+  for (let i = 1; i <= 200; i++) graphics.sample(time += i % 6 === 0 ? 33 : 16);
+  assert.equal(graphics.pressure, 2);
+});

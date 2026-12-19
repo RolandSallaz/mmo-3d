@@ -72,7 +72,9 @@ const skySettings = {
 };
 
 export function createLiveSpace() {
-  let galaxy, spiral, particles, gpu = false;
+  let galaxy, spiral, particles, gpu = false, combined = false;
+  const background = { version: 0 };
+  const staticStars = {};
   let nebula, lastX, lastY, lastTime, vx = 0, vy = 0;
   // Slow distant effects share a surface. Nearby particles and parallax
   // remain at display rate, independent of the sky's refresh interval.
@@ -99,21 +101,25 @@ export function createLiveSpace() {
       paint.globalCompositeOperation = "lighter";
       paintSky(paint, w, h, x, y, t, zone, system, quality, low);
       paint.restore();
+      background.version++;
     }
-    target.drawImage(sky, 0, 0, w, h);
+    if (!combined) target.drawImage(sky, 0, 0, w, h);
   }
 
   function paintSky(c, w, h, x, y, t, zone, system, quality, low) {
     const px = w * (.215 - Math.sin(x / 16000) * .035);
     const py = h * (.255 - Math.sin(y / 16000) * .055);
     const scale = Math.min(w / 680, h / 425);
-    if (!low) nebula ??= createNebula() ?? (() => null);
-    const field = !low && nebula(w, h, x, y, t, zone, quality, px, py, scale);
-    if (field) {
-      c.globalAlpha = zone === 3 ? .95 : .86;
-      c.drawImage(field, 0, 0, w, h);
-    } else {
-      glow(c, w * (.5 + .3 * Math.sin(t * .04)), h * .35, h * .6, accents[zone], .13);
+    background.field = low ? null : [w, h, x, y, t, zone, quality, px, py, scale];
+    if (!combined || low) {
+      if (!low) nebula ??= createNebula() ?? (() => null);
+      const field = !low && nebula(...background.field);
+      if (field) {
+        c.globalAlpha = zone === 3 ? .95 : .86;
+        c.drawImage(field, 0, 0, w, h);
+      } else {
+        glow(c, w * (.5 + .3 * Math.sin(t * .04)), h * .35, h * .6, accents[zone], .13);
+      }
     }
     spiral = undefined;
     if (system === "lumena" || (!low && system === "belt")) {
@@ -134,7 +140,7 @@ export function createLiveSpace() {
     return particles;
   }
 
-  function draw(c, w, h, x, y, time, system, quality) {
+  function draw(c, w, h, x, y, time, system, quality, layers, layerCount, opacity) {
     const zone = zones[system] ?? 0;
     const low = quality === "low" || quality === "performance";
     const t = time / 1000;
@@ -150,8 +156,10 @@ export function createLiveSpace() {
     c.save();
     c.globalCompositeOperation = "lighter";
     const ready = Boolean(renderer()?.ready);
-    if (gpu !== ready) {
+    const merge = Boolean(particles?.hasSky);
+    if (gpu !== ready || combined !== merge) {
       gpu = ready;
+      combined = merge;
       lastPaint = -Infinity;
     }
     drawSky(c, w, h, x, y, t, zone, system, quality, low);
@@ -165,7 +173,12 @@ export function createLiveSpace() {
         spiral.width = w;
         spiral.height = h;
       }
-      particles.draw(c, w, h, x, y, vx, vy, t, colors[zone], zone === 3, count, spiral);
+      background.image = sky;
+      background.layers = layers;
+      background.count = layerCount;
+      background.opacity = opacity;
+      particles.draw(c, w, h, x, y, vx, vy, t, colors[zone], zone === 3, count, spiral,
+        combined ? background : undefined);
     } else drawCanvasParticles(c, w, h, x, y, t, zone, count);
     event(c, w, h, t, zone);
     c.restore();
@@ -200,6 +213,13 @@ export function createLiveSpace() {
       }
     }
   }
+  draw.hasSky = () => Boolean(renderer()?.hasSky);
+  draw.stars = (ctx, w, h, x, y, layers, count, opacity) => {
+    staticStars.layers = layers;
+    staticStars.count = count;
+    staticStars.opacity = opacity;
+    particles.drawStars(ctx, w, h, x, y, staticStars);
+  };
   draw.tunnel = (ctx, x, y, w, h, progress) => drawTunnel(ctx, x, y, w, h, progress, renderer());
   draw.beginBursts = ctx => renderer()?.beginBursts(ctx);
   return draw;

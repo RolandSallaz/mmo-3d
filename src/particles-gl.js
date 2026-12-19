@@ -1,3 +1,4 @@
+import { createSkyPass } from "./sky-gl.js";
 import { createBurstBatch } from "./bursts-gl.js";
 
 // The instance data never changes. Only camera, velocity, time and palette
@@ -111,7 +112,7 @@ function hardwareContext() {
 export function createParticleRenderer(points, spiralPoints, gl = hardwareContext()) {
   if (!gl) return;
   const canvas = gl.canvas;
-  let program, uniforms, field, spiral, bursts;
+  let program, uniforms, field, spiral, bursts, sky;
   function instances(data) {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -141,7 +142,7 @@ export function createParticleRenderer(points, spiralPoints, gl = hardwareContex
   }
   function init() {
     uniforms = null;
-    bursts = null;
+    bursts = sky = null;
     program = compile(vertex, fragment);
     if (!program) return;
     gl.useProgram(program);
@@ -151,6 +152,7 @@ export function createParticleRenderer(points, spiralPoints, gl = hardwareContex
     spiral = instances(spiralPoints.flatMap(({ r, angle }) => [r, angle, 0, 0]));
     gl.enable(gl.BLEND);
     bursts = createBurstBatch(gl, compile);
+    sky = createSkyPass(gl, compile, instances);
   }
   function resize(ctx) {
     const width = ctx.canvas.width, height = ctx.canvas.height;
@@ -160,11 +162,12 @@ export function createParticleRenderer(points, spiralPoints, gl = hardwareContex
     }
     gl.viewport(0, 0, width, height);
   }
-  function beginField(ctx, w, h, x, y, jump = -1) {
+  function beginField(ctx, w, h, x, y, jump = -1, background, cameraX, cameraY) {
     resize(ctx);
-    gl.useProgram(program);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    if (background) sky(background, w, h, cameraX, cameraY);
+    gl.useProgram(program);
     gl.uniform2f(uniforms.view, w, h);
     gl.uniform1f(uniforms.density, canvas.width / w);
     gl.uniform3f(uniforms.jump, x, y, jump);
@@ -175,6 +178,14 @@ export function createParticleRenderer(points, spiralPoints, gl = hardwareContex
   canvas.addEventListener("webglcontextrestored", init);
   return {
     get ready() { return Boolean(uniforms) && !gl.isContextLost(); },
+    get hasSky() { return this.ready && Boolean(sky); },
+    drawStars(ctx, w, h, x, y, background) {
+      resize(ctx);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      sky(background, w, h, x, y);
+      ctx.drawImage(canvas, 0, 0, w, h);
+    },
     beginBursts(ctx) {
       if (!this.ready || !bursts) return;
       resize(ctx);
@@ -188,8 +199,8 @@ export function createParticleRenderer(points, spiralPoints, gl = hardwareContex
       ctx.drawImage(canvas, 0, 0, w, h);
       return true;
     },
-    draw(ctx, w, h, x, y, vx, vy, t, accent, pirate, count, galaxy) {
-      beginField(ctx, w, h, 0, 0);
+    draw(ctx, w, h, x, y, vx, vy, t, accent, pirate, count, galaxy, background) {
+      beginField(ctx, w, h, 0, 0, -1, background, x, y);
       gl.uniform2f(uniforms.camera, x, y);
       gl.uniform2f(uniforms.velocity, vx, vy);
       gl.uniform1f(uniforms.time, t);

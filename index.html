@@ -478,7 +478,7 @@
           </label>
           <label class="sound-enable"><input id="settings-space" type="checkbox"> Живой космос</label>
           <label class="sound-enable"><input id="settings-metrics" type="checkbox"> FPS и сеть в полёте</label>
-          <p>В автоматическом режиме игра снижает разрешение и детализацию при падении FPS и восстанавливает их, когда нагрузка уменьшается.</p>
+          <p>Режим «Авто» подстраивает разрешение и детализацию мира для 60 FPS. Интерфейс и подписи остаются чёткими.</p>
         </fieldset>
         <p id="account-info"></p>
         <button id="logout" type="button" class="console-action">Выйти из игры</button>
@@ -487,8 +487,10 @@
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>
       <div id="flight-metrics" hidden>
         <div id="frame-metrics"></div>
+        <div id="model-metrics"></div>
         <div id="network-metrics"></div>
       </div>
+      <canvas id="world-labels" aria-hidden="true" hidden></canvas>
       <aside id="pilot-recovery" role="status" hidden>
         <strong>Корабль уничтожен</strong>
         <span>Возвращение в ангар…</span>
