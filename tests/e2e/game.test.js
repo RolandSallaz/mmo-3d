@@ -997,6 +997,23 @@ test("GPU particles render two sky batches and one mixed impact batch, then reco
       ctx.clearRect(0, 0, 480, 180);
       batch.flush(ctx, 480, 180, 1);
       const cleared = canvas.toDataURL() === empty;
+      // Two nearby impacts share smoke but retain both flashes and debris.
+      const scaled = layer.beginBursts(ctx, .75);
+      scaled.blast(80, 90, .03, 7);
+      scaled.blast(84, 90, .03, 8);
+      const atlas = document.createElement("canvas");
+      atlas.width = 128;
+      atlas.height = 96;
+      const ink = atlas.getContext("2d");
+      ink.fillStyle = "cyan";
+      ink.fillRect(16, 16, 16, 16);
+      scaled.shields.add(atlas, 400, 90, 48, 9);
+      scaled.flush(ctx, 480, 180, 2);
+      const flash = ctx.getImageData(80, 90, 1, 1).data[0] > 0;
+      const shield = ctx.getImageData(400, 90, 1, 1).data[1] > 200;
+      ctx.clearRect(0, 0, 480, 180);
+      scaled.flush(ctx, 480, 180, 2);
+      const drained = canvas.toDataURL() === empty;
       layer.drawTunnel(ctx, 240, 90, 480, 180, .5);
       const tunnel = canvas.toDataURL() !== empty;
       const error = gl.getError();
@@ -1016,10 +1033,10 @@ test("GPU particles render two sky batches and one mixed impact batch, then reco
       const restored = wait("webglcontextrestored");
       ext.restoreContext();
       await restored;
-      return { visible, calls, hits, painted, cleared, tunnel, error, stopped, ready: layer.ready && Boolean(layer.beginBursts(ctx)?.combat) };
+      return { visible, calls, hits, painted, cleared, flash, shield, drained, tunnel, error, stopped, ready: layer.ready && Boolean(layer.beginBursts(ctx)?.combat) };
     });
-    assert.deepEqual(result, { visible: true, calls: [180, 560, 180, 560, 3, 7, 180], hits: [true, true, true],
-      painted: [true, true, true], cleared: true, tunnel: true, error: 0, stopped: true, ready: true });
+    assert.deepEqual(result, { visible: true, calls: [180, 560, 180, 560, 3, 7, 1, 2, 2, 1, 180], hits: [true, true, true],
+      painted: [true, true, true], cleared: true, flash: true, shield: true, drained: true, tunnel: true, error: 0, stopped: true, ready: true });
   } finally {
     await page.close();
   }

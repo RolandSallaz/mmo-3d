@@ -1,14 +1,36 @@
+import { createRemnantPass } from "./remnant-gl.js";
 import { createNebula, screenVertex } from "./nebula-gl.js";
 
 const skyFragment = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D landmarks, clouds;
+uniform vec2 landmarkScale;
 uniform float strength;
+uniform sampler2D gas, knots;
+uniform vec4 disk;
+uniform vec4 turns;
+uniform float diskPulse;
+vec2 rotateBack(vec2 p, vec2 axis) {
+  return vec2(dot(p,axis), dot(p,vec2(-axis.y,axis.x)));
+}
 out vec4 color;
 void main() {
-  vec3 light = texture(landmarks, vec2(uv.x, 1.-uv.y)).rgb;
+  vec3 light = texture(landmarks, vec2(uv.x, 1.-uv.y) * landmarkScale).rgb;
   if (strength > 0.) light += strength * texture(clouds, uv).rgb;
+  if (disk.z > 0.) {
+    vec2 p = rotateBack((vec2(uv.x,1.-uv.y)-disk.xy)*disk.zw,vec2(.908966,-.416871));
+    p.y /= .55;
+    float r = length(p);
+    if (r < 1.) {
+      light += .76 * texture(gas,.5+.5*rotateBack(p,turns.xy)).rgb;
+      light += .65 * texture(knots,.5+.5*rotateBack(p,turns.zw)).rgb;
+      float d = r * 2.56;
+      vec3 core = mix(vec3(1.,.98,.855),vec3(.75,.6,.44),min(1.,d/.14));
+      core = mix(core,vec3(.29,.135,.173),clamp((d-.14)/.36,0.,1.));
+      light += core * clamp(2.-2.*d,0.,1.) * diskPulse;
+    }
+  }
   color = vec4(light, 1.);
 }`;
 
@@ -61,9 +83,15 @@ void main() {
 export function createSkyPass(gl, compile, instances) {
   const sky = compile(screenVertex, skyFragment);
   const stars = compile(starVertex, starFragment);
-  if (!sky || !stars) return;
+  const remnant = createRemnantPass(gl, compile);
+  if (!sky || !stars || !remnant) return;
   // Unit 1 stays reserved for the nebula's noise lattice.
   const nebula = createNebula(gl);
+  const disk = gl.getUniformLocation(sky, "disk");
+  const turns = gl.getUniformLocation(sky, "turns");
+  const pulse = gl.getUniformLocation(sky, "diskPulse");
+  let uploaded = false;
+  const landmarkScale = gl.getUniformLocation(sky, "landmarkScale");
   const strength = gl.getUniformLocation(sky, "strength");
   gl.useProgram(sky);
   gl.uniform1i(gl.getUniformLocation(sky, "landmarks"), 0);
@@ -98,9 +126,31 @@ export function createSkyPass(gl, compile, instances) {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, clouds || texture);
       gl.activeTexture(gl.TEXTURE0);
+      const spiral = background.spiral;
+      if (spiral?.disks) {
+        if (!uploaded) {
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          for (const [name, unit] of [["gas", 3], ["knots", 4]]) {
+            gl.activeTexture(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, spiral.disks[name]);
+            gl.uniform1i(gl.getUniformLocation(sky, name), unit);
+          }
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          gl.activeTexture(gl.TEXTURE0);
+          uploaded = true;
+        }
+        const t = background.time, a = t * .095, b = a + .14 * Math.sin(t * .42);
+        gl.uniform4f(disk, spiral.x / w, spiral.y / h, w / spiral.radius, h / spiral.radius);
+        gl.uniform4f(turns, Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b));
+        gl.uniform1f(pulse, .93 + .07 * Math.sin(t * .9));
+      } else gl.uniform4f(disk, 0, 0, 0, 0);
+      gl.uniform2f(landmarkScale, background.uScale ?? 1, background.vScale ?? 1);
       gl.uniform1f(strength, clouds ? (field[5] === 3 ? .95 : .86) : 0);
       gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (background.remnant) remnant(field, background.time);
     }
     if (!layers) return;
     gl.useProgram(stars);

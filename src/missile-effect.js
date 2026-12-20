@@ -61,8 +61,10 @@ export function drawMissiles(context, sprites, impacts, originX, originY, time, 
       missile.count = Math.min(HISTORY, (missile.count ?? 0) + 1);
     }
     let inView = near;
-    for (let i = missile.count - 1; i > 0; i -= particleStep) {
-      const previous = (head + trail.length - 2 * Math.min(i, particleStep)) % trail.length;
+    const far = Math.abs(x - width / 2) > width * .35 || Math.abs(y - height / 2) > height * .35;
+    const stride = particleStep > 1 && far && sprites.size >= 12 ? Math.max(3, particleStep) : particleStep;
+    for (let i = missile.count - 1; i > 0; i -= stride) {
+      const previous = (head + trail.length - 2 * Math.min(i, stride)) % trail.length;
       const ax = originX + trail[previous], ay = originY + trail[previous+1];
       const bx = originX + trail[head], by = originY + trail[head+1];
       head = previous;

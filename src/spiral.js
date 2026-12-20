@@ -54,7 +54,7 @@ export const spiralPoints = Array.from({ length: 560 }, (_, i) => ({
 
 export function createSpiral() {
   const gas = disk(0), knots = disk(1);
-  return (c, x, y, radius, t, count) => {
+  const draw = (c, x, y, radius, t, count) => {
     c.save();
     c.translate(x, y);
     c.rotate(-.43);
@@ -87,4 +87,5 @@ export function createSpiral() {
     c.fillRect(-150, -150, 300, 300);
     c.restore();
   };
+  return Object.assign(draw, { gas, knots });
 }

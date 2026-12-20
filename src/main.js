@@ -1118,15 +1118,18 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   const { window: mapWindow, canvas, context: mapContext, cache } = map;
   if (mapWindow.hidden) return;
   const galaxy = mapWindow.mode === "galaxy";
-  const { systems, zones } = worldTopology();
   const showContacts = map === minimap;
+  if (!galaxy && cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange &&
+      time - cache.lastDraw < graphics.preset.mapMs) return;
+  const { systems, zones } = worldTopology();
   const currentSystem = closestSystem(systems, localSprite);
   if (galaxy) {
     if (cache.lastDraw !== -Infinity && cache.systemId === currentSystem.id && cache.galaxyDestination === galaxyDestination) return;
-  } else if (cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange &&
-      time - cache.lastDraw < graphics.preset.mapMs) return;
+  }
   const size = canvas.clientWidth;
   if (!size) return;
+  const refreshContacts = cache.lastDraw === -Infinity || time - (cache.contactsAt ?? -Infinity) >= 100;
+  if (refreshContacts) cache.contactsAt = time;
   cache.lastDraw = time;
   const pixels = Math.max(1, Math.round(size * Math.min(devicePixelRatio, Math.max(1, graphics.preset.pixelRatio))));
   if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
@@ -1309,22 +1312,43 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
     mapContext.strokeRect(x - 5, y - 5, 10, 10);
     mark(rally, 9);
   }
+  const snapshots = cache.contacts ??= new WeakMap();
   const contacts = pirateShip ? [pirateShip, ...visiblePlayers.values()] : visiblePlayers.values();
   for (const player of contacts) {
     const ally = party.isAlly(player.id);
     if (!player.hp || (!showContacts && !player.local && !ally)) continue;
-    const x = (player.x - left) * scale;
-    const y = (player.y - top) * scale;
+    // Keep the pilot, party and selected target live. Sample distant
+    // contacts in world coordinates so panning never detaches their hitboxes.
+    let contact = player;
+    if (showContacts && !player.local && !ally && player.id !== selectionId &&
+        (Math.abs(player.x - localSprite.x) > viewWidth / 2 || Math.abs(player.y - localSprite.y) > viewHeight / 2)) {
+      contact = snapshots.get(player);
+      if (!contact) {
+        contact = {};
+        snapshots.set(player, contact);
+      }
+      if (contact.at !== cache.contactsAt) {
+        contact.at = cache.contactsAt;
+        contact.x = player.x;
+        contact.y = player.y;
+        contact.id = player.id;
+        contact.hostile = player.hostile;
+      }
+    }
+    const x = (contact.x - left) * scale;
+    const y = (contact.y - top) * scale;
+    if (x < -3 || y < -3 || x > size + 3 || y > size + 3) continue;
     mapContext.fillStyle = player.hostile ? HOSTILE_NAME_COLOR : ally ? PARTY_COLOR
       : player.local ? "#7ee8ff" : player.labelColor ?? "#fff";
-    const size = ally ? 6 : 4;
-    mapContext.fillRect(x - size / 2, y - size / 2, size, size);
-    mark(player, 7, ally ? `${player.nickname} · группа` : player.hoverLabel ?? player.nickname);
+    const side = ally ? 6 : 4;
+    mapContext.fillRect(x - side / 2, y - side / 2, side, side);
+    mark(contact, 7, ally ? `${player.nickname} · группа` : player.hoverLabel ?? player.nickname);
   }
   if (showContacts) {
     for (const alien of wildNoctils.values()) {
       if (!alien.hp || (alien.kind !== CRYONITE && alien.kind !== FROST_HEART)) continue;
       const x = (alien.x - left) * scale, y = (alien.y - top) * scale;
+      if (x < -8 || y < -8 || x > size + 8 || y > size + 8) continue;
       drawCryoniteMarker(mapContext, x, y, alien.kind === FROST_HEART, null, true);
       mark(alien, 7);
     }
@@ -1419,8 +1443,11 @@ function drawWorld(time) {
   }
 }
 
+let busyUntil = -Infinity;
+let busyEffects = false;
 function drawWorldFrame(time) {
-  if (inventoryDialog.open && previousFrame !== undefined && time - previousFrame < MODAL_FRAME_MS - 1) {
+  const mapOpen = !worldMap.window.hidden;
+  if ((inventoryDialog.open || mapOpen) && previousFrame !== undefined && time - previousFrame < MODAL_FRAME_MS - 1) {
     frame = requestAnimationFrame(drawWorld);
     return;
   }
@@ -1432,7 +1459,7 @@ function drawWorldFrame(time) {
   const viewHeight = world.clientHeight;
   const width = viewWidth / cameraZoom;
   const height = viewHeight / cameraZoom;
-  const stats = graphics.sample(time, inventoryDialog.open || settingsDialog.open || document.hidden, renderLists.detail.crowded);
+  const stats = graphics.sample(time, mapOpen || inventoryDialog.open || settingsDialog.open || document.hidden, renderLists.detail.crowded);
   const deviceRatio = graphics.pixelRatio(viewWidth, viewHeight, devicePixelRatio);
   const ratio = deviceRatio * cameraZoom;
   const pixelWidth = Math.round(viewWidth * deviceRatio);
@@ -1467,14 +1494,18 @@ function drawWorldFrame(time) {
   gameAudio.setThrust(Boolean(localSprite.hp && time < (localSprite.thrustUntil ?? 0)));
   const centerX = width / 2;
   const centerY = height / 2;
+  // Hold the lower texture budget across short gaps between volleys.
+  if (missileSprites.size + missileImpacts.length * 4 + laserEffects.length >= 48) busyUntil = time + 800;
+  busyEffects = mapOpen || (graphics.mode !== "ultra" && time < busyUntil);
   const gpuSky = liveSpace.hasSky();
   const opacity = drawSpaceBackdrop(context, width, height, localSprite.x, localSprite.y,
     gpuSky ? undefined : drawStarLayers, liveSpaceToggle.checked);
 
   if (liveSpaceToggle.checked) {
     const sector = closestSystem(worldTopology().systems, localSprite);
-    liveSpace(context, width, height, localSprite.x, localSprite.y, time, sector.id, graphics.preset.id,
-      starLayers, graphics.preset.stars, opacity);
+    liveSpace(context, width, height, localSprite.x, localSprite.y, time, sector.id,
+      busyEffects && (graphics.preset.id === "high" || graphics.preset.id === "ultra") ? "medium" : graphics.preset.id,
+      starLayers, graphics.preset.stars, opacity, busyEffects);
     animating = true;
   } else if (gpuSky) {
     liveSpace.stars(context, width, height, localSprite.x, localSprite.y, starLayers, graphics.preset.stars, opacity);
@@ -1487,7 +1518,7 @@ function drawWorldFrame(time) {
   const sunVisible = circleVisible(sunX, sunY, glowRadius, width, height);
   if (sunVisible) {
     renderSun ??= createSunRenderer();
-    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.lowDetail, width, height);
+    renderSun(context, sunX, sunY, SUN_RADIUS, time, graphics.lowDetail || busyEffects, width, height);
     animating = true;
   }
 
@@ -1498,7 +1529,7 @@ function drawWorldFrame(time) {
   const halo = PLANET_RADIUS * (ATMOSPHERE_SCALE - 1);
   if (circleVisible(planetLeft + PLANET_RADIUS, planetTop + PLANET_RADIUS, PLANET_RADIUS + halo, width, height)) {
     const rotatingPlanet = renderPlanet?.(time, (sun.x - planetX) / PLANET_ORBIT_RADIUS,
-      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.lowDetail, diameter * ATMOSPHERE_SCALE * ratio, null,
+      (planetY - sun.y) / PLANET_ORBIT_RADIUS, graphics.lowDetail || busyEffects, diameter * ATMOSPHERE_SCALE * ratio, null,
       { x: planetLeft + PLANET_RADIUS, y: planetTop + PLANET_RADIUS, extent: PLANET_RADIUS + halo, width, height });
     if (rotatingPlanet || planet.naturalWidth) {
       const padding = rotatingPlanet ? halo : 0;
@@ -1609,7 +1640,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
     target.save();
     if (body.heatRadius) {
       renderSun ??= createSunRenderer();
-      renderSun(target, x, y, radius, time, graphics.lowDetail, width, height, body.id === "star:nival");
+      renderSun(target, x, y, radius, time, graphics.lowDetail || busyEffects, width, height, body.id === "star:nival");
     } else {
       if (!remotePlanetInputs.has(body.id)) {
         const color = body.color.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16));
@@ -1624,7 +1655,7 @@ function drawRemoteBodies(target, bodies, center, width, height, scale, time) {
       const { a, b } = target.getTransform();
       const density = Math.hypot(a, b);
       const image = renderPlanet?.(time, Math.cos(angle), -Math.sin(angle),
-        graphics.lowDetail, outer * 2 * density, planet, { x, y, extent: outer, width, height });
+        graphics.lowDetail || busyEffects, outer * 2 * density, planet, { x, y, extent: outer, width, height });
       if (image) {
         target.drawImage(image, x - outer, y - outer, outer * 2, outer * 2);
       } else {
@@ -2042,10 +2073,10 @@ const renderLists = {
 };
 
 function drawShips(time, width, height, ratio, stations) {
-  const view = { width, height, particleStep: graphics.particleStep };
+  const view = { width, height, particleStep: busyEffects ? Math.max(2, graphics.particleStep) : graphics.particleStep };
   if (slimeImpacts.length || noctilBursts.length || missileImpacts.length || missileSprites.size || laserEffects.length ||
       wildNoctils.get(`npc:noctil:${FROST_HEART}`)?.strikeAt) {
-    view.bursts = liveSpace.beginBursts(context);
+    view.bursts = liveSpace.beginBursts(context, busyEffects ? .75 : 1);
   }
   const { entries, firingAt, projectiles, meteors, aliens, visibleStations, modelStations } = renderLists;
   const trailShips = graphics.preset.trails ? renderLists.trails : null;
@@ -2201,7 +2232,7 @@ function drawShips(time, width, height, ratio, stations) {
     context.drawImage(image, station.x - w / 2, station.y - h / 2, w, h);
   }
   const welding = setBattleDetail(entries, width, height, selectionId, graphics.pressure, renderLists.detail);
-  if (welding && !view.bursts) view.bursts = liveSpace.beginBursts(context);
+  if (welding && !view.bursts) view.bursts = liveSpace.beginBursts(context, busyEffects ? .75 : 1);
   const wakes = trailShips && liveSpace.hasSky() ? renderShipModels.beginWakes() : undefined;
   if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time, wakes, selectionId);
   const bounds = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens, wakes);
@@ -2273,15 +2304,15 @@ function drawShips(time, width, height, ratio, stations) {
 
   const missilesVisible = drawMissiles(context, missileSprites, missileImpacts,
     width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
-  view.bursts?.flush(context, width, height, view.particleStep);
 
   let showShield = false;
   for (const { sprite, x, y } of entries) {
     const shield = SHIELD_MODELS[sprite.shieldModel];
     if (!shield || sprite.shield <= 0) continue;
-    drawShieldShell(context, shield, x, y, time);
+    drawShieldShell(context, shield, x, y, time, entries.length >= 8 ? view.bursts?.shields : undefined);
     showShield = true;
   }
+  view.bursts?.flush(context, width, height, view.particleStep);
 
   for (const { sprite, x, y } of entries) {
     if (sprite.frozenUntil) drawFrozenHull(context, sprite, x, y, sprite.frozenUntil - simulationTime);

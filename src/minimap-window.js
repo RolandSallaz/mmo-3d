@@ -672,7 +672,30 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
 }
 
 // A small diamond marks a patrol. The larger, crowned marker is the boss.
+// Only the fixed site captions and the two compact contact icons use this cache.
+const cryoniteIcons = new Map();
 export function drawCryoniteMarker(ctx, x, y, boss, label, compact = false) {
+  const key = [boss, label, compact].join("/");
+  let icon = cryoniteIcons.get(key);
+  if (!icon) {
+    const canvas = document.createElement("canvas");
+    const brush = canvas.getContext("2d");
+    brush.font = "600 11px system-ui";
+    const half = label ? Math.ceil(brush.measureText(label).width / 2) + 4 : compact ? 8 : 12;
+    const top = compact ? 8 : 12;
+    canvas.width = half * 4;
+    canvas.height = (top + (label ? 32 : top)) * 2;
+    brush.scale(2, 2);
+    const caption = paintCryoniteMarker(brush, half, top, boss, label, compact);
+    icon = { canvas, half, top, caption };
+    cryoniteIcons.set(key, icon);
+  }
+  const { canvas, half, top, caption } = icon;
+  ctx.drawImage(canvas, x - half, y - top, canvas.width / 2, canvas.height / 2);
+  if (caption) return { captionX: x, captionY: y + caption.captionY - top, captionWidth: caption.captionWidth };
+}
+
+function paintCryoniteMarker(ctx, x, y, boss, label, compact) {
   ctx.save();
   ctx.translate(x, y);
   ctx.lineWidth = 1.5;

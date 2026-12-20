@@ -1,3 +1,5 @@
+import { createShieldBatch } from "./shields-gl.js";
+import { EXPLOSION_MS } from "./explosion-effect.js";
 import { createCombatBatch } from "./combat-gl.js";
 
 // One instance per impact. Each six-vertex group is a separate particle,
@@ -14,6 +16,34 @@ const vec2 corners[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec
 void main() {
   int i = gl_VertexID / 6 * stride;
   int kind = int(impact.w);
+  if (kind >= 3) {
+    float n = float(i);
+    float t = impact.z;
+    float age = t * ${EXPLOSION_MS}.;
+    float angle = params.x + n*2.39996;
+    float drift = (13.+n*3.2)*sqrt(t);
+    float size = 12.+t*(19.+float(i%4)*3.);
+    shape = 5;
+    tint = vec4(.24,.21,.25,.46*sin(3.14159*pow(t,.65)));
+    if (kind == 4) {
+      shape = 6;
+      float phase = (age-n*15.)/(260.+n*21.);
+      if (i == 0) {
+        drift = 0.;
+        size = 48.+age*.08;
+        tint.a = pow(max(0.,1.-age/160.),1.4);
+      } else {
+        angle = params.x-n*2.21;
+        drift = (9.+n*5.)*pow(max(phase,0.),.7);
+        size = 8.+phase*(18.+float(i%3)*4.);
+        tint.a = phase < 0. ? 0. : .77*pow(max(0.,1.-phase),1.6);
+      }
+    }
+    uv = corners[gl_VertexID%6];
+    vec2 pos = impact.xy + drift*vec2(cos(angle),sin(angle)) + uv*size;
+    gl_Position = tint.a <= .001 ? vec4(2.,2.,0.,1.) : vec4(pos/view*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);
+    return;
+  }
   if (i >= (kind == 0 ? 18 : kind == 1 ? 23 : 27)) {
     gl_Position = vec4(2.,2.,0.,1.);
     return;
@@ -69,7 +99,11 @@ flat in int shape;
 out vec4 color;
 void main() {
   color = tint;
-  if (shape == 0) {
+  if (shape >= 5) {
+    float r = length(uv);
+    color.a *= 1.-smoothstep(.1,1.,r);
+    if (shape == 6) color.rgb = mix(vec3(1.,.96,.83),vec3(.95,.22,.03),smoothstep(0.,.65,r));
+  } else if (shape == 0) {
     if (abs(uv.y) > min(1.-uv.x, 1.+uv.x*2.2)) discard;
     if (uv.y>0.) color.rgb = vec3(.29,.60,1.);
   } else if (shape != 2) {
@@ -96,7 +130,23 @@ export function createBurstBatch(gl, compile) {
     gl.vertexAttribPointer(i, i ? 2 : 4, gl.FLOAT, false, 24, i * 16);
     gl.vertexAttribDivisor(i, 1);
   }
-  let used = 0;
+  const shields = createShieldBatch(gl, compile);
+  const smokeCells = new Set();
+  const smoke = new Float32Array(256 * 6), fire = new Float32Array(256 * 6);
+  let smokeUsed = 0, fireUsed = 0;
+  function cloud(target, offset, x, y, age, kind, angle) {
+    target[offset++] = x;
+    target[offset++] = y;
+    target[offset++] = age;
+    target[offset++] = kind;
+    target[offset++] = angle;
+    return offset + 1;
+  }
+  function drawGroup(source, length, count, step) {
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, source, 0, length);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * Math.ceil(count / step), length / 6);
+  }
+  let used = 0, scale = 1;
   function add(x, y, age, kind, seed, radius) {
     if (used >= data.length) return false;
     data[used++] = x;
@@ -109,12 +159,34 @@ export function createBurstBatch(gl, compile) {
   }
   return {
     combat,
-    reset() { used = 0; combat?.reset(); },
+    shields,
+    reset(resolution = 1) {
+      scale = resolution;
+      used = 0;
+      smokeCells.clear();
+      smokeUsed = fireUsed = 0;
+      shields?.reset();
+      combat?.reset();
+    },
+    blast(x, y, age, seed) {
+      if (used >= data.length) return false;
+      const key = Math.floor(x / 36) * 65536 + Math.floor(y / 36);
+      const angle = seed % (2*Math.PI);
+      if (!smokeCells.has(key)) {
+        smokeCells.add(key);
+        smokeUsed = cloud(smoke, smokeUsed, x, y, age, 3, angle);
+      }
+      if (age * EXPLOSION_MS < 480) fireUsed = cloud(fire, fireUsed, x, y, age, 4, angle);
+      return add(x, y, age, 1, angle, 0);
+    },
     ice: (x, y, age) => add(x, y, age, 0, 0, 0),
     explosion: (x, y, age, seed) => add(x, y, age, 1, seed % (2*Math.PI), 0),
     noctil: (x, y, age, seed, radius) => add(x, y, age, 2, seed % 1, radius),
     flush(ctx, width, height, step) {
-      if (!used && !combat?.pending) return;
+      if (!used && !combat?.pending && !shields?.pending) return;
+      const w = Math.max(1, Math.round(gl.canvas.width * scale));
+      const h = Math.max(1, Math.round(gl.canvas.height * scale));
+      gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT);
       combat?.draw(width, height);
       if (used) {
@@ -123,12 +195,20 @@ export function createBurstBatch(gl, compile) {
         gl.uniform1i(stride, step);
         gl.bindVertexArray(vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, used);
+
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * Math.ceil(27/step), used/6);
+        if (smokeUsed) drawGroup(smoke, smokeUsed, 9, step);
+        if (fireUsed) {
+          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          drawGroup(fire, fireUsed, 7, step);
+          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
+        drawGroup(data, used, 27, step);
       }
-      ctx.drawImage(gl.canvas, 0, 0, width, height);
-      used = 0;
+      if (shields?.pending) shields.draw(width, height);
+      ctx.drawImage(gl.canvas, 0, gl.canvas.height - h, w, h, 0, 0, width, height);
+      gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+      this.reset();
     },
   };
 }

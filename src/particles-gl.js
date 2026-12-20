@@ -186,10 +186,10 @@ export function createParticleRenderer(points, spiralPoints, gl = hardwareContex
       sky(background, w, h, x, y);
       ctx.drawImage(canvas, 0, 0, w, h);
     },
-    beginBursts(ctx) {
+    beginBursts(ctx, scale) {
       if (!this.ready || !bursts) return;
       resize(ctx);
-      bursts.reset();
+      bursts.reset(scale);
       return bursts;
     },
     drawTunnel(ctx, x, y, w, h, progress) {

@@ -3,12 +3,21 @@ import { ICE, FROST, frostZones } from "../shared/cryonite.js";
 
 const TAU = Math.PI * 2;
 
+const halos = new Map();
 function halo(ctx, radius, color) {
-  const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
-  gradient.addColorStop(0, color);
-  gradient.addColorStop(1, "#249fff00");
-  ctx.fillStyle = gradient;
-  ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+  let image = halos.get(color);
+  if (!image) {
+    image = document.createElement("canvas");
+    image.width = image.height = 128;
+    const brush = image.getContext("2d");
+    const gradient = brush.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(1, "#249fff00");
+    brush.fillStyle = gradient;
+    brush.fillRect(0, 0, 128, 128);
+    halos.set(color, image);
+  }
+  ctx.drawImage(image, -radius, -radius, radius * 2, radius * 2);
 }
 
 // Two differently lit facets give the shard a bright cutting edge.

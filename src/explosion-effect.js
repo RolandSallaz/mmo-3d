@@ -28,6 +28,7 @@ export function drawExplosion(context, x, y, age, seed, view) {
   const step = view.particleStep;
   const progress = age / EXPLOSION_MS;
   if (progress >= 1) return;
+  if (view.bursts?.blast?.(x, y, progress, seed)) return true;
   context.save();
   context.globalAlpha = Math.sin(Math.PI * progress ** 0.65) * 0.82;
   for (let i = 0; i < 9; i += step) {

@@ -53,7 +53,7 @@ export function prewarmShield(model) {
   }
 }
 
-export function drawShieldShell(context, model, x, y, time) {
+export function drawShieldShell(context, model, x, y, time, batch) {
   const shell = shellImages.get(model);
   if (!shell) {
     prewarmShield(model);
@@ -69,6 +69,7 @@ export function drawShieldShell(context, model, x, y, time) {
   }
   const { atlas, frameExtent, extent } = shell;
   const frame = Math.floor(time * FRAME_COUNT / SHIMMER_PERIOD) % FRAME_COUNT;
+  if (batch?.add(atlas, x, y, extent, frame)) return;
   const sourceX = (frame % FRAME_COLUMNS) * frameExtent;
   const sourceY = Math.floor(frame / FRAME_COLUMNS) * frameExtent;
   context.drawImage(atlas, sourceX, sourceY, frameExtent, frameExtent,

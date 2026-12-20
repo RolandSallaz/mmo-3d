@@ -1,12 +1,12 @@
 // Small stars reuse the same radial profile at different positions and sizes.
 const glows = new Map();
 export function glow(c, x, y, radius, color, alpha) {
-  if (radius <= 24) {
+  if (radius <= 48) {
     let tile = glows.get(color);
     if (!tile) {
       tile = document.createElement("canvas");
-      tile.width = tile.height = 64;
-      paintGlow(tile.getContext("2d"), 32, 32, 32, color, 1);
+      tile.width = tile.height = 128;
+      paintGlow(tile.getContext("2d"), 64, 64, 64, color, 1);
       glows.set(color, tile);
     }
     c.globalAlpha = alpha;
@@ -194,14 +194,32 @@ function ice(c, t) {
   }
 }
 
+// One reusable strip for the ninety radial tails in the copper belt.
+let ember;
 function remnant(c, t, low) {
+  if (!ember) {
+    ember = document.createElement("canvas");
+    ember.width = 128;
+    ember.height = 8;
+    const brush = ember.getContext("2d");
+    const fade = brush.createLinearGradient(0, 0, 128, 0);
+    fade.addColorStop(0, "#ffd269");
+    fade.addColorStop(1, "#ffd26900");
+    brush.fillStyle = fade;
+    brush.fillRect(0, 1, 128, 6);
+  }
   c.rotate(.38);
   for (let i = 0; i < (low ? 42 : 90); i++) {
     const a = i * 2.4 + t * .04 + .14 * sin(i * 19.7);
     const r = 62 + 13 * sin(3 * a) + 8 * cos(i * 38 + t * .38);
     const x = r * 1.37 * cos(a), y = r * sin(a);
     glow(c, x, y, 34, "#ff7731", .22);
-    streak(c, x, y, x * .49, y * .53, "#ffd269", .34, 1.3);
+    c.save();
+    c.globalAlpha = .34;
+    c.translate(x, y);
+    c.rotate(Math.atan2(-y * .53, -x * .49));
+    c.drawImage(ember, 0, -.87, Math.hypot(x * .49, y * .53), 1.74);
+    c.restore();
     c.beginPath();
     for (let j = 0; j < 17; j++) {
       const theta = a + j * .025;

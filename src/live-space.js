@@ -84,8 +84,19 @@ export function createLiveSpace() {
   function drawSky(target, w, h, x, y, t, zone, system, quality, low) {
     const { limit, interval } = skySettings[quality];
     const ratio = Math.min(target.getTransform().a, limit / Math.max(w, h));
-    const width = Math.max(1, Math.round(w * ratio));
-    const height = Math.max(1, Math.round(h * ratio));
+    // The landmark is anchored in the upper left. Keep full texel density
+    // but omit the empty margins from the animated Canvas upload.
+    const fullWidth = Math.max(1, Math.round(w * ratio));
+    const fullHeight = Math.max(1, Math.round(h * ratio));
+    const crop = combined && !low && system !== "frost-belt";
+    background.remnant = combined && !low && system === "copper-belt";
+    const blank = crop && (system === "lumena" || background.remnant);
+    const reach = system === "drift" || system === "ochre" ? 240 : 190;
+    const pad = reach * Math.min(fullWidth / 680, fullHeight / 425);
+    const width = !crop ? fullWidth : blank ? 1 : Math.ceil(fullWidth * .25 + pad);
+    const height = !crop ? fullHeight : blank ? 1 : Math.ceil(fullHeight * .31 + pad);
+    background.uScale = fullWidth / width;
+    background.vScale = fullHeight / height;
     if (sky.width !== width || sky.height !== height) {
       sky.width = width;
       sky.height = height;
@@ -96,12 +107,14 @@ export function createLiveSpace() {
       previousQuality = quality;
       lastPaint = t;
       paint.save();
-      paint.setTransform(width / w, 0, 0, height / h, 0, 0);
+      paint.setTransform(fullWidth / w, 0, 0, fullHeight / h, 0, 0);
       paint.clearRect(0, 0, w, h);
       paint.globalCompositeOperation = "lighter";
       paintSky(paint, w, h, x, y, t, zone, system, quality, low);
       paint.restore();
-      background.version++;
+      // Fully GPU-rendered systems share one blank landmark texel.
+      if (!blank || !background.blank) background.version++;
+      background.blank = blank;
     }
     if (!combined) target.drawImage(sky, 0, 0, w, h);
   }
@@ -130,9 +143,10 @@ export function createLiveSpace() {
       const radius = Math.min(w * .34, h * .53) * (home ? 1 : .35);
       const count = low ? 160 : spiralPoints.length;
       spiral = { x: galaxyX, y: galaxyY, radius, count, width: w, height: h };
-      galaxy(c, galaxyX, galaxyY, radius, t, gpu ? 0 : count);
+      if (combined) spiral.disks = galaxy;
+      else galaxy(c, galaxyX, galaxyY, radius, t, gpu ? 0 : count);
     }
-    drawSkyObject(c, system, px, py, scale, t, low);
+    if (!background.remnant) drawSkyObject(c, system, px, py, scale, t, low);
   }
 
   function renderer() {
@@ -140,7 +154,7 @@ export function createLiveSpace() {
     return particles;
   }
 
-  function draw(c, w, h, x, y, time, system, quality, layers, layerCount, opacity) {
+  function draw(c, w, h, x, y, time, system, quality, layers, layerCount, opacity, busy) {
     const zone = zones[system] ?? 0;
     const low = quality === "low" || quality === "performance";
     const t = time / 1000;
@@ -163,7 +177,7 @@ export function createLiveSpace() {
       lastPaint = -Infinity;
     }
     drawSky(c, w, h, x, y, t, zone, system, quality, low);
-    const count = skySettings[quality].particles;
+    const count = Math.ceil(skySettings[quality].particles * (busy ? .55 : 1));
     if (gpu) {
       // Zoom can change the world bounds between cached sky refreshes.
       if (spiral && (spiral.width !== w || spiral.height !== h)) {
@@ -173,6 +187,8 @@ export function createLiveSpace() {
         spiral.width = w;
         spiral.height = h;
       }
+      background.spiral = spiral;
+      background.time = t;
       background.image = sky;
       background.layers = layers;
       background.count = layerCount;
@@ -221,7 +237,7 @@ export function createLiveSpace() {
     particles.drawStars(ctx, w, h, x, y, staticStars);
   };
   draw.tunnel = (ctx, x, y, w, h, progress) => drawTunnel(ctx, x, y, w, h, progress, renderer());
-  draw.beginBursts = ctx => renderer()?.beginBursts(ctx);
+  draw.beginBursts = (ctx, scale) => renderer()?.beginBursts(ctx, scale);
   return draw;
 }
 
