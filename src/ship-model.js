@@ -2,6 +2,7 @@ import { CRYONITE, FROST_HEART } from "../shared/cryonite.js";
 import frostHeartUrl from "../assets/frost-heart.glb?url";
 import cryoniteUrl from "../assets/cryonite.glb?url";
 import { createVegaModel } from "./vega-model.js";
+import { createFleetSlots } from "./fleet-slots.js";
 import { createFleetBatches } from "./fleet-batches.js";
 import { batchParts } from "./batch-parts.js";
 import {
@@ -29,8 +30,9 @@ import { COURIER_HULL, STARTER_HULL } from "../shared/inventory.js";
 import { PIRATE_STATION_ID } from "../shared/world.js";
 import { createCapsuleModel } from "./capsule-model.js";
 import { createMissileModels } from "./missile-model.js";
+import { createEngineWakes } from "./engine-wakes.js";
 import { createEngineEffects } from "./engine-effect.js";
-import { createShipWeaponModels } from "./ship-weapons.js";
+import { createShipWeaponModels, mountedCopy } from "./ship-weapons.js";
 import { createPirateStationModel } from "./pirate-station-model.js";
 import { createRepairDroidEffects } from "./repair-droid-effects.js";
 
@@ -258,10 +260,22 @@ export async function createShipRenderer(spriteSize, {
   const weaponModels = createShipWeaponModels();
   const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
+  let wakes;
   let droidEffects;
   const updateMissiles = createMissileModels(scene, units);
-  const instances = [];
-  const fleet = includeWorldModels && createFleetBatches(scene);
+  const { slots: instances, assign } = createFleetSlots(() => {
+    const group = new Group();
+    const attitude = new Group();
+    const hull = new Group();
+    const mounts = WEAPON_MOUNTS.map(() => new Group());
+    const jets = engineEffects.create();
+    attitude.add(hull, jets, ...mounts);
+    group.add(attitude);
+    group.visible = false;
+    return { group, attitude, hull, jets, mounts, idleBlend: 0, poseTime: undefined,
+      mountCache: mounts.map(() => new Map()), sockets: [], weapons: [], source: null };
+  });
+  const fleet = includeWorldModels ? createFleetBatches(scene) : undefined;
   if (fleet) scene.onBeforeRender = () => fleet.prepare(instances);
   let previousWidth = 0;
   let previousHeight = 0;
@@ -519,6 +533,7 @@ export async function createShipRenderer(spriteSize, {
     const top = region?.top ?? 0;
     const right = region?.right ?? width;
     const bottom = region?.bottom ?? height;
+    if (wakes?.commit(left, top, right - left, bottom - top)) dirty = true;
     const pixelsX = Math.max(1, Math.round((right - left) * ratio));
     const pixelsY = Math.max(1, Math.round((bottom - top) * ratio));
     if (pixelsX !== previousPixelsX || pixelsY !== previousPixelsY) {
@@ -548,26 +563,15 @@ export async function createShipRenderer(spriteSize, {
     // Keep the pilot at its normal zoom LOD. Under sustained load simplify
     // the other hulls and fauna first, then coarsen the asteroid threshold.
     const remoteLevel = Math.min(2, shipLevel + pressure);
-    while (instances.length < entries.length) {
-      const group = new Group();
-      const attitude = new Group();
-      const hull = new Group();
-      const mounts = WEAPON_MOUNTS.map(() => new Group());
-      const jets = engineEffects.create();
-      attitude.add(hull, jets, ...mounts);
-      group.add(attitude);
-      group.visible = false;
-      instances.push({ group, attitude, hull, jets, mounts, idleBlend: 0, poseTime: undefined, mounted: WEAPON_MOUNTS.map(() => ""), weapons: [], source: null });
-      dirty = true;
-    }
+    assign(entries);
 
     // Limit only cosmetic motion. Positions, aim and heading always use live values.
     const poseMs = quality?.poseMs ?? 0;
     const animate = time !== undefined && (time - poseFrame >= poseMs - 1 || time < poseFrame);
     if (animate) poseFrame = time;
     for (const [index, instance] of instances.entries()) {
-      const { group, attitude, hull, jets, mounts, mounted } = instance;
-      const entry = entries[index];
+      const { group, attitude, hull, jets, mounts, mountCache } = instance;
+      const entry = instance.entry;
       const level = entry?.sprite.local || entry?.focus ? shipLevel :
         entry?.distant ? 2 : remoteLevel;
       const source = entry && shipSource(entry.sprite, level);
@@ -612,30 +616,27 @@ export async function createShipRenderer(spriteSize, {
           mount.position.set(x, y, z);
           mount.visible = isCapsule ? slotIndex === 2 :
             slotIndex !== 2 || (entry.sprite.model !== COURIER_HULL && entry.sprite.model !== PATROL_HULL);
-          const socket = mount.getObjectByName("socket");
-          if (socket) mount.remove(socket);
-          const replacement = (isCapsule ? weaponModels.bellySocket : weaponModels.socket).clone();
-          replacement.name = "socket";
-          mount.add(replacement);
         }
         instance.source = source;
         dirty = true;
       }
+      const compact = entry.distant && !entry.focus && !instance.local;
+      const catalog = compact ? weaponModels.compact : weaponModels.weapons;
       for (let slotIndex = 0; slotIndex < WEAPON_MOUNTS.length; slotIndex++) {
-        const model = entry.sprite[WEAPON_MOUNTS[slotIndex].field];
-        const next = Object.hasOwn(weaponModels.weapons, model) ? model : "";
         const mount = mounts[slotIndex];
-        let weapon = instance.weapons[slotIndex];
-        if (mounted[slotIndex] !== next) {
+        if (!mount.visible) continue;
+        const model = entry.sprite[WEAPON_MOUNTS[slotIndex].field];
+        const cache = mountCache[slotIndex];
+        const weapon = Object.hasOwn(catalog, model) ? mountedCopy(cache, catalog[model]) : undefined;
+        const socket = compact && weapon ? undefined :
+          mountedCopy(cache, isCapsule ? weaponModels.bellySocket : weaponModels.socket);
+        if (weapon !== instance.weapons[slotIndex] || socket !== instance.sockets[slotIndex]) {
           fleet?.invalidate(group);
-          if (weapon) mount.remove(weapon);
-          weapon = next ? weaponModels.weapons[next].clone() : undefined;
-          if (weapon) {
-            weapon.name = "weapon";
-            mount.add(weapon);
-          }
+          mount.clear();
+          if (socket) mount.add(socket);
+          if (weapon) mount.add(weapon);
+          instance.sockets[slotIndex] = socket;
           instance.weapons[slotIndex] = weapon;
-          mounted[slotIndex] = next;
           dirty = true;
         }
         const yaw = entry.aim?.[slotIndex]?.yaw ?? 0;
@@ -747,6 +748,11 @@ export async function createShipRenderer(spriteSize, {
       }
     }
     return canvas;
+  };
+  draw.beginWakes = () => {
+    if (context.isContextLost()) return;
+    wakes ??= createEngineWakes(scene);
+    return wakes.reset();
   };
   draw.prewarm = (pilot, players, aliens, rocks, sector) => {
     warm(warmCapsule);

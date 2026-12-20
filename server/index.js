@@ -3,6 +3,7 @@ import { cryoniteSites, CRYONITE, ICE, FROST_HEART, FROST } from "../shared/cryo
 import { OUTPOSTS, outpostReward } from "../shared/outposts.js";
 import { inLinkRange, tradeAtOutpost } from "./outposts.js";
 import { bindPorts, initializePorts } from "./port-network.js";
+import { createDamageEvents } from "./damage-events.js";
 import { TickStats } from "./telemetry.js";
 import { restoreMarket } from "./market-store.js";
 import { contactIndex, updateView, sendNearby, flushLaserShots } from "./interest.js";
@@ -289,6 +290,7 @@ class WorldRoom extends Room {
   fieldBumpReadyAt = new WeakMap();
   laserReadyAt = new Map();
   laserShots = [];
+  damageEvents = createDamageEvents();
   missileTargets = new Map();
   missileSequence = 0;
   lastHitAt = new WeakMap();
@@ -665,6 +667,7 @@ class WorldRoom extends Room {
       for (const [id, drop] of this.lootDrops) {
         if (!drop.collecting && now >= drop.expiresAt) this.removeSpaceLoot(id);
       }
+      this.damageEvents.flush();
       stats.record(performance.now() - started);
     }, FLIGHT_TICK_MS);
   }
@@ -1375,12 +1378,16 @@ class WorldRoom extends Room {
       ship.shield -= absorbed;
       this.lastHitAt.set(ship, now);
     }
-    const hit = {
-      target: id ?? effectId ?? `missile:${missileId}`,
-      x: ship.x, y: ship.y, hull, shield: absorbed,
-    };
-    if (attackerId && attackerId !== id) this.clients.getById(attackerId)?.send("damage:number", hit);
-    if (id) this.clients.getById(id)?.send("damage:number", { ...hit, incoming: true });
+    const shooter = attackerId && attackerId !== id && this.clients.getById(attackerId);
+    const victim = id && this.clients.getById(id);
+    if (shooter || victim) {
+      const hit = {
+        target: id ?? effectId ?? `missile:${missileId}`,
+        x: ship.x, y: ship.y, hull, shield: absorbed,
+      };
+      if (shooter) this.damageEvents.queue(shooter, hit);
+      if (victim) this.damageEvents.queue(victim, { ...hit, incoming: true });
+    }
     if (ship.hp) return false;
 
     const pilot = attackerId && this.clients.getById(attackerId);
@@ -1525,7 +1532,7 @@ class WorldRoom extends Room {
       throw new ServerError(ErrorCode.AUTH_FAILED, "Nickname must be 1–24 characters.");
     }
     const pilot = options.mode ? await authenticate(pool, nickname, options, context) : await resolvePilot(options.inventoryToken, options.transferCode, nickname, activeLoadouts);
-    return { ...await loadCharacter(pilot.characterId, nickname), ...pilot };
+    return { ...await loadCharacter(pilot.characterId, nickname), ...pilot, damageBatches: options.damageBatches === true };
   }
 
   async onJoin(client, _options, auth) {

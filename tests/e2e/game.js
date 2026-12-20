@@ -131,7 +131,7 @@ export async function createPilot(game, { nickname, inventory = createInventory(
 }
 
 export async function connectPilot(game, pilot) {
-  const room = await new Client(game.endpoint).joinOrCreate("world", { nickname: pilot.nickname, inventoryToken: pilot.token });
+  const room = await new Client(game.endpoint).joinOrCreate("world", { nickname: pilot.nickname, inventoryToken: pilot.token, damageBatches: true });
   const messages = [];
   room.onMessage("*", (type, body) => messages.push({ type, body }));
   return {

@@ -11,7 +11,7 @@ function createTrail() {
   return { points: Array.from({ length: CAPACITY }, () => ({})), head: 0, count: 0, last: -Infinity };
 }
 
-function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width, height) {
+function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width, height, batch, color) {
   const { points, head } = trail;
   const previous = points[head];
   if (time - trail.last > LIFETIME || Math.abs(previous.x - x) > 160 || Math.abs(previous.y - y) > 160) {
@@ -25,11 +25,17 @@ function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width,
     point.time = trail.last = time;
     trail.count = Math.min(CAPACITY, trail.count + 1);
   }
+  let fallback = false;
   for (let i = 0; i < trail.count; i++) {
     const point = points[(trail.head + CAPACITY - i) % CAPACITY];
     const power = 1 - (time - point.time) / LIFETIME;
     if (power <= 0) break;
     if ((i || thrust) && segmentVisible(originX + x, originY + y, originX + point.x, originY + point.y, 5, width, height)) {
+      if (batch?.add(originX + x, originY + y, originX + point.x, originY + point.y, color, power)) {
+        x = point.x;
+        y = point.y;
+        continue;
+      }
       // Ships normally sample at exactly the same frame time. One shared
       // path per age and color preserves the original width and fade.
       let path = paths.get(point.time);
@@ -37,19 +43,22 @@ function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width,
         path = new Path2D();
         paths.set(point.time, path);
       }
+      fallback = true;
       path.moveTo(originX + x, originY + y);
       path.lineTo(originX + point.x, originY + point.y);
     }
     x = point.x;
     y = point.y;
   }
+  return fallback;
 }
 
 export function createEngineTrails() {
   const trails = new WeakMap();
   const groups = new Map();
   const nozzleOffset = {};
-  return (ctx, entries, observer, width, height, time) => {
+  return (ctx, entries, observer, width, height, time, batch) => {
+    let fallback = false;
     for (const paths of groups.values()) paths.clear();
     for (const sprite of entries) {
       const thrust = time < sprite.thrustUntil;
@@ -73,10 +82,11 @@ export function createEngineTrails() {
         const engine = i && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
         const color = pirate ? "#ff902c" : engineModel(engine).exhaust[0];
         if (!groups.has(color)) groups.set(color, new Map());
-        collectTrail(groups.get(color), pair.jets[i], time, sprite.x + offset.x, sprite.y + offset.y,
-          width / 2 - observer.x, height / 2 - observer.y, thrust, width, height);
+        if (collectTrail(groups.get(color), pair.jets[i], time, sprite.x + offset.x, sprite.y + offset.y,
+          width / 2 - observer.x, height / 2 - observer.y, thrust, width, height, batch, color)) fallback = true;
       }
     }
+    if (!fallback) return;
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     ctx.lineCap = "round";

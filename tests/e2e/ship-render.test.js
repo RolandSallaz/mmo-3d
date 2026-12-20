@@ -99,10 +99,40 @@ test("the fleet renders intact through grouping, dispersal and regrouping", { ti
         .some((v, i) => i % 4 === 3 && v > 100));
       result.push({ pilot: render.hasLocalHull, hulls, error: gl.getError() });
     }
-    return result;
+    // Render the same cropped view with and without a wake crossing the pilot.
+    const crop = { left: 16, top: 8, right: 176, bottom: 88 };
+    const pair = ships.slice(0, 2);
+    pair[1].sprite.weaponNose = "starterLaser";
+    function sample() {
+      const image = render(pair, 480, 96, 1, 1500, [], [], [], crop);
+      ctx.clearRect(0, 0, 480, 96);
+      ctx.drawImage(image, crop.left, crop.top);
+      return {
+        pilot: Array.from(ctx.getImageData(48, 48, 1, 1).data),
+        gap: ctx.getImageData(96, 48, 1, 1).data[0],
+        triangles: render.triangles, calls: render.calls,
+      };
+    }
+    const before = sample();
+    const batch = render.beginWakes();
+    for (const y of [24, 48, 70]) batch.add(24, y, 165, y, "#ff4422", 1);
+    const withTrail = sample();
+    const after = sample();
+    pair[1].distant = true;
+    const far = sample();
+    pair[1].focus = true;
+    const selected = sample();
+    return { result, before, withTrail, after, far, selected };
   });
   assert.deepEqual(errors, []);
-  assert.deepEqual(frames, [5, 2, 1, 5].map(count => ({
+  assert.ok(frames.before.pilot[3] > 200);
+  assert.deepEqual(frames.withTrail.pilot, frames.before.pilot);
+  assert.ok(frames.withTrail.gap > frames.before.gap + 30);
+  assert.equal(frames.withTrail.calls, frames.before.calls + 1);
+  assert.equal(frames.after.gap, frames.before.gap);
+  assert.ok(frames.far.triangles < frames.selected.triangles);
+  assert.equal(frames.selected.triangles, frames.before.triangles);
+  assert.deepEqual(frames.result, [5, 2, 1, 5].map(count => ({
     pilot: true, error: 0, hulls: Array.from({ length: 5 }, (_, i) => i < count),
   })));
 });

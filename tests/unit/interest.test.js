@@ -1,3 +1,4 @@
+import { createDamageEvents } from "../../server/damage-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { jumpGates, WORLD_SIZE } from "../../shared/world.js";
@@ -84,4 +85,28 @@ test("32 simultaneous shooters deliver one ordered volley per observer per tick"
     assert.equal(message.type, "laser:shots");
     assert.deepEqual(message.shots, shots);
   }
+});
+
+test("damage batches preserve per-client order and old clients still see individual hits", () => {
+  const events = createDamageEvents();
+  const receiver = (damageBatches) => ({
+    auth: { damageBatches }, messages: [],
+    send(type, body) { assert.equal(type, "damage:number"); this.messages.push(body); },
+  });
+  const pilot = receiver(true), other = receiver(true), legacy = receiver(false);
+  const shield = { target: "p", shield: 9, hull: 0, x: 0, y: 0, incoming: true };
+  const hull = { target: "q", shield: 0, hull: 8, x: 43, y: 12 };
+  events.queue(pilot, shield);
+  events.queue(other, hull);
+  events.queue(pilot, hull);
+  events.queue(legacy, shield);
+  assert.deepEqual(pilot.messages, []);
+  assert.deepEqual(legacy.messages, [shield]);
+  events.flush();
+  events.flush();
+  assert.deepEqual(pilot.messages, [[shield, hull]]);
+  assert.deepEqual(other.messages, [[hull]]);
+  events.queue(pilot, hull);
+  events.flush();
+  assert.deepEqual(pilot.messages, [[shield, hull], [hull]]);
 });

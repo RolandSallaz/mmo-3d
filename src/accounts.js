@@ -57,7 +57,7 @@ for (const input of [pass,confirm]) input.oninput = () => confirm.setCustomValid
 select("login");
 
 export async function joinAccount(client, nickname) {
-  const credentials = { mode, nickname, password:pass.value };
+  const credentials = { mode, nickname, password:pass.value, damageBatches: true };
   if (mode === "choose") credentials.faction = form.elements.faction.value;
   const room = await client.joinOrCreate("world", credentials);
   select("login");

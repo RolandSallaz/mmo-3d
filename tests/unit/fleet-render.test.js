@@ -1,3 +1,6 @@
+import { createFleetSlots } from "../../src/fleet-slots.js";
+import { createShipWeaponModels, mountedCopy } from "../../src/ship-weapons.js";
+import { WEAPON_BARREL_REACH } from "../../shared/ship-geometry.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Scene } from "three";
@@ -114,4 +117,39 @@ test("fleet cache reuses moving parts and invalidates on weapon and thrust chang
   fleet.invalidate(group);
   draw(8);
   assert.equal(traversals, 3);
+});
+
+test("slots survive changed view order, culling, recreation and slot reuse", () => {
+  let count = 0;
+  const { assign, slots } = createFleetSlots(() => ({ number: count++ }));
+  const show = (...ids) => assign(ids.map(id => ({ sprite: { id } })));
+  const owners = () => slots.map(s => s.entry?.sprite.id);
+  show("a", "b", "c", "d");
+  show("d", "b", "c");
+  assert.deepEqual(owners(), [undefined, "b", "c", "d"]);
+  show("d", "a", "b", "c");
+  assert.deepEqual(owners(), ["a", "b", "c", "d"]);
+  show("new", "c", "a", "b");
+  assert.deepEqual(owners(), ["a", "b", "c", "new"]);
+  show("d", "new", "a");
+  assert.deepEqual(owners(), ["a", "d", undefined, "new"]);
+  assert.equal(count, 4);
+});
+
+test("compact weapon templates keep muzzle reach and mounts reuse independent copies", () => {
+  const catalog = createShipWeaponModels();
+  const cache = new Map();
+  for (const [id, distant] of Object.entries(catalog.compact)) {
+    assert.equal(distant.geometry.index.count / 3, 36);
+    distant.geometry.computeBoundingBox();
+    const reach = WEAPON_BARREL_REACH[id.startsWith("missile") ? "missile" : id];
+    assert.ok(Math.abs(distant.geometry.boundingBox.min.z + reach) < 1e-5);
+    const copy = mountedCopy(cache, distant);
+    mountedCopy(cache, catalog.weapons[id]);
+    assert.equal(copy, mountedCopy(cache, distant));
+    const other = mountedCopy(new Map(), distant);
+    assert.equal(other.geometry, copy.geometry);
+    copy.rotation.y = .75;
+    assert.equal(other.rotation.y, 0);
+  }
 });

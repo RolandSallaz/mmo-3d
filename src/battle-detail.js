@@ -1,8 +1,9 @@
 // Score visible contacts only. Never reorder render slots (they own the
 // Three.js models), or simplify the player's and selected ship's equipment.
-export function setBattleDetail(entries, width, height, selection, pressure) {
+export function setBattleDetail(entries, width, height, selection, pressure, state = {}) {
   let escorts = 0, closest, best = Infinity;
-  const crowded = entries.length >= 12;
+  // Hold the current mode at 10–11 ships when a contact crosses the screen edge.
+  const crowded = state.crowded = entries.length >= (state.crowded ? 10 : 12);
   for (const entry of entries) {
     const { sprite, droid, x, y } = entry;
     const distance = (x - width / 2) ** 2 + (y - height / 2) ** 2;

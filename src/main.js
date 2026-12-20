@@ -1986,7 +1986,7 @@ function copyHull(sprite, ship) {
   for (const { field } of WEAPON_MOUNTS) sprite[field] = ship[field];
 }
 
-function modelRegion(width, height, ratio, ships, missiles, meteors, stations, aliens) {
+function modelRegion(width, height, ratio, ships, missiles, meteors, stations, aliens, wakes) {
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
@@ -2007,9 +2007,16 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
   for (const station of stations) include(station, station.radius * 1.5);
   for (const alien of aliens) include(alien, alien.radius * 1.5);
 
+  if (wakes) {
+    left = Math.min(left, wakes.left);
+    top = Math.min(top, wakes.top);
+    right = Math.max(right, wakes.right);
+    bottom = Math.max(bottom, wakes.bottom);
+  }
   // A single centered ship needs no extra tile padding for camera movement.
   if (ships.length === 1 && ships[0].sprite.local && !ships[0].droid &&
-      !missiles.length && !meteors.length && !stations.length && !aliens.length) {
+      !missiles.length && !meteors.length && !stations.length && !aliens.length &&
+      right - left <= 128 && bottom - top <= 128) {
     return { left, right, top, bottom };
   }
   // Round to physical pixel tiles so moving objects don't reallocate the canvas each frame.
@@ -2027,7 +2034,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
 const altitudeOffset = projectShipPoint(0, 1, 0, 0).y;
 const renderLists = {
   entries: [], trails: [], projectiles: [], meteors: [], aliens: [], visibleStations: [], modelStations: [],
-  firingAt: new Map(), ships: new WeakMap(),
+  firingAt: new Map(), ships: new WeakMap(), detail: {},
 };
 
 function drawShips(time, width, height, ratio, stations) {
@@ -2186,10 +2193,11 @@ function drawShips(time, width, height, ratio, stations) {
     const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
     context.drawImage(image, station.x - w / 2, station.y - h / 2, w, h);
   }
-  const welding = setBattleDetail(entries, width, height, selectionId, graphics.pressure);
+  const welding = setBattleDetail(entries, width, height, selectionId, graphics.pressure, renderLists.detail);
   if (welding && !view.bursts) view.bursts = liveSpace.beginBursts(context);
-  const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens);
-  if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time);
+  const wakes = trailShips && liveSpace.hasSky() ? renderShipModels.beginWakes() : undefined;
+  if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time, wakes);
+  const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens, wakes);
   const star = closestSystem(worldTopology().stars, localSprite);
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, modelStations,
     region, aliens, graphics.preset, star, localSprite, graphics.pressure);
@@ -2693,11 +2701,14 @@ async function connect(nickname, reconnectionToken) {
       if (activeRoom !== room) return;
       showFlightNotice(message);
     });
-    room.onMessage("damage:number", (hit) => {
+    room.onMessage("damage:number", (message) => {
       if (activeRoom !== room) return;
-      addDamageNumber(damageNumbers, hit, performance.now());
-      if (hit.shield) gameAudio.play("shield", hit, localSprite);
-      if (hit.hull && hit.incoming) gameAudio.play("hull", hit, localSprite);
+      const time = performance.now();
+      for (const hit of Array.isArray(message) ? message : [message]) {
+        addDamageNumber(damageNumbers, hit, time);
+        if (hit.shield) gameAudio.play("shield", hit, localSprite);
+        if (hit.hull && hit.incoming) gameAudio.play("hull", hit, localSprite);
+      }
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
     room.onMessage("flight:route", (update) => {
@@ -2973,6 +2984,7 @@ async function connect(nickname, reconnectionToken) {
       cancelAnimationFrame(frame);
       frame = 0;
       visiblePlayers.clear();
+      renderLists.detail.crowded = false;
       localSprite = undefined;
       flightRoute = [];
       galaxyDestination = undefined;

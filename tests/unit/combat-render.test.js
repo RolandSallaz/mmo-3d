@@ -100,3 +100,15 @@ test("Canvas groups missile tails by age without connecting separate rockets", t
     }
   }
 });
+
+test("fleet density stays stable from 10 to 11 contacts and resets at 9", () => {
+  const entries = Array.from({ length: 12 }, (_, id) => ({
+    sprite: { id }, x: 1150, y: 300,
+  }));
+  const state = {};
+  for (const [size, expected] of [[11, false], [12, true], [11, true], [10, true], [9, false], [11, false]]) {
+    setBattleDetail(entries.slice(0, size), 1200, 600, 1, 0, state);
+    assert.equal(entries[0].distant, expected);
+    assert.equal(entries[1].distant, false);
+  }
+});

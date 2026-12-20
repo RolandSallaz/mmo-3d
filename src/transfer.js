@@ -70,7 +70,7 @@ export async function joinPilot(client, endpoint, nickname) {
     let room;
     if (candidate) {
       try {
-        room = await client.joinOrCreate("world", { nickname, inventoryToken });
+        room = await client.joinOrCreate("world", { damageBatches: true, nickname, inventoryToken });
       } catch (error) {
         // Only a rejected credential allows a fresh login. Keep pending on network errors.
         if (!error.message?.includes("Invalid or expired character transfer")) throw error;
@@ -78,7 +78,7 @@ export async function joinPilot(client, endpoint, nickname) {
     }
     if (!room && transferCode) {
       localStorage.setItem(pending, inventoryToken);
-      room = await client.joinOrCreate("world", { nickname, inventoryToken, transferCode });
+      room = await client.joinOrCreate("world", { damageBatches: true, nickname, inventoryToken, transferCode });
     }
     if (room) {
       if (existing && existing !== inventoryToken) localStorage.setItem("mmo-previous:" + key, existing);
@@ -89,5 +89,5 @@ export async function joinPilot(client, endpoint, nickname) {
   }
   const inventoryToken = existing ?? randomToken();
   if (!existing) localStorage.setItem(key, inventoryToken);
-  return client.joinOrCreate("world", { nickname, inventoryToken });
+  return client.joinOrCreate("world", { damageBatches: true, nickname, inventoryToken });
 }

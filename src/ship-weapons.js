@@ -1,7 +1,35 @@
 import { batchParts } from "./batch-parts.js";
-import { BoxGeometry, CylinderGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, Vector2 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { BoxGeometry, Color, Float32BufferAttribute, CylinderGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, Vector2 } from "three";
 import { WEAPON_MODELS } from "../shared/equipment.js";
 import { MISSILE_TUBES, WEAPON_BARREL_HEIGHT, WEAPON_BARREL_REACH } from "../shared/ship-geometry.js";
+
+// One shared material and a single mesh per distant weapon. Keep the
+// muzzle at the same point as the detailed asset for beam alignment.
+function compactWeapon(model, reach, material) {
+  const width = model.salvo ? .54 : .32;
+  const bore = model.salvo ? .48 : .16;
+  const parts = [];
+  function box(w, h, length, y, z, tint) {
+    const geometry = new BoxGeometry(w, h, length).translate(0, y, z);
+    const colors = new Float32BufferAttribute(geometry.attributes.position.count * 3, 3);
+    const color = new Color(tint);
+    for (let i = 0; i < colors.count; i++) colors.setXYZ(i, color.r, color.g, color.b);
+    geometry.setAttribute("color", colors);
+    parts.push(geometry);
+  }
+  box(width, .39, .4, .22, 0, 0x465267);
+  box(bore, model.salvo ? .34 : .16, reach - .1, WEAPON_BARREL_HEIGHT, -(reach - .1) / 2, 0xa2b5c8);
+  box(bore, .18, .1, WEAPON_BARREL_HEIGHT, -reach + .05, model.color);
+  return new Mesh(mergeGeometries(parts), material);
+}
+
+// The catalog is finite. A mount owns its transforms, while cached copies
+// share geometry and materials with the templates.
+export function mountedCopy(cache, template) {
+  if (!cache.has(template)) cache.set(template, template.clone());
+  return cache.get(template);
+}
 
 export function createShipWeaponModels() {
   const metal = new MeshStandardMaterial({ color: 0xb1c3d0, metalness: 0.52, roughness: 0.34 });
@@ -34,11 +62,13 @@ export function createShipWeaponModels() {
     box(bellySocket, inset, [0.06, 0.13, 0.27], [x, 0.445, 0.10]);
   }
 
-  const weapons = {};
+  const weapons = {}, compact = {};
+  const distantMetal = new MeshStandardMaterial({ vertexColors: true, metalness: .3, roughness: .5 });
   for (const [id, model] of Object.entries(WEAPON_MODELS)) {
     const turret = new Group();
     const glow = new MeshStandardMaterial({ color: model.color, emissive: model.color, emissiveIntensity: 0.85 });
     const reach = WEAPON_BARREL_REACH[model.salvo ? "missile" : id];
+    compact[id] = compactWeapon(model, reach, distantMetal);
     if (id === "starterLaser") {
       const profile = [
         [0, -0.16], [0.095, -0.16], [0.12, -0.11], [0.12, 0.10], [0.09, 0.15],
@@ -87,5 +117,5 @@ export function createShipWeaponModels() {
     weapons[id] = turret;
   }
   for (const group of [socket, bellySocket, ...Object.values(weapons)]) batchParts(group);
-  return { socket, bellySocket, weapons };
+  return { socket, bellySocket, weapons, compact };
 }

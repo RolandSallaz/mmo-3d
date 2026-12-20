@@ -43,7 +43,23 @@ try {
   assert.ok(pilots.every(p => p.player.hp < p.player.maxHp && p.room.connection.isOpen));
   assert.ok(ticks.length);
   for (const received of volleys.slice(1)) assert.deepEqual(received, volleys[0]);
-  console.log({ clients: pilots.length, shotsPerObserver: shots.length,
+  let damageMessages = 0, damageEvents = 0;
+  for (const [i, pilot] of pilots.entries()) {
+    const packets = pilot.messages.filter(m => m.type === "damage:number");
+    assert.ok(packets.length && packets.length <= volleys[i].length);
+    assert.ok(packets.every(m => Array.isArray(m.body)));
+    const hits = packets.flatMap(m => m.body);
+    for (const incoming of [false, true]) {
+      const from = pilots[incoming ? i ^ 1 : i].room.sessionId;
+      const target = pilots[incoming ? i : i ^ 1].room.sessionId;
+      const group = hits.filter(hit => Boolean(hit.incoming) === incoming);
+      assert.equal(group.length, shots.filter(shot => shot.shooterId === from).length);
+      assert.ok(group.every(hit => hit.target === target && hit.hull > 0));
+    }
+    damageMessages += packets.length;
+    damageEvents += hits.length;
+  }
+  console.log({ damageMessages, damageEvents, clients: pilots.length, shotsPerObserver: shots.length,
     messagesPerObserver: volleys[0].length, largestVolley: Math.max(...volleys[0].map(v => v.length)),
     maxWindowTickP95Ms: Math.max(...ticks) });
 } finally {
