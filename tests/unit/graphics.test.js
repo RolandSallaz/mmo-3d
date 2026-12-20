@@ -112,3 +112,23 @@ test("isolated asset stalls do not reduce resolution, recurring misses do", () =
   for (let i = 1; i <= 200; i++) graphics.sample(time += i % 6 === 0 ? 33 : 16);
   assert.equal(graphics.pressure, 2);
 });
+
+test("crowds can lower the model buffer alone, then restore it without changing manual quality", () => {
+  const graphics = createGraphics("auto");
+  let time = 0;
+  const simulate = (frames, ms) => {
+    for (let i = 0; i < frames; i++) graphics.sample(time += ms, false, true);
+  };
+  simulate(55, 20);
+  assert.equal(graphics.modelScale, .88);
+  assert.equal(graphics.pixelRatio(1920, 1080, 2), 1);
+  simulate(580, 16);
+  assert.equal(graphics.modelScale, 1);
+  simulate(50, 32);
+  assert.equal(graphics.modelScale, .8);
+  graphics.sample(time += 16, false, false);
+  assert.equal(graphics.modelScale, 1);
+  graphics.select("high");
+  simulate(100, 30);
+  assert.equal(graphics.modelScale, 1);
+});

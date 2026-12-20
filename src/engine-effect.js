@@ -8,6 +8,9 @@ export function createEngineEffects() {
   const geometry = new LatheGeometry([
     [0.045, 0], [0.165, 0.13], [0.152, 0.32], [0.12, 0.57], [0.055, 0.83], [0, 1],
   ].map(([radius, length]) => new Vector2(radius, length)), 12);
+  const plume = new LatheGeometry([
+    [0.05, 0], [0.16, 0.18], [0.105, 0.65], [0, 1],
+  ].map(([radius, length]) => new Vector2(radius, length)), 5);
   const materials = new Map();
   const clock = { value: 0 };
 
@@ -64,19 +67,21 @@ export function createEngineEffects() {
     return group;
   }
 
-  function update(jets, sprite, time, animate = true) {
+  function update(jets, sprite, time, animate = true, compact = false) {
     const pirate = sprite.model === "pirate";
     const patrol = sprite.model === PATROL_HULL;
     const capsule = sprite.model === "capsule";
     const visible = time !== undefined && (pirate || patrol || time < (sprite.thrustUntil ?? 0));
     const changed = jets.visible !== visible;
     jets.visible = visible;
-    if (!visible || (!animate && !changed)) return changed;
+    const shape = compact ? plume : geometry;
+    if (!visible || (!animate && !changed && jets.children[0].geometry === shape)) return changed;
 
     clock.value = time / 1000;
     const nozzle = patrol ? PATROL_NOZZLE : pirate ? PIRATE_NOZZLE : undefined;
     const nozzles = capsule ? [0] : nozzle ? [-nozzle.x, nozzle.x] : [-0.69, 0.69];
     jets.children.forEach((jet, index) => {
+      jet.geometry = shape;
       jet.visible = index < nozzles.length;
       if (!jet.visible) return;
       jet.position.set(nozzles[index],

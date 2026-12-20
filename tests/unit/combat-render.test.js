@@ -112,3 +112,17 @@ test("fleet density stays stable from 10 to 11 contacts and resets at 9", () => 
     assert.equal(entries[1].distant, false);
   }
 });
+
+test("large fleets hold distant detail until dispersed and restore focus immediately", () => {
+  const entries = Array.from({ length: 48 }, (_, id) => ({
+    sprite: { id, local: id === 0 }, x: 400, y: 300,
+  }));
+  const state = {};
+  for (const [count, selected, dense] of [[47, 2, false], [48, 1, true], [40, 2, true], [39, 2, false]]) {
+    const visible = entries.slice(0, count);
+    setBattleDetail(visible, 800, 600, selected, 0, state);
+    for (const { sprite, distant } of visible) {
+      assert.equal(distant, dense && !sprite.local && sprite.id !== selected);
+    }
+  }
+});

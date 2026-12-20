@@ -10,7 +10,7 @@ const AUTO_MAX = presets.findIndex(entry => entry.id === "high");
 
 export function createGraphics(initialMode) {
   let mode, level, previous, duration, count, slowMs, fastMs, stalls;
-  let scale, pressure, misses, scaleWait, longest;
+  let scale, modelScale, pressure, misses, scaleWait, longest;
   const intervals = new Float32Array(300);
   const sorted = new Float32Array(intervals.length);
   let cursor, used;
@@ -45,13 +45,14 @@ export function createGraphics(initialMode) {
     const index = presets.findIndex((entry) => entry.id === value);
     mode = index < 0 ? "auto" : value;
     level = index < 0 ? AUTO_MAX : index;
-    scale = 1;
+    scale = modelScale = 1;
     pressure = 0;
     reset();
   }
   select(initialMode);
 
-  function sample(time, paused = false) {
+  function sample(time, paused = false, crowded = false) {
+    if (!crowded) modelScale = 1;
     if (paused) {
       if (previous !== undefined) reset();
       return;
@@ -85,7 +86,13 @@ export function createGraphics(initialMode) {
       fastMs = stable || (level === 0 && frameMs < 23) ? fastMs + duration : 0;
       scaleWait = Math.max(0, scaleWait - duration);
       if (slowMs >= 1000 && !scaleWait) {
-        scale = Math.max(.62, scale - (typical > 24 ? .14 : .08));
+        // First reduce the 3D target independently. Preserve the background,
+        // HUD and particle buffers unless the slowdown persists.
+        if (crowded && modelScale === 1 && scale === 1) {
+          modelScale = typical > 24 ? .8 : .88;
+        } else {
+          scale = Math.max(.62, scale - (typical > 24 ? .14 : .08));
+        }
         pressure = Math.min(2, pressure + 1);
         scaleWait = 1000;
       }
@@ -96,6 +103,7 @@ export function createGraphics(initialMode) {
       } else if (fastMs >= 8000) {
         if (level < AUTO_MAX) level++;
         pressure = Math.max(0, pressure - 1);
+        if (scale >= 1) modelScale = 1;
         scale = Math.min(1, scale + .08);
         fastMs = 0;
       }
@@ -106,6 +114,7 @@ export function createGraphics(initialMode) {
   return {
     select, sample, reset, pixelRatio, lowFps,
     get pressure() { return pressure; },
+    get modelScale() { return modelScale; },
     get mode() { return mode; },
     get preset() { return presets[level]; },
     get particleStep() { return level === 0 ? 3 : level === 1 ? 2 : 1; },

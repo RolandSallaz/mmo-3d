@@ -11,7 +11,8 @@ export function createFleetBatches(scene) {
     if (!part.isMesh || part.children.length || part.isSkinnedMesh || part.isInstancedMesh ||
         part.morphTargetInfluences || Array.isArray(part.material)) return;
     const { material } = part;
-    if (!material.userData.fleetJet && (!material.isMeshStandardMaterial || material.transparent)) return;
+    const opaque = !material.transparent && (material.isMeshStandardMaterial || material.isMeshLambertMaterial);
+    if (!opaque && !material.userData.fleetJet) return;
     if (part.matrixWorld.determinant() <= 0) return;
     let materials = byGeometry.get(part.geometry);
     if (!materials) {
@@ -40,10 +41,11 @@ export function createFleetBatches(scene) {
       const left = jets?.visible && jets.children[0].material;
       const right = jets?.visible && jets.children[1].visible && jets.children[1].material;
       let cached = groups.get(group);
-      if (!cached || cached.left !== left || cached.right !== right) {
+      const plume = left && jets.children[0].geometry;
+      if (!cached || cached.left !== left || cached.right !== right || cached.plume !== plume) {
         collecting = [];
         group.traverseVisible(collect);
-        cached = { left, right, parts: collecting };
+        cached = { left, right, plume, parts: collecting };
         groups.set(group, cached);
         collecting = undefined;
       }

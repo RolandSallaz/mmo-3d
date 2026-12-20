@@ -124,6 +124,41 @@ test("the fleet renders intact through grouping, dispersal and regrouping", { ti
     const selected = sample();
     return { result, before, withTrail, after, far, selected };
   });
+  const mixed = await page.evaluate(async () => {
+    const { createShipRenderer } = await import("/src/ship-model.js");
+    const render = await createShipRenderer(64, { includeWorldModels: true });
+    const models = ["capsule", "vega", "courier", "scout", "patrol", "pirate", "atlasFreighter", "falcon"];
+    const ships = Array.from({ length: 16 }, (_, i) => ({
+      sprite: { model: models[i % 8], heading: .25, local: i === 0 },
+      x: 40 + 80 * (i % 8), y: i < 8 ? 40 : 120, distant: i !== 0,
+    }));
+    const work = [];
+    window.requestIdleCallback = task => work.push(task);
+    render.prewarm(ships[0].sprite, ships.map(e => e.sprite), [], null);
+    while (work.length) await work.shift()();
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    ctx.canvas.width = 640;
+    ctx.canvas.height = 160;
+    function sample(scale) {
+      const image = render(ships, 640, 160, 1, 2000, [], [], [], undefined, [], undefined,
+        undefined, undefined, 0, scale);
+      ctx.clearRect(0, 0, 640, 160);
+      ctx.drawImage(image, 0, 0, 640, 160);
+      const visible = ships.map(({ x, y }) => ctx.getImageData(x - 6, y - 6, 12, 12).data
+        .some((v, i) => i % 4 === 3 && v > 100));
+      return { width: image.width, visible, calls: render.calls, triangles: render.triangles };
+    }
+    const full = sample(1);
+    const reduced = sample(.8);
+    ships[2].focus = true;
+    const selected = sample(1);
+    return { full, reduced, selected };
+  });
+  assert.equal(mixed.reduced.width, 512);
+  assert.equal(mixed.selected.width, 640);
+  assert.equal(mixed.full.triangles, mixed.reduced.triangles);
+  assert.ok(mixed.selected.triangles > mixed.full.triangles);
+  for (const frame of Object.values(mixed)) assert.ok(frame.visible.every(Boolean));
   assert.deepEqual(errors, []);
   assert.ok(frames.before.pilot[3] > 200);
   assert.deepEqual(frames.withTrail.pilot, frames.before.pilot);

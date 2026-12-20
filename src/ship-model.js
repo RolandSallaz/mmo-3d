@@ -2,6 +2,7 @@ import { CRYONITE, FROST_HEART } from "../shared/cryonite.js";
 import frostHeartUrl from "../assets/frost-heart.glb?url";
 import cryoniteUrl from "../assets/cryonite.glb?url";
 import { createVegaModel } from "./vega-model.js";
+import { createCompactHulls, createHullPool, freezeLocal } from "./fleet-hulls.js";
 import { createFleetSlots } from "./fleet-slots.js";
 import { createFleetBatches } from "./fleet-batches.js";
 import { batchParts } from "./batch-parts.js";
@@ -22,7 +23,7 @@ import stationUrl from "./lumena-freight-station.glb?url";
 import repairDroidUrl from "../assets/repair-droid.glb?url";
 
 import {
-  CAMERA_ELEVATION_SINE, PATROL_HULL, SHIP_HULL_Y, SHIP_VIEW_SPAN, shipYaw, weaponMount,
+  CAMERA_ELEVATION_SINE, PATROL_HULL, SHIP_VIEW_SPAN, shipYaw, weaponMount,
 } from "../shared/ship-geometry.js";
 
 import { WEAPON_MOUNTS } from "../shared/equipment.js";
@@ -261,12 +262,17 @@ export async function createShipRenderer(spriteSize, {
   const capsule = createCapsuleModel();
   const engineEffects = createEngineEffects();
   let wakes;
-  let droidEffects;
+  // Reserve the shared welding light before compiling flight materials.
+  // Adding it during the first repair would invalidate every lit program.
+  const droidEffects = includeWorldModels ? createRepairDroidEffects(scene, units, engineEffects) : undefined;
   const updateMissiles = createMissileModels(scene, units);
+  const compactHull = createCompactHulls();
+  const hullPool = createHullPool();
   const { slots: instances, assign } = createFleetSlots(() => {
     const group = new Group();
     const attitude = new Group();
     const hull = new Group();
+    freezeLocal(hull);
     const mounts = WEAPON_MOUNTS.map(() => new Group());
     const jets = engineEffects.create();
     attitude.add(hull, jets, ...mounts);
@@ -291,6 +297,7 @@ export async function createShipRenderer(spriteSize, {
   canvas.addEventListener("webglcontextrestored", () => {
     dirty = true;
     requested.clear();
+    reserved.clear();
     scheduleWarmup();
     onContextRestored?.();
     onReady?.();
@@ -328,7 +335,19 @@ export async function createShipRenderer(spriteSize, {
   const compile = model => renderer.extensions.has("KHR_parallel_shader_compile")
     ? renderer.compileAsync(model, camera, scene)
     : renderer.compile(model, camera, scene);
+  // Three defers uniform reflection until the first draw, even after
+  // compileAsync has linked the program. Resolve it in the same idle job.
+  async function prepareProgram(model) {
+    await compile(model);
+    if (context.isContextLost()) return;
+    model.traverse(part => {
+      if (part.material && !Array.isArray(part.material)) {
+        renderer.properties.get(part.material).currentProgram?.getUniforms();
+      }
+    });
+  }
   const warmCapsule = () => compile(capsule);
+  const warmWakes = () => (wakes ??= createEngineWakes(scene)).prewarm(prepareProgram);
 
   function loadOnDemand(url, prepare = (model) => model, fallbackUrl) {
     let request;
@@ -357,7 +376,7 @@ export async function createShipRenderer(spriteSize, {
       if (!request) void load().catch(console.warn);
       return asset;
     }
-    return { load, read, preload: () => load(true) };
+    return { load, read, peek: () => asset, preload: () => load(true) };
   }
 
   function levels(name, original, prepare) {
@@ -368,6 +387,8 @@ export async function createShipRenderer(spriteSize, {
     return {
       load: full.load,
       preload: assets[1].preload,
+      distant: assets[2].load,
+      distantReady: assets[2].peek,
       read(level) {
         // Keep the previous mesh visible until the new level is decoded.
         last = assets[level].read() ?? last;
@@ -419,10 +440,25 @@ export async function createShipRenderer(spriteSize, {
     alienPools.push(pool);
     return pool;
   });
-  const repairDroid = loadOnDemand(repairDroidUrl, (model) => {
-    droidEffects = createRepairDroidEffects(scene, units, engineEffects);
-    return model;
-  });
+  const repairDroid = loadOnDemand(repairDroidUrl);
+  async function compileInstances(...parts) {
+    // Instancing uses a different shader variant from the source mesh.
+    const samples = new Group();
+    for (const { geometry, material } of parts) samples.add(new InstancedMesh(geometry, material, 1));
+    try { await prepareProgram(samples); } finally {
+      for (const batch of samples.children) batch.dispose();
+    }
+  }
+  const warmEquipment = () => compileInstances(weaponModels.compact.pulse,
+    weaponModels.socket.children[0], engineEffects.create().children[0]);
+  let readyDroid;
+  async function warmDroid() {
+    const model = await repairDroid.preload();
+    const droid = readyDroid ??= droidEffects.create(model);
+    droidEffects.hide(droid);
+    await prepareProgram(droid.effects);
+    await compileInstances(model.getObjectByName("RepairDroidGeometry"));
+  }
   const asteroids = loadOnDemand(fieldAsteroidsUrl, (model) => createAsteroidBatches(scene, model, units), meteoriteUrl);
   function addStation(model, yaw) {
     model.rotation.y = yaw;
@@ -475,13 +511,39 @@ export async function createShipRenderer(spriteSize, {
   }
 
   let vega;
-  function shipSource({ model }, level) {
+  function hullLevels(model) {
+    if (model === PATROL_HULL) return security;
+    if (model === "pirate") return pirate;
+    if (model === COURIER_HULL) return courier;
+  }
+
+  function shipSource(model, level) {
     if (model === "vega") return vega ??= createVegaModel();
     if (model === "falcon" || model === "atlasFreighter") return variant(model);
     if (model === STARTER_HULL) return capsule;
-    if (model === PATROL_HULL) return security.read(level);
-    if (model === "pirate") return pirate.read(level);
-    return model === COURIER_HULL ? courier.read(level) : civilian.read();
+    return (hullLevels(model) ?? civilian).read(level);
+  }
+
+  // The network interest area extends past the camera. Prepare actual hull
+  // copies there, before the first frame that needs the entire fleet.
+  const reserved = new Map();
+  function reserveHulls(model, count, distant) {
+    const limit = Math.min(count, distant ? 32 : 6);
+    const key = model + (distant ? ":far" : ":near");
+    if (limit <= (reserved.get(key) ?? 0)) return;
+    reserved.set(key, limit);
+    pending.add(async () => {
+      if (reserved.get(key) !== limit) return;
+      const levels = hullLevels(model);
+      if (levels) await (distant ? levels.distant() : levels.preload());
+      else if (model !== STARTER_HULL && model !== "vega") await civilian.preload();
+      const source = shipSource(model, distant ? 2 : 1);
+      if (!source) return;
+      const template = distant ? compactHull(source) : source;
+      hullPool.reserve(template, limit);
+      if (distant) await compileInstances(template);
+    });
+    scheduleWarmup();
   }
 
   function hideSwimmers(pool, used) {
@@ -504,7 +566,7 @@ export async function createShipRenderer(spriteSize, {
   }
 
   const draw = (entries, width, height, ratio, time, missiles = [], meteors = [], stations = [], region, aliens = [],
-    quality, star, observer, pressure = 0) => {
+    quality, star, observer, pressure = 0, modelScale = 1) => {
     draw.calls = draw.triangles = 0;
     draw.hasLocalHull = false;
     if (context.isContextLost()) return null;
@@ -521,7 +583,7 @@ export async function createShipRenderer(spriteSize, {
         dirty = true;
       }
     }
-    const droidSource = entries.some(({ droid }) => droid) && repairDroid.read();
+    const droidSource = droidEffects && entries.some(({ droid }) => droid) && repairDroid.read();
     droidEffects?.beginFrame();
     if (includeWorldModels && meteors.length) updateAsteroids ??= asteroids.read();
     const freight = stations.find(({ id }) => id === "freight-station" || id.startsWith("station:"));
@@ -534,8 +596,11 @@ export async function createShipRenderer(spriteSize, {
     const right = region?.right ?? width;
     const bottom = region?.bottom ?? height;
     if (wakes?.commit(left, top, right - left, bottom - top)) dirty = true;
-    const pixelsX = Math.max(1, Math.round((right - left) * ratio));
-    const pixelsY = Math.max(1, Math.round((bottom - top) * ratio));
+    // Scale only the raster target. World-space projection, LOD selection
+    // and HUD coordinates always use the original camera and pixel ratio.
+    const pixelRatio = Math.min(ratio, Math.max(.6, ratio * modelScale));
+    const pixelsX = Math.max(1, Math.round((right - left) * pixelRatio));
+    const pixelsY = Math.max(1, Math.round((bottom - top) * pixelRatio));
     if (pixelsX !== previousPixelsX || pixelsY !== previousPixelsY) {
       previousPixelsX = pixelsX;
       previousPixelsY = pixelsY;
@@ -574,7 +639,13 @@ export async function createShipRenderer(spriteSize, {
       const entry = instance.entry;
       const level = entry?.sprite.local || entry?.focus ? shipLevel :
         entry?.distant ? 2 : remoteLevel;
-      const source = entry && shipSource(entry.sprite, level);
+      const compact = entry?.distant && !entry.focus && !entry.sprite.local;
+      const original = entry && shipSource(entry.sprite.model, level);
+      // Do not bake the temporary, potentially full-resolution fallback
+      // while the far LOD is still loading.
+      const levels = compact && hullLevels(entry.sprite.model);
+      const source = compact && original && (!levels || levels.distantReady() === original)
+        ? compactHull(original) : original;
       if (group.visible !== Boolean(source)) {
         group.visible = Boolean(source);
         // Keep pooled hulls for reuse without updating offscreen matrices.
@@ -590,7 +661,7 @@ export async function createShipRenderer(spriteSize, {
       const offset = instance.local ? pilotOffset : undefined;
       if (offset) draw.hasLocalHull = true;
       const poseDue = animate && (!entry.distant || time - (instance.poseTime ?? -Infinity) >= 100);
-      if (engineEffects.update(jets, entry.sprite, time, poseDue || instance.source !== source)) dirty = true;
+      if (engineEffects.update(jets, entry.sprite, time, poseDue || instance.source !== source, compact)) dirty = true;
       if (poseDue) {
         const idle = jets.visible ? 0 : 1;
         const elapsed = Math.max(0, time - (instance.poseTime ?? time - 16));
@@ -607,20 +678,20 @@ export async function createShipRenderer(spriteSize, {
       const isCapsule = entry.sprite.model === STARTER_HULL;
       if (instance.source !== source) {
         fleet?.invalidate(group);
+        if (instance.source) hullPool.release(instance.source, hull.children[0]);
         hull.clear();
-        const model = source.clone();
-        model.position.y = SHIP_HULL_Y;
-        hull.add(model);
+        hull.add(hullPool.take(source));
         for (const [slotIndex, mount] of mounts.entries()) {
           const { x, y, z } = weaponMount(entry.sprite.model, slotIndex);
           mount.position.set(x, y, z);
+          mount.updateMatrix();
+          mount.matrixAutoUpdate = false;
           mount.visible = isCapsule ? slotIndex === 2 :
             slotIndex !== 2 || (entry.sprite.model !== COURIER_HULL && entry.sprite.model !== PATROL_HULL);
         }
         instance.source = source;
         dirty = true;
       }
-      const compact = entry.distant && !entry.focus && !instance.local;
       const catalog = compact ? weaponModels.compact : weaponModels.weapons;
       for (let slotIndex = 0; slotIndex < WEAPON_MOUNTS.length; slotIndex++) {
         const mount = mounts[slotIndex];
@@ -655,14 +726,17 @@ export async function createShipRenderer(spriteSize, {
         dirty = true;
       }
       if (showDroid) {
-        instance.droid ??= droidEffects.create(droidSource);
+        if (!instance.droid) {
+          instance.droid = readyDroid ?? droidEffects.create(droidSource);
+          readyDroid = undefined;
+        }
         droidEffects.update(instance.droid, entry, hull, width, height, time, offset);
         dirty = true;
       }
     }
 
     if (droidEffects?.finishFrame()) dirty = true;
-    if (updateMissiles(missiles, width, height)) dirty = true;
+    if (updateMissiles(missiles, width, height, ratio)) dirty = true;
     for (const [data, entry] of [[stationData, freight], [pirateStationData, pirateBase]]) {
       if (!data) continue;
       const { model: stationModel, top: stationTop } = data;
@@ -756,14 +830,23 @@ export async function createShipRenderer(spriteSize, {
   };
   draw.prewarm = (pilot, players, aliens, rocks, sector) => {
     warm(warmCapsule);
+    warm(warmWakes);
     if (pilot.model === COURIER_HULL) warm(courier.preload);
     else if (pilot.model !== STARTER_HULL) warm(civilian.preload);
     if (sector?.heatRadius) warm(station.preload);
     if (sector?.kind === "pirate") warm(warmPirateDock);
+    const counts = new Map();
+    let total = 0;
     for (const player of players.values()) {
-      if (player.model === PATROL_HULL) warm(security.preload);
-      else if (player.model === "pirate") warm(pirate.preload);
-      else if (player.model === COURIER_HULL) warm(courier.preload);
+      if (player.repairDroid) warm(warmDroid);
+      if (player === pilot) continue;
+      counts.set(player.model, (counts.get(player.model) ?? 0) + 1);
+      total++;
+    }
+    if (total >= 3) warm(warmEquipment);
+    for (const [model, count] of counts) {
+      if (total >= 9) reserveHulls(model, count, true);
+      reserveHulls(model, count, false);
     }
     if (rocks?.size) warm(asteroids.preload);
     for (const alien of aliens.values()) {

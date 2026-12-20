@@ -4,13 +4,16 @@ export function setBattleDetail(entries, width, height, selection, pressure, sta
   let escorts = 0, closest, best = Infinity;
   // Hold the current mode at 10–11 ships when a contact crosses the screen edge.
   const crowded = state.crowded = entries.length >= (state.crowded ? 10 : 12);
+  // At fleet scale use one shared hull LOD per type. Keep a gap between
+  // entry and exit thresholds to avoid changing every hull at the boundary.
+  const dense = state.dense = entries.length >= (state.dense ? 40 : 48);
   for (const entry of entries) {
     const { sprite, droid, x, y } = entry;
     const distance = (x - width / 2) ** 2 + (y - height / 2) ** 2;
     entry.focus = sprite.local || (selection != null && sprite.id === selection);
     // Avoid repeated hull clones at the boundary of two detail levels.
     const range = entry.distant ? 405 : 495;
-    entry.distant = !entry.focus && crowded && distance > range * range;
+    entry.distant = !entry.focus && crowded && (dense || distance > range * range);
     if (!droid || entry.focus) continue;
     escorts++;
     const score = distance * (droid.simple ? 1.35 : 1);

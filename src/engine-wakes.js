@@ -58,6 +58,7 @@ export function createEngineWakes(scene) {
   const palette = new Map();
   let count = 0;
   const batch = {
+    prewarm: compile => compile(mesh),
     reset() {
       count = 0;
       batch.left = batch.top = Infinity;

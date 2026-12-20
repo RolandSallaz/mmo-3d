@@ -1428,7 +1428,7 @@ function drawWorldFrame(time) {
   const viewHeight = world.clientHeight;
   const width = viewWidth / cameraZoom;
   const height = viewHeight / cameraZoom;
-  const stats = graphics.sample(time, inventoryDialog.open || settingsDialog.open || document.hidden);
+  const stats = graphics.sample(time, inventoryDialog.open || settingsDialog.open || document.hidden, renderLists.detail.crowded);
   const deviceRatio = graphics.pixelRatio(viewWidth, viewHeight, devicePixelRatio);
   const ratio = deviceRatio * cameraZoom;
   const pixelWidth = Math.round(viewWidth * deviceRatio);
@@ -2114,6 +2114,7 @@ function drawShips(time, width, height, ratio, stations) {
       entry.x = x;
       entry.y = y;
       entry.heading = missile.heading;
+      entry.focus = missile.id === selectionId;
       projectiles.push(entry);
     }
   }
@@ -2200,7 +2201,7 @@ function drawShips(time, width, height, ratio, stations) {
   const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens, wakes);
   const star = closestSystem(worldTopology().stars, localSprite);
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, modelStations,
-    region, aliens, graphics.preset, star, localSprite, graphics.pressure);
+    region, aliens, graphics.preset, star, localSprite, graphics.pressure, graphics.modelScale);
   if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   if (!models || !renderShipModels.hasLocalHull) drawPilotProfile(context, localSprite, width / 2, height / 2);
   for (const station of visibleStations) {
@@ -2984,7 +2985,7 @@ async function connect(nickname, reconnectionToken) {
       cancelAnimationFrame(frame);
       frame = 0;
       visiblePlayers.clear();
-      renderLists.detail.crowded = false;
+      renderLists.detail.crowded = renderLists.detail.dense = false;
       localSprite = undefined;
       flightRoute = [];
       galaxyDestination = undefined;

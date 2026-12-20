@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, InstancedMesh, MeshStandardMaterial, Object3D,
+  BoxGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CAMERA_ELEVATION_SINE, shipYaw } from "../shared/ship-geometry.js";
@@ -24,25 +24,47 @@ export function createMissileModels(scene, units) {
     scene.add(mesh);
     return mesh;
   });
+  // A bright dart is legible at just a few pixels. Its center,
+  // orientation and length match the detailed projectile.
+  const dart = new ConeGeometry(.13, 1.2, 5).rotateX(-Math.PI / 2);
+  const distant = new InstancedMesh(dart, new MeshBasicMaterial({ color: 0xc0e3d5 }), 640);
+  distant.instanceMatrix.setUsage(DynamicDrawUsage);
+  distant.frustumCulled = false;
+  distant.count = 0;
+  scene.add(distant);
   const transform = new Object3D();
   let previousCount = 0;
 
-  return (missiles, width, height) => {
+  function commit(mesh, count) {
+    mesh.count = count;
+    mesh.visible = count > 0;
+    if (count) {
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, count * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  return (missiles, width, height, ratio = 1) => {
     const count = Math.min(missiles.length, 640);
     if (!count && !previousCount) return false;
     previousCount = count;
+    let near = 0, far = 0;
     for (let i = 0; i < count; i++) {
-      const { x, y, heading } = missiles[i];
-      transform.position.set((x - width / 2) * units, 0.06,
-        (y - height / 2) * units / CAMERA_ELEVATION_SINE);
+      const { x, y, heading, focus } = missiles[i];
+      const dx = x - width / 2, dy = y - height / 2;
+      transform.position.set(dx * units, 0.06, dy * units / CAMERA_ELEVATION_SINE);
       transform.rotation.y = shipYaw(heading);
       transform.updateMatrix();
-      for (const mesh of parts) mesh.setMatrixAt(i, transform.matrix);
+      if (!focus && (ratio < .7 || dx * dx + dy * dy > 380 * 380)) {
+        distant.setMatrixAt(far++, transform.matrix);
+      } else {
+        for (const mesh of parts) mesh.setMatrixAt(near, transform.matrix);
+        near++;
+      }
     }
-    for (const mesh of parts) {
-      mesh.count = count;
-      if (count) mesh.instanceMatrix.needsUpdate = true;
-    }
+    for (const mesh of parts) commit(mesh, near);
+    commit(distant, far);
     return true;
   };
 }

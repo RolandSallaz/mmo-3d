@@ -1,3 +1,4 @@
+import { freezeLocal } from "./fleet-hulls.js";
 import { batchParts } from "./batch-parts.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { BoxGeometry, Color, Float32BufferAttribute, CylinderGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, Vector2 } from "three";
@@ -27,7 +28,11 @@ function compactWeapon(model, reach, material) {
 // The catalog is finite. A mount owns its transforms, while cached copies
 // share geometry and materials with the templates.
 export function mountedCopy(cache, template) {
-  if (!cache.has(template)) cache.set(template, template.clone());
+  if (!cache.has(template)) {
+    const copy = template.clone();
+    for (const child of copy.children) child.traverse(freezeLocal);
+    cache.set(template, copy);
+  }
   return cache.get(template);
 }
 

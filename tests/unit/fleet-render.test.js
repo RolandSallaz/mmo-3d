@@ -1,3 +1,6 @@
+import { createCompactHulls, createHullPool } from "../../src/fleet-hulls.js";
+import { createMissileModels } from "../../src/missile-model.js";
+import { createEngineEffects } from "../../src/engine-effect.js";
 import { createFleetSlots } from "../../src/fleet-slots.js";
 import { createShipWeaponModels, mountedCopy } from "../../src/ship-weapons.js";
 import { WEAPON_BARREL_REACH } from "../../shared/ship-geometry.js";
@@ -152,4 +155,93 @@ test("compact weapon templates keep muzzle reach and mounts reuse independent co
     copy.rotation.y = .75;
     assert.equal(other.rotation.y, 0);
   }
+});
+
+test("compact hulls bake transformed paint, non-indexed parts and missing normals once", () => {
+  const source = new Group();
+  const red = new Mesh(new BoxGeometry(), new MeshStandardMaterial({ color: 0xff0000 }));
+  const blue = new Mesh(new BoxGeometry().toNonIndexed(), new MeshStandardMaterial({ color: 0x0000ff }));
+  red.geometry.deleteAttribute("normal");
+  red.position.x = -2;
+  blue.position.x = 2;
+  source.add(red, blue);
+  const bake = createCompactHulls();
+  const hull = bake(source);
+  assert.equal(bake(source), hull);
+  assert.equal(hull.material.isMeshLambertMaterial, true);
+  const { geometry } = hull;
+  geometry.computeBoundingBox();
+  assert.equal(geometry.boundingBox.min.x, -2.5);
+  assert.equal(geometry.boundingBox.max.x, 2.5);
+  assert.equal(geometry.index.count, 72);
+  assert.equal(geometry.attributes.color.getX(0), 1);
+  assert.equal(geometry.attributes.color.getZ(24), 1);
+  assert.ok(geometry.attributes.normal.array.every(Number.isFinite));
+  assert.equal(red.geometry.attributes.normal, undefined);
+  assert.equal(source.children.length, 2);
+});
+
+test("warm copies retain fixed local transforms and follow moving parents when reused", () => {
+  const pool = createHullPool();
+  const source = new Group();
+  source.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+  let copies = 0;
+  source.clone = () => { copies++; return Group.prototype.clone.call(source); };
+  pool.reserve(source, 4);
+  const ships = Array.from({ length: 4 }, () => pool.take(source));
+  pool.reserve(source, 4);
+  assert.equal(copies, 4);
+  const group = new Group();
+  group.add(ships[0]);
+  const body = ships[0].children[0];
+  assert.equal(body.matrixAutoUpdate, false);
+  group.position.x = 20;
+  group.updateMatrixWorld();
+  assert.equal(body.matrixWorld.elements[12], 20);
+  group.remove(ships[0]);
+  pool.release(source, ships[0]);
+  assert.equal(pool.take(source), ships[0]);
+  pool.reserve(source, 100);
+  assert.equal(copies, 32);
+});
+
+test("distant missiles preserve selection, switch batches and clear after the volley", () => {
+  const scene = new Scene();
+  const update = createMissileModels(scene, 1);
+  const counts = () => scene.children.map(mesh => mesh.count);
+  const rockets = [500, 25, 975].map((x, i) => ({ x, y: 200, heading: 1, focus: i === 2 }));
+  update(rockets, 1000, 400);
+  assert.deepEqual(counts(), [2, 2, 2, 1]);
+  update(rockets, 1000, 400, .5);
+  assert.deepEqual(counts(), [1, 1, 1, 2]);
+  const pose = new Matrix4();
+  scene.children[3].getMatrixAt(1, pose);
+  assert.equal(pose.elements[12], -475);
+  update([], 1000, 400);
+  assert.deepEqual(counts(), [0, 0, 0, 0]);
+  assert.equal(update([], 1000, 400), false);
+});
+
+test("engine LOD invalidates the fleet batch even between cosmetic pose updates", () => {
+  const engines = createEngineEffects();
+  const scene = new Scene();
+  const fleet = createFleetBatches(scene);
+  const ships = Array.from({ length: 3 }, () => {
+    const jets = engines.create(), group = new Group();
+    group.add(jets);
+    scene.add(group);
+    return { jets, group };
+  });
+  const triangles = [];
+  for (const compact of [false, true, false]) {
+    for (const { jets } of ships) engines.update(jets, { model: "patrol" }, 120, false, compact);
+    scene.updateMatrixWorld();
+    fleet.prepare(ships);
+    const active = scene.children.filter(mesh => mesh.isInstancedMesh && mesh.visible);
+    assert.equal(active.length, 1);
+    assert.equal(active[0].count, 6);
+    triangles.push(active[0].geometry.index.count / 3);
+    fleet.restore();
+  }
+  assert.deepEqual(triangles, [120, 30, 120]);
 });
