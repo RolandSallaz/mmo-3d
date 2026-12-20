@@ -9,6 +9,7 @@
     "server": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test \"tests/unit/*.test.js\"",
     "bench:room": "node tests/bench/room.js",
+    "bench:battle": "node tests/bench/battle.js",
     "bench:navigation": "node tests/bench/asteroid-navigation.js",
     "test:e2e": "node --test --test-concurrency=1 \"tests/e2e/*.test.js\""
   },

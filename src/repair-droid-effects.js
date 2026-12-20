@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DynamicDrawUsage, Group,
-  LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, PointLight, Quaternion, Raycaster,
+  InstancedMesh, LineSegments, Matrix4, Object3D, Mesh, MeshBasicMaterial, PointLight, Quaternion, Raycaster,
   ShaderMaterial, SphereGeometry, Vector3,
 } from "three";
 import { CAMERA_ELEVATION_SINE, SHIP_HULL_Y, shipYaw } from "../shared/ship-geometry.js";
@@ -19,10 +19,45 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
   const tip = new Vector3();
   const contact = new Vector3();
   const normal = new Vector3();
-  const tangent = new Vector3();
-  const bitangent = new Vector3();
+  const forward = new Vector3(0, 0, 1);
+  const inverse = new Matrix4();
   const wristRotation = new Quaternion();
-  const sparkColor = new Color();
+  const pose = new Object3D();
+  let compact, previousCount = 0;
+  function addCompact(source, entry, width, height) {
+    // Reuse the textured central chassis, omitting the nine articulated parts.
+    if (!compact || compact.count === compact.instanceMatrix.count) {
+      const previous = compact;
+      source.updateMatrixWorld(true);
+      const chassis = source.getObjectByName("RepairDroidGeometry");
+      const geometry = previous?.geometry ?? chassis.geometry.clone().applyMatrix4(chassis.matrixWorld);
+      const capacity = previous ? previous.count * 2 : 32;
+      compact = new InstancedMesh(geometry, chassis.material, capacity);
+      compact.count = previous?.count ?? 0;
+      compact.frustumCulled = false;
+      compact.instanceMatrix.setUsage(DynamicDrawUsage);
+      if (previous) {
+        compact.instanceMatrix.array.set(previous.instanceMatrix.array);
+        previous.removeFromParent();
+        previous.dispose();
+      }
+      scene.add(compact);
+    }
+    const { x, y, flight } = entry.droid;
+    pose.position.set((x - width / 2) * units, flight.altitude, (y - height / 2) * units / CAMERA_ELEVATION_SINE);
+    pose.rotation.set(flight.pitch, shipYaw(flight.heading) + Math.PI, flight.bank, "YXZ");
+    pose.scale.setScalar(1.48);
+    pose.updateMatrix();
+    compact.setMatrixAt(compact.count++, pose.matrix);
+  }
+  function finishFrame() {
+    if (!compact) return false;
+    compact.visible = compact.count > 0;
+    if (compact.visible) compact.instanceMatrix.needsUpdate = true;
+    const changed = compact.count !== previousCount;
+    previousCount = compact.count;
+    return changed || compact.visible;
+  }
   // Share the light across drones so adding a player doesn't change the scene's shader light count.
   const light = new PointLight(0x80e8ff, 0, 1.9);
   scene.add(light);
@@ -80,22 +115,44 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     const core = beam(0xd5faff);
     const arc = glow(0x8cecff);
     const ignition = glow(0xc4f8ff);
+    // Static endpoint IDs. The GPU animates all ten sparks from one clock.
     const sparkGeometry = new BufferGeometry();
-    const positions = new Float32Array(SPARK_COUNT * 6);
-    const colors = new Float32Array(SPARK_COUNT * 6);
-    sparkGeometry.setAttribute("position", new BufferAttribute(positions, 3).setUsage(DynamicDrawUsage));
-    sparkGeometry.setAttribute("color", new BufferAttribute(colors, 3).setUsage(DynamicDrawUsage));
-    const sparks = new LineSegments(sparkGeometry, new LineBasicMaterial({
-      vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false,
+    sparkGeometry.setAttribute("position", new BufferAttribute(new Float32Array(SPARK_COUNT * 6), 3));
+    const sparks = new LineSegments(sparkGeometry, new ShaderMaterial({
+      transparent: true, blending: AdditiveBlending, depthWrite: false,
+      uniforms: { clock: { value: 0 }, power: { value: 0 } },
+      vertexShader: `
+        uniform float clock;
+        uniform float power;
+        varying vec3 tint;
+        void main() {
+          float i = float(gl_VertexID / 2);
+          float cycle = clock * (2.7 + i * .13) + i * .618;
+          float angle = i * 2.4 + floor(cycle) * 3.8;
+          float age = fract(cycle);
+          float t = max(0., age - float(gl_VertexID % 2) * .15);
+          vec3 offset = vec3(cos(angle), sin(angle), .53) * t * (.6 + mod(i, 4.) * .13);
+          tint = vec3(1., .52, .14) * power * (1. - age) * (1. - age) *
+            (gl_VertexID % 2 == 0 ? .88 : .1);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(offset, 1.);
+        }`,
+      fragmentShader: `
+        varying vec3 tint;
+        void main() {
+          gl_FragColor = vec4(tint, 1.);
+          #include <colorspace_fragment>
+        }`,
     }));
     sparks.frustumCulled = false;
     effects.add(halo, core, arc, ignition, sparks);
     effects.visible = false;
     scene.add(body, effects);
-    return { body, parts, material, emissive, jets, effects, halo, core, arc, ignition, sparks, positions, colors };
+    return { body, parts, material, emissive, jets, effects, halo, core, arc, ignition, sparks,
+      hitPoint: new Vector3(), hitNormal: new Vector3(), nextRay: 0 };
   }
 
   function beginFrame() {
+    if (compact) compact.count = 0;
     nearestContact = Infinity;
     light.intensity = 0;
   }
@@ -107,7 +164,7 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
   }
 
   function update(droid, entry, hull, width, height, time, offset) {
-    const { body, parts, material, emissive, jets, effects, halo, core, arc, ignition, sparks, positions, colors } = droid;
+    const { body, parts, material, emissive, jets, effects, halo, core, arc, ignition, sparks } = droid;
     const { x, y, flight } = entry.droid;
     const { heading, altitude, pitch, bank, thrust, toolDeploy, beamPower, seamZ, lastHeal } = flight;
     const work = toolDeploy * toolDeploy * (3 - 2 * toolDeploy);
@@ -143,14 +200,26 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     wrist.localToWorld(tip.copy(TORCH_TIP));
     ray.set(tip, target.sub(tip).normalize());
     ray.far = 3.6;
-    ray.intersectObject(hull, true, hits);
-    const hit = hits[0];
-    hits.length = 0;
-    if (!hit || hit.distance < .04) return;
-    normal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
-    if (normal.dot(ray.ray.direction) > 0) normal.negate();
-    contact.copy(hit.point).addScaledVector(normal, .028);
-
+    // Store the contact in hull space so it follows turns between probes.
+    if (time >= droid.nextRay || droid.flight !== flight || droid.model !== hull.children[0]) {
+      droid.flight = flight;
+      droid.model = hull.children[0];
+      droid.nextRay = time + (entry.sprite.local ? 32 : 80);
+      ray.intersectObject(hull, true, hits);
+      const hit = hits[0];
+      hits.length = 0;
+      droid.onHull = Boolean(hit && hit.distance >= .04);
+      if (droid.onHull) {
+        hull.worldToLocal(droid.hitPoint.copy(hit.point));
+        normal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+        if (normal.dot(ray.ray.direction) > 0) normal.negate();
+        droid.hitNormal.copy(normal).transformDirection(inverse.copy(hull.matrixWorld).invert());
+      }
+    }
+    if (!droid.onHull) return;
+    normal.copy(droid.hitNormal).transformDirection(hull.matrixWorld);
+    contact.copy(droid.hitPoint).applyMatrix4(hull.matrixWorld).addScaledVector(normal, .028);
+    ray.ray.direction.subVectors(contact, tip).normalize();
     const flicker = .87 + .09 * Math.sin(clock * 65) + .04 * Math.sin(clock * 111);
     const power = beamPower * flicker;
     for (const mesh of [halo, core]) {
@@ -167,32 +236,11 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     ignition.scale.setScalar(.115 + .04 * flash);
     ignition.material.uniforms.power.value = power;
 
-    // Emit short 3D streaks on the outer side of the panel, with warm tips and dim tails.
-    tangent.crossVectors(normal, ray.ray.direction).normalize();
-    if (tangent.lengthSq() < .01) tangent.crossVectors(normal, UP).normalize();
-    if (tangent.lengthSq() < .01) tangent.set(1, 0, 0);
-    bitangent.crossVectors(normal, tangent);
-    for (let i = 0; i < SPARK_COUNT; i++) {
-      const cycle = clock * (2.7 + i * .04) + i / SPARK_COUNT;
-      const age = cycle - Math.floor(cycle);
-      const angle = i * 2.4 + Math.floor(cycle) * 3.8;
-      const side = Math.cos(angle);
-      const vertical = Math.sin(angle);
-      const reach = (.65 + (i % 4) * .13) * (1 + .38 * flash);
-      for (let end = 0; end < 2; end++) {
-        const t = Math.max(0, age - end * .15);
-        const lift = reach * t * .53;
-        const spread = reach * t;
-        const offset = i * 6 + end * 3;
-        positions[offset] = contact.x + normal.x * lift + (tangent.x * side + bitangent.x * vertical) * spread;
-        positions[offset + 1] = contact.y + normal.y * lift + (tangent.y * side + bitangent.y * vertical) * spread;
-        positions[offset + 2] = contact.z + normal.z * lift + (tangent.z * side + bitangent.z * vertical) * spread;
-        const brightness = power * (1 - age) ** 2 * (end ? .1 : .88);
-        sparkColor.setRGB(brightness, brightness * .52, brightness * .14).toArray(colors, offset);
-      }
-    }
-    sparks.geometry.attributes.position.needsUpdate = true;
-    sparks.geometry.attributes.color.needsUpdate = true;
+    sparks.position.copy(contact);
+    sparks.quaternion.setFromUnitVectors(forward, normal);
+    sparks.scale.setScalar(1 + .38 * flash);
+    sparks.material.uniforms.clock.value = clock;
+    sparks.material.uniforms.power.value = power;
     effects.visible = true;
 
     const screenDistance = (x - width / 2) ** 2 + (y - height / 2) ** 2;
@@ -203,5 +251,5 @@ export function createRepairDroidEffects(scene, units, engineEffects) {
     }
   }
 
-  return { create, hide, beginFrame, update };
+  return { create, hide, beginFrame, addCompact, finishFrame, update };
 }

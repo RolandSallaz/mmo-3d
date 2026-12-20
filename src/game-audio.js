@@ -41,6 +41,7 @@ export function createGameAudio() {
   let thrusting = false;
   const preferences = loadPreferences();
   const recent = new Map();
+  let playing = 0;
   const decoded = new Map();
 
   const soundOff = () => preferences.muted || preferences.master === 0;
@@ -243,6 +244,10 @@ export function createGameAudio() {
     const proximity = 1 - Math.hypot(dx, dy) / range;
     const parts = sounds[name] ?? [];
     if (proximity <= 0 || (!parts.length && !decoded.has(name))) return;
+    // Reserve voices for close threats, hull warnings and UI feedback.
+    const limit = !origin || name === "shield" || name === "hull" ? 32 :
+      proximity > .84 ? 24 : name === "explosion" ? 18 : 12;
+    if (playing >= limit) return;
     const now = context.currentTime;
     const key = `${name}:${Math.round(dx / 90)}:${Math.round(dy / 90)}`;
     if (now - (recent.get(key) ?? -Infinity) < 0.075) return;
@@ -258,7 +263,12 @@ export function createGameAudio() {
     gain.connect(pan).connect(effectsGain);
     for (const part of parts) voice(gain, now, part);
     const duration = Math.max(playSample(name, gain, now), ...parts.map((part) => part.duration + (part.delay ?? 0)));
-    setTimeout(() => { gain.disconnect(); pan.disconnect(); }, (duration + 0.12) * 1000);
+    playing++;
+    setTimeout(() => {
+      gain.disconnect();
+      pan.disconnect();
+      playing--;
+    }, (duration + 0.12) * 1000);
   }
 
   document.addEventListener("visibilitychange", () => {

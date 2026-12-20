@@ -57,8 +57,13 @@ test("the Frost Heart strikes, drops ore and awards boss credit on defeat", asyn
   await waitFor(() => !boss().strikeAt, "area damage");
   assert.ok(client.player.hp <= hp - FROST.damage);
   assert.ok(client.player.frozenUntil > client.room.state.simulationMs);
+  const beforeKill = client.messages.length;
   client.room.send("attack", "npc:noctil:" + FROST_HEART);
   await waitFor(() => !boss(), "defeat");
+  // Removal is replicated independently of the database transaction. Wait
+  // for the reward notification before checking the persisted inventory.
+  await waitFor(() => client.messages.slice(beforeKill).some(m =>
+    m.type === "inventory:state" && m.body.pilotXp === 40), "boss reward");
   const saved = await client.inventory();
   assert.equal(saved.credits, inventory.credits + 100);
   assert.equal(saved.pilotXp, 40);

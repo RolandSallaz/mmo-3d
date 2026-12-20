@@ -32,14 +32,13 @@ export function weaponMount(shipModel, slotIndex) {
     : { x: side * 1.78, y: SHIP_HULL_Y + 0.27, z: 0.78 };
 }
 
-export function projectShipPoint(x, y, z, yaw) {
+export function projectShipPoint(x, y, z, yaw, out = {}) {
   const sin = Math.sin(yaw);
   const cos = Math.cos(yaw);
   const scale = SHIP_SPRITE_SIZE / SHIP_VIEW_SPAN;
-  return {
-    x: (x * cos + z * sin) * scale,
-    y: ((z * cos - x * sin) * CAMERA_ELEVATION_SINE - y * CAMERA_ELEVATION_COSINE) * scale,
-  };
+  out.x = (x * cos + z * sin) * scale;
+  out.y = ((z * cos - x * sin) * CAMERA_ELEVATION_SINE - y * CAMERA_ELEVATION_COSINE) * scale;
+  return out;
 }
 
 export function missileMuzzle(heading, slotIndex, tube, shipModel) {
@@ -49,17 +48,20 @@ export function missileMuzzle(heading, slotIndex, tube, shipModel) {
     mount.z - WEAPON_BARREL_REACH.missile, shipYaw(heading));
 }
 
-export function laserAim(heading, slotIndex, weaponModel, targetX, targetY, shipModel) {
+export function laserAim(heading, slotIndex, weaponModel, targetX, targetY, shipModel, out = {}) {
   const mount = weaponMount(shipModel, slotIndex);
   const hullYaw = shipYaw(heading);
   const height = mount.y + WEAPON_BARREL_HEIGHT;
-  const base = projectShipPoint(mount.x, height, mount.z, hullYaw);
+  const base = projectShipPoint(mount.x, height, mount.z, hullYaw, out.base);
   const dx = targetX - base.x;
   const dy = targetY - base.y;
   const hasTarget = targetX !== undefined && targetY !== undefined;
   const yaw = hasTarget && (dx || dy) ? shipYaw(Math.atan2(dx, -dy)) - hullYaw : 0;
   const reach = WEAPON_BARREL_REACH[weaponModel];
   const muzzle = projectShipPoint(mount.x - reach * Math.sin(yaw), height,
-    mount.z - reach * Math.cos(yaw), hullYaw);
-  return { yaw, base, muzzle };
+    mount.z - reach * Math.cos(yaw), hullYaw, out.muzzle);
+  out.yaw = yaw;
+  out.base = base;
+  out.muzzle = muzzle;
+  return out;
 }

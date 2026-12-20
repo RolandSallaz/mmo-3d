@@ -107,11 +107,24 @@ export function sendNearby(room, type, data) {
     const pilot = room.state.players.get(client.sessionId);
     if (!pilot || pilot.landing === "landed") continue;
     if (Array.isArray(data)) {
-      let effects;
+      let effects, exits;
       for (const effect of data) {
-        if (visibleEffect(pilot, effect)) (effects ??= []).push(effect);
+        if (!within(pilot, effect, CELL)) {
+          // Resolve nearby gates at most once per recipient and volley.
+          exits ??= portals.filter(({ gate }) => within(pilot, gate, 4000));
+          if (!exits.length || !exits.some(({ exit }) => within(exit, effect, previewRange))) continue;
+        }
+        (effects ??= []).push(effect);
       }
       if (effects) client.send(type, effects);
     } else if (visibleEffect(pilot, data)) client.send(type, data);
   }
+}
+
+// Damage and cooldowns are resolved immediately in simulation order. Only
+// the visual events wait for the last player/NPC shooter of this same tick.
+export function flushLaserShots(room) {
+  if (!room.laserShots.length) return;
+  sendNearby(room, "laser:shots", room.laserShots);
+  room.laserShots.length = 0;
 }

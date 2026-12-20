@@ -30,7 +30,8 @@ import {
   PATROL_HULL, SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, projectShipPoint,
 } from "../shared/ship-geometry.js";
 import { drawLaserShots, receiveLaserShots } from "./laser-effect.js";
-import { drawMissiles, syncMissiles } from "./missile-effect.js";
+import { setBattleDetail, drawRepairBeams } from "./battle-detail.js";
+import { addImpact, drawMissiles, syncMissiles } from "./missile-effect.js";
 import { interpolateMotion, MOTION_BUFFER_MS, sampleMotion } from "./motion.js";
 import { advanceRepairDroidFlight, resetRepairDroidFlight } from "./repair-droid-flight.js";
 import { drawMeteoriteBreakups, drawMeteoriteWake } from "./meteorite-effect.js";
@@ -2023,6 +2024,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
 
 // drawShips and its consumers finish synchronously. Pool the frequently
 // used lists and let per-ship records go when a sprite leaves the view.
+const altitudeOffset = projectShipPoint(0, 1, 0, 0).y;
 const renderLists = {
   entries: [], trails: [], projectiles: [], meteors: [], aliens: [], visibleStations: [], modelStations: [],
   firingAt: new Map(), ships: new WeakMap(),
@@ -2030,7 +2032,7 @@ const renderLists = {
 
 function drawShips(time, width, height, ratio, stations) {
   const view = { width, height, particleStep: graphics.particleStep };
-  if (slimeImpacts.length || noctilBursts.length || missileImpacts.length || laserEffects.length ||
+  if (slimeImpacts.length || noctilBursts.length || missileImpacts.length || missileSprites.size || laserEffects.length ||
       wildNoctils.get(`npc:noctil:${FROST_HEART}`)?.strikeAt) {
     view.bursts = liveSpace.beginBursts(context);
   }
@@ -2049,22 +2051,27 @@ function drawShips(time, width, height, ratio, stations) {
     if (!sprite.local && !circleVisible(x, y, sprite.repairDroid || trailShips ? 320 : 92, width, height)) return;
     trailShips?.push(sprite);
     const flight = sprite.repairDroid && advanceRepairDroidFlight(sprite, time);
+    let entry = renderLists.ships.get(sprite);
+    if (!entry) {
+      entry = { sprite, aim: [], escort: {}, cachedAim: [] };
+      renderLists.ships.set(sprite, entry);
+    }
     let droid;
     if (flight) {
       const { altitude } = flight;
       const droidX = width / 2 + (flight.x - localSprite.x);
       const droidY = height / 2 + (flight.y - localSprite.y);
-      const drawY = droidY + projectShipPoint(0, altitude, 0, 0).y;
+      const drawY = droidY + altitude * altitudeOffset;
       if (droidX >= -24 && drawY >= -24 && droidX <= width + 24 && drawY <= height + 24) {
-        droid = { x: droidX, y: droidY, flight };
+        droid = entry.escort;
+        droid.x = droidX;
+        droid.y = droidY;
+        droid.drawY = drawY;
+        droid.flight = flight;
       }
     }
     if (droid || (x >= -64 && y >= -64 && x <= width + 64 && y <= height + 64)) {
-      let entry = renderLists.ships.get(sprite);
-      if (!entry) {
-        entry = { sprite, aim: [] };
-        renderLists.ships.set(sprite, entry);
-      }
+      entry.frame = time;
       entry.x = x;
       entry.y = y;
       entry.droid = droid;
@@ -2074,12 +2081,15 @@ function drawShips(time, width, height, ratio, stations) {
       // the muzzle of every idle weapon every frame.
       entry.aim.length = 0;
       if (shot || target) {
-        const dx = (shot ? shot.targetX : target.x) - sprite.x;
-        const dy = (shot ? shot.targetY : target.y) - sprite.y;
+        entry.targetX = shot ? shot.targetX : target.x;
+        entry.targetY = shot ? shot.targetY : target.y;
+        const dx = entry.targetX - sprite.x;
+        const dy = entry.targetY - sprite.y;
         for (let slot = 0; slot < WEAPON_MOUNTS.length; slot++) {
           const model = sprite[WEAPON_MOUNTS[slot].field];
           if (Object.hasOwn(LASER_MODELS, model)) {
-            entry.aim[slot] = laserAim(sprite.heading, slot, model, dx, dy, sprite.model);
+            entry.aim[slot] = entry.cachedAim[slot] = laserAim(sprite.heading, slot, model, dx, dy,
+              sprite.model, entry.cachedAim[slot]);
           }
         }
       }
@@ -2093,7 +2103,11 @@ function drawShips(time, width, height, ratio, stations) {
     const x = width / 2 + missile.x - localSprite.x;
     const y = height / 2 + missile.y - localSprite.y;
     if (circleVisible(x, y, 36, width, height)) {
-      projectiles.push({ x, y, heading: missile.heading });
+      const entry = missile.renderEntry ??= {};
+      entry.x = x;
+      entry.y = y;
+      entry.heading = missile.heading;
+      projectiles.push(entry);
     }
   }
   for (const rock of meteoriteSprites.values()) {
@@ -2172,6 +2186,8 @@ function drawShips(time, width, height, ratio, stations) {
     const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
     context.drawImage(image, station.x - w / 2, station.y - h / 2, w, h);
   }
+  const welding = setBattleDetail(entries, width, height, selectionId, graphics.pressure);
+  if (welding && !view.bursts) view.bursts = liveSpace.beginBursts(context);
   const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens);
   if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time);
   const star = closestSystem(worldTopology().stars, localSprite);
@@ -2219,13 +2235,20 @@ function drawShips(time, width, height, ratio, stations) {
   const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
   const noctilBurstVisible = drawNoctilBursts(context, noctilBursts, width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
   const lootVisible = drawSpaceLoot(width / 2 - localSprite.x, height / 2 - localSprite.y, width, height, time);
+  if (welding) drawRepairBeams(context, entries, view.bursts?.combat, time);
   const lasersVisible = drawLaserShots(context, laserEffects, width / 2 - localSprite.x,
     height / 2 - localSprite.y, time, (shot) => {
       const shooter = visiblePlayers.get(shot.shooterId);
       if (!shooter?.hp) return shot;
-      const { muzzle } = laserAim(shooter.heading, shot.slotIndex, shot.modelId,
-        shot.targetX - shooter.x, shot.targetY - shooter.y, shooter.model);
-      return { x: shooter.x + muzzle.x, y: shooter.y + muzzle.y };
+      const entry = renderLists.ships.get(shooter);
+      const cached = entry?.frame === time && entry.targetX === shot.targetX && entry.targetY === shot.targetY &&
+        shooter[WEAPON_MOUNTS[shot.slotIndex].field] === shot.modelId && entry.aim[shot.slotIndex];
+      const { muzzle } = cached || (shot.aim = laserAim(shooter.heading, shot.slotIndex, shot.modelId,
+        shot.targetX - shooter.x, shot.targetY - shooter.y, shooter.model, shot.aim));
+      const point = shot.point ??= {};
+      point.x = shooter.x + muzzle.x;
+      point.y = shooter.y + muzzle.y;
+      return point;
     }, view);
 
   const missilesVisible = drawMissiles(context, missileSprites, missileImpacts,
@@ -2594,15 +2617,15 @@ async function connect(nickname, reconnectionToken) {
     room.onMessage("missile:impacts", (impacts) => {
       if (activeRoom !== room) return;
       const time = performance.now();
-      missileImpacts.push(...impacts.map((impact) => ({ ...impact, time })));
       for (const impact of impacts) {
+        addImpact(missileImpacts, impact, time);
         gameAudio.play(impact.explosion ? "explosion" : "impact", impact.explosion ?? impact, localSprite);
       }
       if (!frame && !world.hidden) frame = requestAnimationFrame(drawWorld);
     });
     room.onMessage("ship:explosion", (explosion) => {
       if (activeRoom !== room) return;
-      missileImpacts.push({ explosion, time: performance.now() });
+      addImpact(missileImpacts, explosion, performance.now(), explosion);
       gameAudio.play("explosion", explosion, localSprite);
     });
     room.onMessage("noctil:death", (position) => {

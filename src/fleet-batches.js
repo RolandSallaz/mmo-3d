@@ -5,6 +5,8 @@ import { DynamicDrawUsage, InstancedMesh } from "three";
 export function createFleetBatches(scene) {
   const byGeometry = new Map();
   const active = [];
+  const groups = new WeakMap();
+  let collecting;
   function collect(part) {
     if (!part.isMesh || part.children.length || part.isSkinnedMesh || part.isInstancedMesh ||
         part.morphTargetInfluences || Array.isArray(part.material)) return;
@@ -21,8 +23,7 @@ export function createFleetBatches(scene) {
       batch = { parts: [], mesh: null };
       materials.set(part.material, batch);
     }
-    if (!batch.parts.length) active.push(batch);
-    batch.parts.push(part);
+    collecting.push({ batch, part });
   }
 
   function prepare(instances) {
@@ -32,7 +33,24 @@ export function createFleetBatches(scene) {
     }
     if (visible < 3) return;
     for (const instance of instances) {
-      if (!instance.local && instance.group.visible) instance.group.traverseVisible(collect);
+      if (instance.local || !instance.group.visible) continue;
+      const { group, jets } = instance;
+      // The hierarchy is rigid between loadout changes. Jet materials and
+      // visibility can also change independently when thrust toggles.
+      const left = jets?.visible && jets.children[0].material;
+      const right = jets?.visible && jets.children[1].visible && jets.children[1].material;
+      let cached = groups.get(group);
+      if (!cached || cached.left !== left || cached.right !== right) {
+        collecting = [];
+        group.traverseVisible(collect);
+        cached = { left, right, parts: collecting };
+        groups.set(group, cached);
+        collecting = undefined;
+      }
+      for (const { batch, part } of cached.parts) {
+        if (!batch.parts.length) active.push(batch);
+        batch.parts.push(part);
+      }
     }
     for (const batch of active) {
       const parts = batch.parts;
@@ -70,5 +88,5 @@ export function createFleetBatches(scene) {
     }
     active.length = 0;
   }
-  return { prepare, restore };
+  return { prepare, restore, invalidate: group => groups.delete(group) };
 }

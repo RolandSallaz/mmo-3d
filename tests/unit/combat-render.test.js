@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setBattleDetail } from "../../src/battle-detail.js";
+import { receiveLaserShots, drawLaserShots } from "../../src/laser-effect.js";
+import { addImpact, syncMissiles, drawMissiles } from "../../src/missile-effect.js";
+import { laserAim } from "../../shared/ship-geometry.js";
+
+test("battle detail protects the pilot and selection, without reordering ship slots", () => {
+  const ships = Array.from({ length: 32 }, (_, i) => ({
+    sprite: { id: String(i), local: i === 0 }, x: 600 + 17 * i, y: 300,
+    droid: { flight: { beamPower: 1 } },
+  }));
+  const full = () => ships.filter(e => !e.droid.simple).map(e => e.sprite.id);
+  assert.equal(setBattleDetail(ships, 1200, 600, "31", 0), true);
+  assert.deepEqual(full(), ["0", "1", "31"]);
+  assert.equal(ships[30].distant, true);
+  assert.equal(ships[31].distant, false);
+  setBattleDetail(ships, 1200, 600, "30", 2);
+  assert.deepEqual(full(), ["0", "30"]);
+  assert.equal(ships[30].distant, false);
+  assert.equal(setBattleDetail(ships.slice(0, 4), 1200, 600, undefined, 0), false);
+  assert.ok(ships.slice(0, 4).every(e => !e.droid.simple));
+});
+
+test("laser aim reuse updates both projected points and pooled hits clear explosions", () => {
+  const first = laserAim(.1, 0, "pulse", 155, 81, "courier");
+  const { base, muzzle } = first;
+  const second = laserAim(.6, 1, "ion", -44, 220, "vega", first);
+  assert.equal(second.base, base);
+  assert.equal(second.muzzle, muzzle);
+  assert.deepEqual(second, laserAim(.6, 1, "ion", -44, 220, "vega"));
+  const effects = [], beams = [];
+  const view = { width: 800, height: 600, particleStep: 1,
+    bursts: { combat: { laser: (...args) => Boolean(beams.push(args)) } } };
+  const shot = { model: "pulse", x: 20, y: 20, endX: 60, endY: 20, hit: true };
+  receiveLaserShots(effects, [{ ...shot, explosion: { x: 60, y: 20 } }], 0);
+  const item = effects[0];
+  drawLaserShots(null, effects, 0, 0, 5000, s => s, view);
+  assert.equal(effects.length, 0);
+  receiveLaserShots(effects, [shot, shot], 5000);
+  assert.equal(effects[0], item);
+  assert.equal(item.explosion, undefined);
+  assert.equal(drawLaserShots(null, effects, 0, 0, 5020, s => s, view), true);
+  assert.equal(beams.length, 2);
+  assert.deepEqual(beams[0].slice(0, 4), [20, 20, 60, 20]);
+  assert.ok(beams[0][7] > 0);
+});
+
+test("missiles wrap their trail, keep segments contiguous and reset on reuse", () => {
+  const missiles = new Map(), impacts = [], lines = [];
+  const state = { x: 10, y: 10, hp: 10, owner: "a", heading: .7 };
+  syncMissiles(missiles, new Map([["1", state]]), 0);
+  const missile = missiles.get("1");
+  const ctx = { save() {}, restore() {} };
+  const view = { width: 800, height: 600, particleStep: 1,
+    bursts: { combat: { trail: (...args) => Boolean(lines.push(args)) } } };
+  for (let i = 0; i < 33; i++) {
+    lines.length = 0;
+    missile.x += 8;
+    drawMissiles(ctx, missiles, impacts, 0, 0, i, view);
+  }
+  assert.equal(lines.length, 10);
+  for (const [i, [x, y, end, endY]] of lines.entries()) {
+    assert.deepEqual([x, y, end, endY], [missile.x - (i+1)*8, 10, missile.x - i*8, 10]);
+  }
+  syncMissiles(missiles, new Map([["2", { ...state, x: 501, owner: "b" }]]), 90);
+  assert.equal(missiles.get("2"), missile);
+  assert.equal(missile.count, 0);
+  assert.equal(missile.owner, "b");
+  assert.equal(missile.x, 501);
+  addImpact(impacts, { x: 6, y: 7, explosion: { x: 6, y: 7 } }, 0);
+  drawMissiles(ctx, missiles, impacts, 0, 0, 5000, view);
+  assert.equal(impacts.length, 0);
+  addImpact(impacts, { x: 10, y: 11 }, 5010);
+  assert.equal(impacts[0].explosion, undefined);
+});
+
+test("Canvas groups missile tails by age without connecting separate rockets", t => {
+  const paths = [];
+  globalThis.Path2D = class {
+    segments = [];
+    moveTo(x, y) { this.segments.push([x, y]); }
+    lineTo(x, y) { this.segments.at(-1).push(x, y); }
+  };
+  t.after(() => { delete globalThis.Path2D; });
+  const ctx = { save() {}, restore() {}, stroke(path) { paths.push(path); } };
+  const view = { width: 800, height: 600, particleStep: 1 };
+  const fleet = new Map(Array.from({ length: 96 }, (_, i) => [i, { x: 100, y: i * 5 }]));
+  for (let frame = 0; frame < 15; frame++) {
+    paths.length = 0;
+    for (const missile of fleet.values()) missile.x += 8;
+    drawMissiles(ctx, fleet, [], 0, 0, frame * 16, view);
+  }
+  assert.equal(paths.length, 10);
+  for (const path of paths) {
+    assert.equal(path.segments.length, fleet.size);
+    for (const [x, y, endX, endY] of path.segments) {
+      assert.equal(y, endY);
+      assert.equal(endX - x, 8);
+    }
+  }
+});

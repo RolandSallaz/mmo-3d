@@ -51,7 +51,9 @@ test("a laser and the tail of a departed missile still cross the camera", () => 
   assert.equal(drawLaserShots(ctx, [beam], 0, 0, 100, shot => shot, view), true);
   assert.ok(strokes > 0);
   strokes = 0;
-  const missile = { x: 190, y: 30, trail: [{ x: 95, y: 30 }] };
+  const missile = { x: 95, y: 30 };
+  drawMissiles(ctx, new Map([[1, missile]]), [], 0, 0, 80, view);
+  missile.x = 190;
   assert.equal(drawMissiles(ctx, new Map([[1, missile]]), [], 0, 0, 100, view), true);
   assert.equal(strokes, 1);
 });

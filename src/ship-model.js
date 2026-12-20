@@ -568,7 +568,9 @@ export async function createShipRenderer(spriteSize, {
     for (const [index, instance] of instances.entries()) {
       const { group, attitude, hull, jets, mounts, mounted } = instance;
       const entry = entries[index];
-      const source = entry && shipSource(entry.sprite, entry.sprite.local ? shipLevel : remoteLevel);
+      const level = entry?.sprite.local || entry?.focus ? shipLevel :
+        entry?.distant ? 2 : remoteLevel;
+      const source = entry && shipSource(entry.sprite, level);
       if (group.visible !== Boolean(source)) {
         group.visible = Boolean(source);
         // Keep pooled hulls for reuse without updating offscreen matrices.
@@ -576,14 +578,16 @@ export async function createShipRenderer(spriteSize, {
         else group.removeFromParent();
         dirty = true;
       }
-      const showDroid = source && droidSource && entry.droid;
+      const showDroid = source && droidSource && entry.droid && !entry.droid.simple;
+      if (source && droidSource && entry.droid?.simple) droidEffects.addCompact(droidSource, entry, width, height);
       if (!showDroid && droidEffects?.hide(instance.droid)) dirty = true;
       if (!source) continue;
       instance.local = entry.sprite.local;
       const offset = instance.local ? pilotOffset : undefined;
       if (offset) draw.hasLocalHull = true;
-      if (engineEffects.update(jets, entry.sprite, time, animate || instance.source !== source)) dirty = true;
-      if (animate) {
+      const poseDue = animate && (!entry.distant || time - (instance.poseTime ?? -Infinity) >= 100);
+      if (engineEffects.update(jets, entry.sprite, time, poseDue || instance.source !== source)) dirty = true;
+      if (poseDue) {
         const idle = jets.visible ? 0 : 1;
         const elapsed = Math.max(0, time - (instance.poseTime ?? time - 16));
         instance.poseTime = time;
@@ -598,6 +602,7 @@ export async function createShipRenderer(spriteSize, {
       }
       const isCapsule = entry.sprite.model === STARTER_HULL;
       if (instance.source !== source) {
+        fleet?.invalidate(group);
         hull.clear();
         const model = source.clone();
         model.position.y = SHIP_HULL_Y;
@@ -622,6 +627,7 @@ export async function createShipRenderer(spriteSize, {
         const mount = mounts[slotIndex];
         let weapon = instance.weapons[slotIndex];
         if (mounted[slotIndex] !== next) {
+          fleet?.invalidate(group);
           if (weapon) mount.remove(weapon);
           weapon = next ? weaponModels.weapons[next].clone() : undefined;
           if (weapon) {
@@ -654,6 +660,7 @@ export async function createShipRenderer(spriteSize, {
       }
     }
 
+    if (droidEffects?.finishFrame()) dirty = true;
     if (updateMissiles(missiles, width, height)) dirty = true;
     for (const [data, entry] of [[stationData, freight], [pirateStationData, pirateBase]]) {
       if (!data) continue;

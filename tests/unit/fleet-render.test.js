@@ -82,3 +82,36 @@ test("engine trails share strokes without connecting ships, and expire on jumps 
   draw(ctx, ships, observer, 800, 400, 700);
   assert.equal(paths.length, 0);
 });
+
+test("fleet cache reuses moving parts and invalidates on weapon and thrust changes", () => {
+  const scene = new Scene();
+  const fleet = createFleetBatches(scene);
+  const part = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+  const ships = Array.from({ length: 3 }, () => {
+    const group = new Group(), jets = new Group();
+    jets.add(part.clone(), part.clone());
+    group.add(jets, part.clone());
+    scene.add(group);
+    return { group, jets };
+  });
+  const { group, jets } = ships[0];
+  let traversals = 0;
+  const traverse = group.traverseVisible.bind(group);
+  group.traverseVisible = visit => { traversals++; traverse(visit); };
+  function draw(count) {
+    scene.updateMatrixWorld();
+    fleet.prepare(ships);
+    assert.equal(scene.children.find(o => o.isInstancedMesh && o.visible).count, count);
+    fleet.restore();
+  }
+  draw(9);
+  group.position.x = 20;
+  draw(9);
+  assert.equal(traversals, 1);
+  jets.visible = false;
+  draw(7);
+  group.add(part.clone());
+  fleet.invalidate(group);
+  draw(8);
+  assert.equal(traversals, 3);
+});

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { jumpGates, WORLD_SIZE } from "../../shared/world.js";
-import { contactIndex, updateView, sendNearby } from "../../server/interest.js";
+import { contactIndex, updateView, sendNearby, flushLaserShots } from "../../server/interest.js";
 
 test("gate previews include only contacts near the exit and disappear when flying away", () => {
   const gates = jumpGates(WORLD_SIZE);
@@ -65,4 +65,23 @@ test("patches keep contacts stable, filter docked combat and forget deleted enti
   patch();
   assert.deepEqual([...client.contacts.keys()], [pilot]);
   assert.deepEqual(removed, [missile, charge, other]);
+});
+
+test("32 simultaneous shooters deliver one ordered volley per observer per tick", () => {
+  const players = new Map(), messages = [];
+  const clients = Array.from({ length: 32 }, (_, sessionId) => {
+    players.set(sessionId, { x: 500 + sessionId, y: 500 });
+    return { sessionId, send: (type, shots) => messages.push({ type, shots }) };
+  });
+  const shots = clients.flatMap(({ sessionId }) => [0, 1].map(slotIndex =>
+    ({ ...players.get(sessionId), shooterId: sessionId, slotIndex })));
+  const room = { clients, state: { players }, laserShots: [...shots, { x: 9999999, y: 9999999 }] };
+  flushLaserShots(room);
+  flushLaserShots(room);
+  assert.equal(messages.length, 32);
+  assert.deepEqual(room.laserShots, []);
+  for (const message of messages) {
+    assert.equal(message.type, "laser:shots");
+    assert.deepEqual(message.shots, shots);
+  }
 });

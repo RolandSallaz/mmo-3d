@@ -1,3 +1,5 @@
+import { createCombatBatch } from "./combat-gl.js";
+
 // One instance per impact. Each six-vertex group is a separate particle,
 // animated from the age of its parent. No per-particle uploads or timers.
 const vertex = `#version 300 es
@@ -80,6 +82,7 @@ void main() {
 export function createBurstBatch(gl, compile) {
   const program = compile(vertex, fragment);
   if (!program) return;
+  const combat = createCombatBatch(gl, compile);
   const view = gl.getUniformLocation(program, "view");
   const stride = gl.getUniformLocation(program, "stride");
   const vao = gl.createVertexArray();
@@ -105,21 +108,25 @@ export function createBurstBatch(gl, compile) {
     return true;
   }
   return {
-    reset() { used = 0; },
+    combat,
+    reset() { used = 0; combat?.reset(); },
     ice: (x, y, age) => add(x, y, age, 0, 0, 0),
     explosion: (x, y, age, seed) => add(x, y, age, 1, seed % (2*Math.PI), 0),
     noctil: (x, y, age, seed, radius) => add(x, y, age, 2, seed % 1, radius),
     flush(ctx, width, height, step) {
-      if (!used) return;
-      gl.useProgram(program);
-      gl.uniform2f(view, width, height);
-      gl.uniform1i(stride, step);
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, used);
+      if (!used && !combat?.pending) return;
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * Math.ceil(27/step), used/6);
+      combat?.draw(width, height);
+      if (used) {
+        gl.useProgram(program);
+        gl.uniform2f(view, width, height);
+        gl.uniform1i(stride, step);
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, used);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * Math.ceil(27/step), used/6);
+      }
       ctx.drawImage(gl.canvas, 0, 0, width, height);
       used = 0;
     },

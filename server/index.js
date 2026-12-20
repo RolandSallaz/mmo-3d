@@ -5,7 +5,7 @@ import { inLinkRange, tradeAtOutpost } from "./outposts.js";
 import { bindPorts, initializePorts } from "./port-network.js";
 import { TickStats } from "./telemetry.js";
 import { restoreMarket } from "./market-store.js";
-import { contactIndex, updateView, sendNearby } from "./interest.js";
+import { contactIndex, updateView, sendNearby, flushLaserShots } from "./interest.js";
 import { workshopOrder } from "./workshop.js";
 import { CHAT_COOLDOWN_MS, CHAT_MESSAGE_LIMIT } from "../shared/chat.js";
 import { initializeTransfers, issueTransfer, resolvePilot, verifySeat } from "./transfer.js";
@@ -288,6 +288,7 @@ class WorldRoom extends Room {
   advanceFieldFlight = createFieldFlight([]);
   fieldBumpReadyAt = new WeakMap();
   laserReadyAt = new Map();
+  laserShots = [];
   missileTargets = new Map();
   missileSequence = 0;
   lastHitAt = new WeakMap();
@@ -646,6 +647,7 @@ class WorldRoom extends Room {
       this.miners.update(this, seconds, now);
       this.raiders.update(this, seconds, now, previousPositions);
       this.security.update(this, seconds, now, previousPositions);
+      flushLaserShots(this);
       this.updateMeteorites(seconds, now, previousPositions, previousPlanet, previousDesert, previousRemotePlanets);
       for (const [id, readyAt] of this.wildRespawns) {
         if (now < readyAt) continue;
@@ -1305,11 +1307,10 @@ class WorldRoom extends Room {
     if (!shots.length) return;
 
     this.laserReadyAt.set(attackerId, readyAt);
-    const effects = [];
     for (const { damage, slotIndex, cooldown, ...shot } of shots) {
       readyAt[slotIndex] = now + cooldown;
       const destroyed = this.damageShip(target, damage, now, attackerId);
-      effects.push({
+      this.laserShots.push({
         ...shot, shooterId: attackerId, slotIndex, hit: true, destroyed,
         explosion: destroyed && !target.alien && target.missileId === undefined && target.meteoriteId === undefined
           ? { x: target.ship.x, y: target.ship.y } : undefined,
@@ -1319,7 +1320,6 @@ class WorldRoom extends Room {
         break;
       }
     }
-    sendNearby(this, "laser:shots", effects);
   }
 
   updateMissiles(seconds, now) {

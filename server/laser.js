@@ -8,7 +8,8 @@ const HIT_RADIUS = 26;
 export function fireLasers(player, target, readyAt, time, worldSize, hitRadius = HIT_RADIUS) {
   const shots = [];
   const reduction = BUILDABLE_HULLS[player.model]?.laserCooldownReduction ?? 0;
-  for (const [index, model] of WEAPON_MOUNTS.map(({ field }) => player[field]).entries()) {
+  for (let index = 0; index < WEAPON_MOUNTS.length; index++) {
+    const model = player[WEAPON_MOUNTS[index].field];
     if (!Object.hasOwn(LASER_MODELS, model) || time < readyAt[index]) continue;
 
     const laser = LASER_MODELS[model];

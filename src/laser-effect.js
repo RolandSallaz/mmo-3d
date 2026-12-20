@@ -1,12 +1,30 @@
+import { drawFlash, recycleEffect } from "./combat-effects.js";
 import { circleVisible, segmentVisible } from "./camera.js";
 import { LASER_MODELS } from "../shared/equipment.js";
 
 import { drawExplosion, EXPLOSION_MS } from "./explosion-effect.js";
 
+const recycled = [];
+
 export function receiveLaserShots(effects, shots, time) {
   for (const shot of shots) {
     const model = LASER_MODELS[shot.model];
-    if (model) effects.push({ ...shot, time, modelId: shot.model, model });
+    if (!model) continue;
+    const effect = recycled.pop() ?? {};
+    effect.time = time;
+    effect.modelId = shot.model;
+    effect.model = model;
+    effect.x = shot.x;
+    effect.y = shot.y;
+    effect.endX = shot.endX;
+    effect.endY = shot.endY;
+    effect.targetX = shot.targetX;
+    effect.targetY = shot.targetY;
+    effect.slotIndex = shot.slotIndex;
+    effect.shooterId = shot.shooterId;
+    effect.hit = shot.hit;
+    effect.explosion = shot.explosion;
+    effects.push(effect);
   }
 }
 
@@ -18,7 +36,7 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
     const age = Math.max(0, time - shot.time);
     const lifetime = shot.explosion ? EXPLOSION_MS : shot.model.lifetime;
     if (age >= lifetime) {
-      effects.splice(index, 1);
+      recycleEffect(effects, index, recycled);
       continue;
     }
 
@@ -36,6 +54,10 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
     if (!segmentVisible(startX, startY, x, y, 24, width, height)) continue;
     visible = true;
     const opacity = (1 - progress) ** 1.35;
+    const flash = 1 - age / 75;
+    const hitRadius = shot.hit && !shot.explosion ? 18 * progress + 3 : 0;
+    if (view.bursts?.combat?.laser(startX, startY, x, y, shot.model.color, opacity,
+      flash, hitRadius, shot.time / 1000)) continue;
     context.save();
     context.globalCompositeOperation = "lighter";
     context.lineCap = "round";
@@ -54,21 +76,14 @@ export function drawLaserShots(context, effects, originX, originY, time, getMuzz
     context.globalAlpha = opacity;
     context.stroke();
 
-    const flash = 1 - age / 75;
     if (flash > 0 && circleVisible(startX, startY, 24, width, height)) {
       context.globalAlpha = flash;
-      context.fillStyle = shot.model.color;
-      context.shadowColor = shot.model.color;
-      if (particleStep === 1) context.shadowBlur = 9;
-      context.beginPath();
-      context.arc(startX, startY, 2 + 2 * flash, 0, Math.PI * 2);
-      context.fill();
-      context.shadowBlur = 0;
+      drawFlash(context, startX, startY, shot.model.color, 10 + 6 * flash);
       context.globalAlpha = opacity;
     }
 
-    if (shot.hit && !shot.explosion && circleVisible(x, y, 23, width, height)) {
-      const radius = 18 * progress + 3;
+    if (hitRadius && circleVisible(x, y, 23, width, height)) {
+      const radius = hitRadius;
       context.beginPath();
       context.arc(x, y, radius, 0, Math.PI * 2);
       context.strokeStyle = shot.model.color;

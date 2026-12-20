@@ -48,6 +48,7 @@ function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width,
 export function createEngineTrails() {
   const trails = new WeakMap();
   const groups = new Map();
+  const nozzleOffset = {};
   return (ctx, entries, observer, width, height, time) => {
     for (const paths of groups.values()) paths.clear();
     for (const sprite of entries) {
@@ -68,7 +69,7 @@ export function createEngineTrails() {
       const yaw = shipYaw(sprite.heading);
       for (let i = 0; i < (capsule ? 1 : 2); i++) {
         const offset = projectShipPoint(capsule ? 0 : (nozzle?.x ?? .69) * (i ? 1 : -1),
-          nozzle?.y ?? (SHIP_HULL_Y + (capsule ? 0 : .06)), (nozzle?.z ?? (capsule ? 1.3 : 1.75)) + .65, yaw);
+          nozzle?.y ?? (SHIP_HULL_Y + (capsule ? 0 : .06)), (nozzle?.z ?? (capsule ? 1.3 : 1.75)) + .65, yaw, nozzleOffset);
         const engine = i && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
         const color = pirate ? "#ff902c" : engineModel(engine).exhaust[0];
         if (!groups.has(color)) groups.set(color, new Map());
