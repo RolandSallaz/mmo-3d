@@ -6,7 +6,15 @@ export function setBattleDetail(entries, width, height, selection, pressure, sta
   const crowded = state.crowded = entries.length >= (state.crowded ? 10 : 12);
   // At fleet scale use one shared hull LOD per type. Keep a gap between
   // entry and exit thresholds to avoid changing every hull at the boundary.
-  const dense = state.dense = entries.length >= (state.dense ? 40 : 48);
+  // Actual triangle counts include missiles, escorts and nearby scenery.
+  // Latch the limit until contacts leave so the savings don't undo the LOD.
+  if (state.limit && entries.length < state.limit) state.limit = 0;
+  if (!state.limit && entries.length >= 24 &&
+      (state.triangles >= 170000 ||
+       ((pressure > 0 || state.calls >= 90) && state.triangles >= 110000))) {
+    state.limit = Math.min(40, entries.length - 6);
+  }
+  const dense = state.dense = Boolean(state.limit) || entries.length >= (state.dense ? 40 : 48);
   for (const entry of entries) {
     const { sprite, droid, x, y } = entry;
     const distance = (x - width / 2) ** 2 + (y - height / 2) ** 2;
@@ -14,6 +22,9 @@ export function setBattleDetail(entries, width, height, selection, pressure, sta
     // Avoid repeated hull clones at the boundary of two detail levels.
     const range = entry.distant ? 405 : 495;
     entry.distant = !entry.focus && crowded && (dense || distance > range * range);
+    const farRange = entry.farPirate ? 570 : 660;
+    entry.farPirate = entry.distant && sprite.model === "pirate" &&
+      (dense || pressure > 0 || distance > farRange * farRange);
     if (!droid || entry.focus) continue;
     escorts++;
     const score = distance * (droid.simple ? 1.35 : 1);

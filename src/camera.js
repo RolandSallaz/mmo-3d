@@ -29,3 +29,25 @@ export function textureBounds(size, view, padding = 2) {
     bottom: Math.min(size, Math.ceil((extent + height - y) * scale) + padding),
   };
 }
+
+// Grow immediately, but keep a slightly oversized projection during short
+// excursions over a tile boundary. Expire unused space even in steady flight.
+export function holdModelRegion(state, rect, width, height, ratio, time) {
+  const sameView = state.width === width && state.height === height && state.ratio === ratio;
+  const previous = state.rect;
+  if (sameView && previous && rect && time >= state.since && time - state.since < 550 &&
+      (rect.right - rect.left) * (rect.bottom - rect.top) * 2 >=
+        (previous.right - previous.left) * (previous.bottom - previous.top) &&
+      rect.left >= previous.left && rect.right <= previous.right &&
+      rect.top >= previous.top && rect.bottom <= previous.bottom) {
+    if (rect.left === previous.left && rect.right === previous.right &&
+        rect.top === previous.top && rect.bottom === previous.bottom) state.since = time;
+    return previous;
+  }
+  state.width = width;
+  state.height = height;
+  state.ratio = ratio;
+  state.since = time;
+  state.rect = rect;
+  return rect;
+}

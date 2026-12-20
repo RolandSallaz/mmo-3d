@@ -96,3 +96,22 @@ test("the droid welds for two seconds, then flies to the next quarter of the hul
     assert.ok(Math.hypot(next.x - panel.x, next.y - panel.y) > 22);
   }
 });
+
+test("compact escort interpolates between samples and resets on a jump", () => {
+  const ship = pilot();
+  const initial = advanceRepairDroidFlight(ship, 0, true);
+  const x = initial.x;
+  ship.x += 10;
+  const first = advanceRepairDroidFlight(ship, 25, true);
+  assert.equal(first.x, x + 10);
+  assert.equal(first.time, 0);
+  const from = advanceRepairDroidFlight(ship, 50, true).x;
+  const middle = advanceRepairDroidFlight(ship, 75, true);
+  assert.equal(middle.time, 50);
+  assert.ok(Math.abs(middle.x - (initial.x + from) / 2) < 1e-6);
+  assert.equal(advanceRepairDroidFlight(ship, 82, false).time, 82);
+  ship.x += 1000;
+  assert.ok(range(ship, advanceRepairDroidFlight(ship, 94, true)) < 50);
+  ship.repairDroid = false;
+  assert.equal(advanceRepairDroidFlight(ship, 100, true), undefined);
+});

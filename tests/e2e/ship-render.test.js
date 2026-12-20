@@ -150,13 +150,16 @@ test("the fleet renders intact through grouping, dispersal and regrouping", { ti
     }
     const full = sample(1);
     const reduced = sample(.8);
-    ships[2].focus = true;
+    ships[5].farPirate = true;
+    const compact = sample(1);
+    ships[5].focus = true;
     const selected = sample(1);
-    return { full, reduced, selected };
+    return { full, reduced, compact, selected };
   });
   assert.equal(mixed.reduced.width, 512);
   assert.equal(mixed.selected.width, 640);
   assert.equal(mixed.full.triangles, mixed.reduced.triangles);
+  assert.ok(mixed.compact.triangles < mixed.full.triangles);
   assert.ok(mixed.selected.triangles > mixed.full.triangles);
   for (const frame of Object.values(mixed)) assert.ok(frame.visible.every(Boolean));
   assert.deepEqual(errors, []);
@@ -281,4 +284,46 @@ test("sector warmup prepares couriers and load adaptation preserves the pilot me
   assert.ok(result.switching.pilot && result.lighter.pilot);
   assert.equal(result.solo.triangles, result.stillSolo.triangles);
   assert.ok(result.solo.triangles < result.lighter.triangles && result.lighter.triangles < result.both.triangles);
+});
+
+test("shield worker transfers both atlases and nickname cache preserves color and density", { timeout: 30000 }, async t => {
+  const web = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  t.after(() => web.close());
+  await web.listen();
+  const browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/test-hud", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto(web.resolvedUrls.local[0] + "test-hud");
+  const result = await page.evaluate(async () => {
+    const { drawShieldShell, prewarmShield } = await import("/src/shield-effect.js");
+    const { SHIELD_MODELS } = await import("/shared/equipment.js");
+    const { createNicknameCache } = await import("/src/nickname-cache.js");
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const models = [SHIELD_MODELS.shield, SHIELD_MODELS.prism];
+    for (const model of models) prewarmShield(model);
+    const widths = [];
+    const draw = ctx.drawImage.bind(ctx);
+    ctx.drawImage = (atlas, ...args) => {
+      if (atlas instanceof ImageBitmap) widths.push(atlas.width);
+      draw(atlas, ...args);
+    };
+    for (let i = 0; i < 200 && widths.length < 2; i++) {
+      widths.length = 0;
+      for (const model of models) drawShieldShell(ctx, model, 90, 70, 0);
+      if (widths.length < 2) await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const cache = createNicknameCache();
+    function label(color, density) {
+      ctx.clearRect(0, 0, 300, 150);
+      cache.draw(ctx, "Ниваль", color, 150, 75, density);
+      const data = ctx.getImageData(90, 50, 120, 40).data;
+      return [0, 2].map(channel => data.some((v, i) => i % 4 === channel && v > 100));
+    }
+    return { widths, red: label("#ff0000", 1), blue: label("#0000ff", 1), retina: label("#0000ff", 2) };
+  });
+  assert.deepEqual(result.widths, [1248, 1344]);
+  assert.deepEqual(result.red, [true, false]);
+  assert.deepEqual(result.blue, [false, true]);
+  assert.deepEqual(result.retina, result.blue);
 });

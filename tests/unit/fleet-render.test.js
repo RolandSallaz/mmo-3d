@@ -245,3 +245,35 @@ test("engine LOD invalidates the fleet batch even between cosmetic pose updates"
   }
   assert.deepEqual(triangles, [120, 30, 120]);
 });
+
+test("idle slot reservations are bounded, incremental and do not participate before use", () => {
+  let created = 0;
+  const fleet = createFleetSlots(() => ({ index: created++ }));
+  assert.equal(fleet.reserve(5, s => { s.primed = true; }), true);
+  assert.equal(created, 4);
+  assert.equal(fleet.slots.length, 0);
+  const pilot = { sprite: { id: "me" } };
+  const first = fleet.assign([pilot])[0];
+  assert.equal(first.primed, true);
+  assert.equal(fleet.reserve(5), false);
+  assert.equal(created, 5);
+  fleet.assign([pilot, { sprite: { id: "friend" } }]);
+  assert.equal(fleet.slots[0], first);
+  assert.equal(created, 5);
+  for (let i = 0; i < 30; i++) fleet.reserve(999);
+  assert.equal(created, 80);
+});
+
+test("distant wakes sample less often but retain precision on the selected ship", () => {
+  const ship = { id: "remote", x: 600, y: 0, model: "capsule", heading: 0, thrustUntil: 500 };
+  const observer = { x: 0, y: 0 };
+  const draw = createEngineTrails();
+  let segments = 0;
+  const batch = { add() { segments++; return true; } };
+  for (const [time, target, expected] of [[0, null, 1], [25, null, 1], [40, ship.id, 2]]) {
+    segments = 0;
+    ship.x += 3;
+    draw(null, [ship], observer, 1800, 600, time, batch, target);
+    assert.equal(segments, expected);
+  }
+});

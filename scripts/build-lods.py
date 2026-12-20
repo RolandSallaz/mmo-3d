@@ -58,7 +58,10 @@ with tempfile.TemporaryDirectory() as tmp:
         ("assets/abyssal-alien.glb", 0.36, 0.17, 512),
     ]:
         source = ROOT / asset
-        for level, ratio, error in [(1, normal, 0.055 if source.stem == "pirate-ship" else 0.04), (2, distant, 0.08)]:
+        levels = [(1, normal, 0.055 if source.stem == "pirate-ship" else 0.04), (2, distant, 0.08)]
+        if source.stem == "pirate-ship":
+            levels.append((3, 0.04, 0.14))
+        for level, ratio, error in levels:
             # Tentacles are animated in local space by node name.
             flags = ["-kn", "-vpf"] if source.stem == "abyssal-alien" else []
             subprocess.run(["gltfpack", "-i", source, "-o", packed, "-c", "-sp",

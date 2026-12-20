@@ -2,6 +2,17 @@
 // its hull until reused, so crossing a camera edge doesn't rebuild the fleet.
 export function createFleetSlots(create) {
   const slots = [];
+  const spare = [];
+  // Reserved slots stay out of the per-frame walks until first use.
+  function reserve(count, prepare) {
+    const goal = Math.min(count, 80);
+    for (let i = 0; i < 4 && slots.length + spare.length < goal; i++) {
+      const slot = create();
+      prepare?.(slot);
+      spare.push(slot);
+    }
+    return slots.length + spare.length < goal;
+  }
   const owners = new Map();
   const arrivals = [];
 
@@ -19,7 +30,7 @@ export function createFleetSlots(create) {
       let slot = slots[cursor];
       if (slot) owners.delete(slot.key);
       else {
-        slot = create();
+        slot = spare.pop() ?? create();
         slots.push(slot);
       }
       slot.key = entry.sprite.id ?? entry.sprite;
@@ -30,5 +41,5 @@ export function createFleetSlots(create) {
     arrivals.length = 0;
     return slots;
   }
-  return { slots, assign };
+  return { slots, assign, reserve };
 }

@@ -126,3 +126,32 @@ test("large fleets hold distant detail until dispersed and restore focus immedia
     }
   }
 });
+
+test("triangle pressure can simplify smaller fleets without oscillating or simplifying focus", () => {
+  const ships = Array.from({ length: 38 }, (_, id) => ({
+    sprite: { model: "pirate", id, local: id === 0 }, x: 500, y: 400,
+  }));
+  const state = { triangles: 180000 };
+  setBattleDetail(ships, 1000, 800, 1, 0, state);
+  assert.deepEqual(ships.slice(0, 3).map(ship => ship.farPirate), [false, false, true]);
+  state.triangles = 72000;
+  setBattleDetail(ships, 1000, 800, 2, 0, state);
+  assert.equal(ships[1].farPirate, true);
+  assert.equal(ships[2].farPirate, false);
+  setBattleDetail(ships.slice(0, 28), 1000, 800, 2, 0, state);
+  assert.equal(ships[1].distant, false);
+  state.triangles = 130000;
+  setBattleDetail(ships, 1000, 800, 2, 1, state);
+  assert.equal(ships[1].distant, true);
+});
+
+test("draw-call pressure can trigger dense detail before 48 ships", () => {
+  const ships = Array.from({ length: 32 }, (_, id) => ({ sprite: { id }, x: 400, y: 300 }));
+  const state = { triangles: 125000, calls: 60 };
+  setBattleDetail(ships, 800, 600, 1, 0, state);
+  assert.equal(ships[0].distant, false);
+  state.calls = 93;
+  setBattleDetail(ships, 800, 600, 1, 0, state);
+  assert.equal(ships[0].distant, true);
+  assert.equal(ships[1].distant, false);
+});

@@ -26,7 +26,8 @@ import {
   CAMERA_ELEVATION_SINE, PATROL_HULL, SHIP_VIEW_SPAN, shipYaw, weaponMount,
 } from "../shared/ship-geometry.js";
 
-import { WEAPON_MOUNTS } from "../shared/equipment.js";
+import { prewarmShield } from "./shield-effect.js";
+import { SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { COURIER_HULL, STARTER_HULL } from "../shared/inventory.js";
 import { PIRATE_STATION_ID } from "../shared/world.js";
 import { createCapsuleModel } from "./capsule-model.js";
@@ -268,7 +269,7 @@ export async function createShipRenderer(spriteSize, {
   const updateMissiles = createMissileModels(scene, units);
   const compactHull = createCompactHulls();
   const hullPool = createHullPool();
-  const { slots: instances, assign } = createFleetSlots(() => {
+  const { slots: instances, assign, reserve } = createFleetSlots(() => {
     const group = new Group();
     const attitude = new Group();
     const hull = new Group();
@@ -381,14 +382,15 @@ export async function createShipRenderer(spriteSize, {
 
   function levels(name, original, prepare) {
     const full = loadOnDemand(original, prepare);
-    const assets = [full, ...[1, 2].map(level =>
+    const lods = name === "pirate-ship" ? [1, 2, 3] : [1, 2];
+    const assets = [full, ...lods.map(level =>
       loadOnDemand(flightUrls[`./lod/${name}-${level}.glb`], prepare, original))];
     let last;
     return {
       load: full.load,
       preload: assets[1].preload,
-      distant: assets[2].load,
-      distantReady: assets[2].peek,
+      loadLevel: level => assets[level].load(),
+      ready: level => assets[level].peek(),
       read(level) {
         // Keep the previous mesh visible until the new level is decoded.
         last = assets[level].read() ?? last;
@@ -527,17 +529,29 @@ export async function createShipRenderer(spriteSize, {
   // The network interest area extends past the camera. Prepare actual hull
   // copies there, before the first frame that needs the entire fleet.
   const reserved = new Map();
-  function reserveHulls(model, count, distant) {
+  let slotGoal = 0;
+  function prepareSlot(slot) {
+    for (let i = 0; i < slot.mountCache.length; i++) {
+      const cache = slot.mountCache[i];
+      mountedCopy(cache, weaponModels.socket);
+      if (i < 2) mountedCopy(cache, weaponModels.compact.pulse);
+    }
+  }
+  function reserveSlots() {
+    if (reserve(slotGoal, prepareSlot)) pending.add(reserveSlots);
+  }
+  function reserveHulls(model, count, level) {
+    const distant = level > 1;
     const limit = Math.min(count, distant ? 32 : 6);
-    const key = model + (distant ? ":far" : ":near");
+    const key = model + ":" + level;
     if (limit <= (reserved.get(key) ?? 0)) return;
     reserved.set(key, limit);
     pending.add(async () => {
       if (reserved.get(key) !== limit) return;
       const levels = hullLevels(model);
-      if (levels) await (distant ? levels.distant() : levels.preload());
+      if (levels) await (distant ? levels.loadLevel(level) : levels.preload());
       else if (model !== STARTER_HULL && model !== "vega") await civilian.preload();
-      const source = shipSource(model, distant ? 2 : 1);
+      const source = shipSource(model, level);
       if (!source) return;
       const template = distant ? compactHull(source) : source;
       hullPool.reserve(template, limit);
@@ -638,13 +652,13 @@ export async function createShipRenderer(spriteSize, {
       const { group, attitude, hull, jets, mounts, mountCache } = instance;
       const entry = instance.entry;
       const level = entry?.sprite.local || entry?.focus ? shipLevel :
-        entry?.distant ? 2 : remoteLevel;
+        entry?.distant ? (entry.farPirate ? 3 : 2) : remoteLevel;
       const compact = entry?.distant && !entry.focus && !entry.sprite.local;
       const original = entry && shipSource(entry.sprite.model, level);
       // Do not bake the temporary, potentially full-resolution fallback
       // while the far LOD is still loading.
       const levels = compact && hullLevels(entry.sprite.model);
-      const source = compact && original && (!levels || levels.distantReady() === original)
+      const source = compact && original && (!levels || levels.ready(level) === original)
         ? compactHull(original) : original;
       if (group.visible !== Boolean(source)) {
         group.visible = Boolean(source);
@@ -838,15 +852,27 @@ export async function createShipRenderer(spriteSize, {
     const counts = new Map();
     let total = 0;
     for (const player of players.values()) {
+      if (player.shieldModel) prewarmShield(SHIELD_MODELS[player.shieldModel]);
       if (player.repairDroid) warm(warmDroid);
       if (player === pilot) continue;
       counts.set(player.model, (counts.get(player.model) ?? 0) + 1);
       total++;
     }
-    if (total >= 3) warm(warmEquipment);
+    if (total >= 3) {
+      warm(warmEquipment);
+      const goal = Math.min(80, total + 1);
+      if (goal > slotGoal) {
+        slotGoal = goal;
+        pending.add(reserveSlots);
+        scheduleWarmup();
+      }
+    }
     for (const [model, count] of counts) {
-      if (total >= 9) reserveHulls(model, count, true);
-      reserveHulls(model, count, false);
+      if (total >= 9) {
+        if (model === "pirate") reserveHulls(model, count, 3);
+        reserveHulls(model, count, 2);
+      }
+      reserveHulls(model, count, 1);
     }
     if (rocks?.size) warm(asteroids.preload);
     for (const alien of aliens.values()) {

@@ -11,13 +11,13 @@ function createTrail() {
   return { points: Array.from({ length: CAPACITY }, () => ({})), head: 0, count: 0, last: -Infinity };
 }
 
-function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width, height, batch, color) {
+function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width, height, batch, color, interval) {
   const { points, head } = trail;
   const previous = points[head];
   if (time - trail.last > LIFETIME || Math.abs(previous.x - x) > 160 || Math.abs(previous.y - y) > 160) {
     trail.count = 0;
   }
-  if (thrust && time - trail.last >= SAMPLE_MS) {
+  if (thrust && time - trail.last >= interval) {
     trail.head = (head + 1) % CAPACITY;
     const point = points[trail.head];
     point.x = x;
@@ -57,7 +57,7 @@ export function createEngineTrails() {
   const trails = new WeakMap();
   const groups = new Map();
   const nozzleOffset = {};
-  return (ctx, entries, observer, width, height, time, batch) => {
+  return (ctx, entries, observer, width, height, time, batch, selection) => {
     let fallback = false;
     for (const paths of groups.values()) paths.clear();
     for (const sprite of entries) {
@@ -75,6 +75,8 @@ export function createEngineTrails() {
       const capsule = sprite.model === "capsule";
       const pirate = sprite.model === "pirate";
       const nozzle = pirate ? PIRATE_NOZZLE : sprite.model === PATROL_HULL ? PATROL_NOZZLE : undefined;
+      const distant = !sprite.local && (selection == null || sprite.id !== selection) &&
+        (sprite.x - observer.x) ** 2 + (sprite.y - observer.y) ** 2 > 495 ** 2;
       const yaw = shipYaw(sprite.heading);
       for (let i = 0; i < (capsule ? 1 : 2); i++) {
         const offset = projectShipPoint(capsule ? 0 : (nozzle?.x ?? .69) * (i ? 1 : -1),
@@ -83,7 +85,7 @@ export function createEngineTrails() {
         const color = pirate ? "#ff902c" : engineModel(engine).exhaust[0];
         if (!groups.has(color)) groups.set(color, new Map());
         if (collectTrail(groups.get(color), pair.jets[i], time, sprite.x + offset.x, sprite.y + offset.y,
-          width / 2 - observer.x, height / 2 - observer.y, thrust, width, height, batch, color)) fallback = true;
+          width / 2 - observer.x, height / 2 - observer.y, thrust, width, height, batch, color, distant ? 50 : SAMPLE_MS)) fallback = true;
       }
     }
     if (!fallback) return;

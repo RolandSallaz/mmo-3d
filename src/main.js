@@ -25,6 +25,7 @@ import { setupChat } from "./chat.js";
 import { PARTY_COLOR, PARTY_RALLY, setupParty } from "./party.js";
 import { Client, CloseCode } from "@colyseus/sdk";
 import { LASER_MODELS, MISSILE_MODEL, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
+import { createNicknameCache } from "./nickname-cache.js";
 import { drawShieldShell } from "./shield-effect.js";
 import {
   PATROL_HULL, SHIP_SPRITE_SIZE as SHIP_SIZE, laserAim, projectShipPoint,
@@ -54,7 +55,7 @@ import {
   pirateStationPosition, pirateSystem, planetPosition,
   remotePlanets, sunPosition, systemRoute, travelSystems,
 } from "../shared/world.js";
-import { circleVisible, segmentVisible } from "./camera.js";
+import { circleVisible, holdModelRegion, segmentVisible } from "./camera.js";
 import { SUN_GLOW_SCALE, createSunRenderer } from "./sun.js";
 import planetUrl from "./spawn-planet.webp";
 import freightStationUrl from "./lumena-freight-station.webp";
@@ -170,6 +171,8 @@ const context = world.getContext("2d", { alpha: false });
 const labelCanvas = document.querySelector("#world-labels");
 const labelContext = labelCanvas.getContext("2d");
 let labels = context;
+let labelScale = 1;
+const nicknames = createNicknameCache();
 
 // Only use a separate transparent surface when the scene is undersampled.
 function prepareLabels(width, height, deviceRatio) {
@@ -180,6 +183,7 @@ function prepareLabels(width, height, deviceRatio) {
     if (!separate) labelCanvas.width = labelCanvas.height = 1;
   }
   labels = separate ? labelContext : context;
+  labelScale = (separate ? density : deviceRatio) * cameraZoom;
   if (separate) {
     const w = Math.round(width * density), h = Math.round(height * density);
     if (labelCanvas.width !== w || labelCanvas.height !== h) {
@@ -2034,7 +2038,7 @@ function modelRegion(width, height, ratio, ships, missiles, meteors, stations, a
 const altitudeOffset = projectShipPoint(0, 1, 0, 0).y;
 const renderLists = {
   entries: [], trails: [], projectiles: [], meteors: [], aliens: [], visibleStations: [], modelStations: [],
-  firingAt: new Map(), ships: new WeakMap(), detail: {},
+  firingAt: new Map(), ships: new WeakMap(), detail: {}, region: {},
 };
 
 function drawShips(time, width, height, ratio, stations) {
@@ -2057,7 +2061,9 @@ function drawShips(time, width, height, ratio, stations) {
     const y = height / 2 + (sprite.y - localSprite.y);
     if (!sprite.local && !circleVisible(x, y, sprite.repairDroid || trailShips ? 320 : 92, width, height)) return;
     trailShips?.push(sprite);
-    const flight = sprite.repairDroid && advanceRepairDroidFlight(sprite, time);
+    const compactEscort = !sprite.local && (selectionId == null || sprite.id !== selectionId) &&
+      (x - width / 2) ** 2 + (y - height / 2) ** 2 > 495 ** 2;
+    const flight = sprite.repairDroid && advanceRepairDroidFlight(sprite, time, compactEscort);
     let entry = renderLists.ships.get(sprite);
     if (!entry) {
       entry = { sprite, aim: [], escort: {}, cachedAim: [] };
@@ -2197,11 +2203,16 @@ function drawShips(time, width, height, ratio, stations) {
   const welding = setBattleDetail(entries, width, height, selectionId, graphics.pressure, renderLists.detail);
   if (welding && !view.bursts) view.bursts = liveSpace.beginBursts(context);
   const wakes = trailShips && liveSpace.hasSky() ? renderShipModels.beginWakes() : undefined;
-  if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time, wakes);
-  const region = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens, wakes);
+  if (trailShips) engineTrails(context, trailShips, localSprite, width, height, time, wakes, selectionId);
+  const bounds = modelRegion(width, height, ratio, entries, projectiles, meteors, modelStations, aliens, wakes);
+  const region = holdModelRegion(renderLists.region, bounds, width, height, ratio, time);
   const star = closestSystem(worldTopology().stars, localSprite);
   const models = region && renderShipModels(entries, width, height, ratio, time, projectiles, meteors, modelStations,
     region, aliens, graphics.preset, star, localSprite, graphics.pressure, graphics.modelScale);
+  if (models && renderShipModels.calls) {
+    renderLists.detail.triangles = renderShipModels.triangles;
+    renderLists.detail.calls = renderShipModels.calls;
+  }
   if (models) context.drawImage(models, region.left, region.top, region.right - region.left, region.bottom - region.top);
   if (!models || !renderShipModels.hasLocalHull) drawPilotProfile(context, localSprite, width / 2, height / 2);
   for (const station of visibleStations) {
@@ -2274,11 +2285,17 @@ function drawShips(time, width, height, ratio, stations) {
 
   for (const { sprite, x, y } of entries) {
     if (sprite.frozenUntil) drawFrozenHull(context, sprite, x, y, sprite.frozenUntil - simulationTime);
-    labels.fillStyle = party.isAlly(sprite.id) ? PARTY_COLOR :
+    const color = party.isAlly(sprite.id) ? PARTY_COLOR :
       sprite.hostile ? HOSTILE_NAME_COLOR : sprite.labelColor ?? (sprite.local ? "#7ee8ff" : "#fff");
     const shield = SHIELD_MODELS[sprite.shieldModel];
     const textY = y + (shield && sprite.shield > 0 ? shield.radius + 15 : 42);
-    labels.fillText(sprite.nickname, x, textY, 108);
+    if (entries.length >= 12 && entries.length <= 128 && labelScale <= 2 &&
+        !sprite.local && sprite.id !== selectionId) {
+      nicknames.draw(labels, sprite.nickname, color, x, textY, labelScale);
+    } else {
+      labels.fillStyle = color;
+      labels.fillText(sprite.nickname, x, textY, 108);
+    }
     if (sprite.hp < sprite.maxHp) {
       labels.fillStyle = "#0a1224";
       labels.fillRect(x - 19, textY + 4, 38, 3);
@@ -2777,7 +2794,7 @@ async function connect(nickname, reconnectionToken) {
 
     let partiesAvailable, lastPhase, lastDock, lastName;
     let initialState = true;
-    let nextWarmup = 0;
+    let nextWarmup = 0, warmContacts = 0;
     graphics.reset();
     room.onStateChange((state) => {
       const localPlayer = state.players.get(room.sessionId);
@@ -2801,7 +2818,10 @@ async function connect(nickname, reconnectionToken) {
         orbitSampleAt = performance.now();
       }
       const received = performance.now();
-      if (received >= nextWarmup) {
+      // Don't wait three seconds when a whole wing enters the interest area.
+      const incoming = state.players.size >= warmContacts + 8;
+      if (received >= nextWarmup || (incoming && received >= nextWarmup - 2750)) {
+        warmContacts = state.players.size;
         const sector = closestSystem(worldTopology().systems, localPlayer);
         renderShipModels.prewarm(localPlayer, state.players, state.wildNoctils ?? [], state.meteorites, sector);
         nextWarmup = received + 3000;
@@ -2985,7 +3005,9 @@ async function connect(nickname, reconnectionToken) {
       cancelAnimationFrame(frame);
       frame = 0;
       visiblePlayers.clear();
-      renderLists.detail.crowded = renderLists.detail.dense = false;
+      renderLists.detail = {};
+      renderLists.region = {};
+      nicknames.reset();
       localSprite = undefined;
       flightRoute = [];
       galaxyDestination = undefined;

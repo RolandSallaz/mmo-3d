@@ -17,7 +17,37 @@ export function resetRepairDroidFlight(ship) {
   flights.delete(ship);
 }
 
-export function advanceRepairDroidFlight(ship, time) {
+// Compact escorts simulate at 20 Hz. Interpolate in the ship frame so a
+// fast-moving owner cannot leave its droid behind between updates.
+export function advanceRepairDroidFlight(ship, time, compact = false) {
+  const last = flights.get(ship);
+  if (!compact || !last || !repairDroidDeployed(ship) || last.hullModel !== ship.model ||
+      time < last.time || time - last.time > 300 ||
+      (ship.x - last.shipX) ** 2 + (ship.y - last.shipY) ** 2 > RESET_DISTANCE ** 2) {
+    if (last) last.view = undefined;
+    return simulateFlight(ship, time);
+  }
+  if (!last.view) {
+    last.view = Object.create(last);
+    last.view.fromX = last.x - last.shipX;
+    last.view.fromY = last.y - last.shipY;
+    last.view.fromHeading = last.heading;
+  }
+  const view = last.view;
+  if (time - last.time >= 49) {
+    view.fromX = last.x - last.shipX;
+    view.fromY = last.y - last.shipY;
+    view.fromHeading = last.heading;
+    simulateFlight(ship, time);
+  }
+  const t = Math.min(1, (time - last.time) / 50);
+  view.x = ship.x + view.fromX + (last.x - last.shipX - view.fromX) * t;
+  view.y = ship.y + view.fromY + (last.y - last.shipY - view.fromY) * t;
+  view.heading = view.fromHeading + (last.heading - view.fromHeading) * t;
+  return view;
+}
+
+function simulateFlight(ship, time) {
   if (!repairDroidDeployed(ship)) {
     resetRepairDroidFlight(ship);
     return;

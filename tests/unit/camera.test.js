@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { circleVisible, segmentVisible, textureBounds } from "../../src/camera.js";
+import { circleVisible, holdModelRegion, segmentVisible, textureBounds } from "../../src/camera.js";
 import { drawLaserShots } from "../../src/laser-effect.js";
 import { drawMissiles } from "../../src/missile-effect.js";
 import { createNoctilBurst, drawNoctilBursts } from "../../src/noctil-death.js";
@@ -74,4 +74,17 @@ test("alien bursts only allocate individual fragments on the Canvas fallback", (
   assert.equal(fragments.length, 27);
   drawNoctilBursts(ctx, bursts, 0, 0, 300, view);
   assert.equal(bursts[0].fragments, fragments);
+});
+
+test("model region absorbs brief shrinkage, grows immediately and resets on zoom", () => {
+  const state = {};
+  const full = { left: 0, right: 800, top: 0, bottom: 600 };
+  const narrow = { ...full, left: 128 };
+  const hold = (rect, time, ratio = 1) => holdModelRegion(state, rect, 800, 600, ratio, time);
+  assert.equal(hold(full, 0), full);
+  assert.equal(hold(narrow, 20), full);
+  assert.equal(hold(narrow, 600), narrow);
+  assert.equal(hold(full, 610), full);
+  assert.equal(hold(narrow, 630, 1.25), narrow);
+  assert.equal(hold(undefined, 650), undefined);
 });

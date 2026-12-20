@@ -7,6 +7,15 @@ export function createFleetBatches(scene) {
   const active = [];
   const groups = new WeakMap();
   let collecting;
+  const spare = [];
+  function invalidate(group) {
+    const old = groups.get(group);
+    if (!old) return;
+    groups.delete(group);
+    old.left = old.right = old.plume = undefined;
+    for (const record of old.parts) record.part = undefined;
+    if (spare.length < 64) spare.push(old);
+  }
   function collect(part) {
     if (!part.isMesh || part.children.length || part.isSkinnedMesh || part.isInstancedMesh ||
         part.morphTargetInfluences || Array.isArray(part.material)) return;
@@ -24,7 +33,10 @@ export function createFleetBatches(scene) {
       batch = { parts: [], mesh: null };
       materials.set(part.material, batch);
     }
-    collecting.push({ batch, part });
+    const index = collecting.used++;
+    const record = collecting.parts[index] ??= {};
+    record.batch = batch;
+    record.part = part;
   }
 
   function prepare(instances) {
@@ -43,9 +55,15 @@ export function createFleetBatches(scene) {
       let cached = groups.get(group);
       const plume = left && jets.children[0].geometry;
       if (!cached || cached.left !== left || cached.right !== right || cached.plume !== plume) {
-        collecting = [];
+        invalidate(group);
+        cached = spare.pop() ?? { parts: [] };
+        cached.used = 0;
+        cached.left = left;
+        cached.right = right;
+        cached.plume = plume;
+        collecting = cached;
         group.traverseVisible(collect);
-        cached = { left, right, plume, parts: collecting };
+        cached.parts.length = cached.used;
         groups.set(group, cached);
         collecting = undefined;
       }
@@ -76,6 +94,8 @@ export function createFleetBatches(scene) {
         mesh.setMatrixAt(i, parts[i].matrixWorld);
         parts[i].visible = false;
       }
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, parts.length * 16);
       mesh.instanceMatrix.needsUpdate = true;
     }
   }
@@ -90,5 +110,5 @@ export function createFleetBatches(scene) {
     }
     active.length = 0;
   }
-  return { prepare, restore, invalidate: group => groups.delete(group) };
+  return { prepare, restore, invalidate };
 }
