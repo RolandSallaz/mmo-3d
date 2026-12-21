@@ -1,6 +1,7 @@
 // Small stars reuse the same radial profile at different positions and sizes.
 const glows = new Map();
 export function glow(c, x, y, radius, color, alpha) {
+  if (c.light) return c.light(x, y, radius, color, alpha);
   if (radius <= 48) {
     let tile = glows.get(color);
     if (!tile) {
@@ -27,6 +28,7 @@ function paintGlow(c, x, y, radius, color, alpha) {
 }
 
 export function streak(c, x, y, dx, dy, color, alpha, width = 1) {
+  if (c.beam) return c.beam(x, y, dx, dy, color, alpha, width);
   const trail = c.createLinearGradient(x, y, x - dx, y - dy);
   trail.addColorStop(0, color);
   trail.addColorStop(1, color + "00");
@@ -43,6 +45,7 @@ const tau = 2 * Math.PI;
 const { sin, cos, PI } = Math;
 
 function arc(c, rx, ry, angle, sweep, color, alpha, width) {
+  if (c.ring) return c.ring(rx, ry, angle, sweep, color, alpha, width);
   c.beginPath();
   c.ellipse(0, 0, rx, ry, 0, angle, angle + sweep);
   c.strokeStyle = color;
@@ -61,6 +64,7 @@ function star(c, x, y, size, tint, t) {
     arc(c, radius, radius, i * 2.4 + t * .13, .52, tint, .44, size * .09);
   }
   c.restore();
+  if (c.light) return c.light(x, y, size, tint, .93, 4);
   const g = c.createRadialGradient(x, y, 0, x, y, size);
   g.addColorStop(0, "#fffdeb");
   g.addColorStop(.72, "#ffe7b9");
@@ -128,13 +132,16 @@ function blackHole(c, t, low) {
     arc(c, r, 33 + i * .19, 0, PI, color, intensity * .36, 1);
     arc(c, r, r, i * 2.4 + t * 30 / r, .84, color, intensity * .44, 1);
   }
-  c.globalCompositeOperation = "source-over";
-  c.fillStyle = "#030107";
-  c.globalAlpha = 1;
-  c.beginPath();
-  c.arc(0, 0, 32, 0, tau);
-  c.fill();
-  c.globalCompositeOperation = "lighter";
+  if (c.light) c.light(0, 0, 32, "#030107", 1, 6);
+  else {
+    c.globalCompositeOperation = "source-over";
+    c.fillStyle = "#030107";
+    c.globalAlpha = 1;
+    c.beginPath();
+    c.arc(0, 0, 32, 0, tau);
+    c.fill();
+    c.globalCompositeOperation = "lighter";
+  }
   arc(c, 32.6, 32.6, 0, tau, "#ffb889", .82, 1);
   // Foreground material crosses the silhouette. Inner orbits rotate faster.
   for (let i = 0; i < 84; i += low ? 2 : 1) {
@@ -161,6 +168,11 @@ function asteroidBelt(c, t, low) {
     c.scale(size, size * .72);
     c.globalCompositeOperation = "source-over";
     c.globalAlpha = Math.min(.82, (170 - Math.abs(x)) / 36);
+    if (c.light) {
+      c.light(0, 0, 1, "#ffffff", c.globalAlpha, 5);
+      c.restore();
+      continue;
+    }
     c.beginPath();
     for (let k = 0; k < 8; k++) {
       const r = .84 + .19 * sin(i + k * 32);
@@ -244,14 +256,21 @@ function rift(c, t) {
   }
   for (let i = 0; i < 5; i++) {
     const a = i * 2.4 + t * .52;
-    c.beginPath();
+    let prevX, prevY;
+    const alpha = .38 + .29 * sin(i * 7 + t * 3);
+    if (!c.beam) c.beginPath();
     for (let j = 0; j <= 22; j++) {
       const r = 3 * j;
       const bend = sin(j * .31 + t * 2) * 9 + sin(j * 17.12 + t * 9 + i * j) * 5 + cos(j * 24.7 + t * 5) * 3;
-      c.lineTo(r * cos(a) + bend * sin(a), r * sin(a) - bend * cos(a));
+      const x = r * cos(a) + bend * sin(a), y = r * sin(a) - bend * cos(a);
+      if (!c.beam) c.lineTo(x, y);
+      else if (j) c.beam(x, y, x - prevX, y - prevY, "#baffde", alpha, 1.4, true);
+      prevX = x;
+      prevY = y;
     }
+    if (c.beam) continue;
     c.strokeStyle = "#baffde";
-    c.globalAlpha = .38 + .29 * sin(i * 7 + t * 3);
+    c.globalAlpha = alpha;
     c.lineWidth = 1.4;
     c.stroke();
   }

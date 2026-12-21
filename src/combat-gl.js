@@ -63,7 +63,7 @@ function rgb(hex) {
   return color;
 }
 
-export function createCombatBatch(gl, compile) {
+export function createCombatBatch(gl, compile, cover) {
   const program = compile(vertex, fragment);
   if (!program) return;
   const view = gl.getUniformLocation(program, "view");
@@ -81,6 +81,10 @@ export function createCombatBatch(gl, compile) {
   }
   let used = 0;
   function add(x, y, endX, endY, color, opacity, radius, style) {
+    // Include AA and the corners of diagonal quads.
+    const pad = (Math.abs(radius) + 1) * 1.42;
+    cover(x, y, pad);
+    cover(endX, endY, pad);
     data[used++] = x;
     data[used++] = y;
     data[used++] = endX;

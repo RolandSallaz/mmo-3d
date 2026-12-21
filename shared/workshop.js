@@ -1,7 +1,9 @@
+import { MODULE_RECIPES } from "./frontier.js";
 import { BUILDABLE_HULLS, COURIER_HULL, ITEMS } from "./inventory.js";
 import { ORE_VALUES } from "./ore-market.js";
 
 export const RECIPES = {
+  ...MODULE_RECIPES,
   alloy: { cost: 5, needs: { ironOre: 2, cobaltOre: 1 } },
   engine30: { cost: 15, needs: { ironOre: 2, copperOre: 2 } },
   shield: { cost: 35, needs: { copperOre: 3, cobaltOre: 2, iridiumOre: 1 } },

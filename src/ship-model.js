@@ -3,6 +3,7 @@ import frostHeartUrl from "../assets/frost-heart.glb?url";
 import cryoniteUrl from "../assets/cryonite.glb?url";
 import { createVegaModel } from "./vega-model.js";
 import { createCompactHulls, createHullPool, freezeLocal } from "./fleet-hulls.js";
+import { createFlightHulls } from "./flight-hulls.js";
 import { createFleetSlots } from "./fleet-slots.js";
 import { createFleetBatches } from "./fleet-batches.js";
 import { batchParts } from "./batch-parts.js";
@@ -268,6 +269,7 @@ export async function createShipRenderer(spriteSize, {
   const droidEffects = includeWorldModels ? createRepairDroidEffects(scene, units, engineEffects) : undefined;
   const updateMissiles = createMissileModels(scene, units);
   const compactHull = createCompactHulls();
+  const flightHulls = includeWorldModels && createFlightHulls(scene);
   const hullPool = createHullPool();
   const { slots: instances, assign, reserve } = createFleetSlots(() => {
     const group = new Group();
@@ -276,6 +278,8 @@ export async function createShipRenderer(spriteSize, {
     freezeLocal(hull);
     const mounts = WEAPON_MOUNTS.map(() => new Group());
     const jets = engineEffects.create();
+    freezeLocal(jets);
+    freezeLocal(attitude);
     attitude.add(hull, jets, ...mounts);
     group.add(attitude);
     group.visible = false;
@@ -304,7 +308,7 @@ export async function createShipRenderer(spriteSize, {
     onReady?.();
   });
 
-  // Queue only models reported in this sector. Serial idle tasks keep
+  // Prioritize local models. Serial idle tasks keep
   // compilation and decoding off the first frame of a new encounter.
   const pending = new Set();
   const requested = new Set();
@@ -347,7 +351,7 @@ export async function createShipRenderer(spriteSize, {
       }
     });
   }
-  const warmCapsule = () => compile(capsule);
+  const warmCapsule = () => prepareProgram(capsule);
   const warmWakes = () => (wakes ??= createEngineWakes(scene)).prewarm(prepareProgram);
 
   function loadOnDemand(url, prepare = (model) => model, fallbackUrl) {
@@ -361,7 +365,7 @@ export async function createShipRenderer(spriteSize, {
         })
         .then(async ({ scene: model, animations }) => {
           if (preload && !context.isContextLost()) {
-            try { await compile(model); } catch (error) { console.warn("Shader warmup", error); }
+            try { await prepareProgram(model); } catch (error) { console.warn("Shader warmup", error); }
           }
           asset = prepare(model, animations);
           dirty = true;
@@ -474,7 +478,7 @@ export async function createShipRenderer(spriteSize, {
   function pirateDock() {
     return pirateStationData ??= addStation(createPirateStationModel().group, -.35);
   }
-  const warmPirateDock = () => compile(pirateDock().model);
+  const warmPirateDock = () => prepareProgram(pirateDock().model);
   let updateAsteroids;
   if (!includeWorldModels) await Promise.all([civilian.load(), courier.load()]);
 
@@ -554,8 +558,9 @@ export async function createShipRenderer(spriteSize, {
       const source = shipSource(model, level);
       if (!source) return;
       const template = distant ? compactHull(source) : source;
-      hullPool.reserve(template, limit);
-      if (distant) await compileInstances(template);
+      if (distant && flightHulls) {
+        await prepareProgram(flightHulls.prepare(template).mesh);
+      } else hullPool.reserve(template, limit);
     });
     scheduleWarmup();
   }
@@ -592,7 +597,7 @@ export async function createShipRenderer(spriteSize, {
       if (litBy !== star.id || Math.abs(sunlight.position.x - dx * scale) > .035 ||
           Math.abs(sunlight.position.z - dz * scale) > .035) {
         sunlight.position.set(dx * scale, 6, dz * scale);
-        sunlight.color.setHex(star.id === "nival" ? 0xb9dbff : star.id === "saffron" ? 0xffcb93 : 0xfff2df);
+        if (litBy !== star.id) sunlight.color.setHex(star.id === "nival" ? 0xb9dbff : star.id === "saffron" ? 0xffcb93 : 0xfff2df);
         litBy = star.id;
         dirty = true;
       }
@@ -684,17 +689,24 @@ export async function createShipRenderer(spriteSize, {
         const step = elapsed * 0.005;
         instance.idleBlend += Math.max(-step, Math.min(step, idle - previous));
         const phase = time / 700 + index * 1.83;
-        attitude.rotation.z = Math.sin(phase) * 0.063 * instance.idleBlend;
-        attitude.rotation.x = Math.sin(phase * 0.76 + 0.6) * 0.031 * instance.idleBlend;
-        attitude.position.y = Math.sin(phase * 1.2) * 0.065 * instance.idleBlend;
-        if (previous || instance.idleBlend) dirty = true;
+        if (previous || instance.idleBlend) {
+          attitude.rotation.set(Math.sin(phase * .76 + .6) * .031 * instance.idleBlend, 0,
+            Math.sin(phase) * .063 * instance.idleBlend);
+          attitude.position.y = Math.sin(phase * 1.2) * .065 * instance.idleBlend;
+          attitude.updateMatrix();
+          dirty = true;
+        }
       }
       const isCapsule = entry.sprite.model === STARTER_HULL;
-      if (instance.source !== source) {
+      const slot = flightHulls && compact && source !== original && !showDroid
+        ? flightHulls.reserve(source) : -1;
+      const packed = slot >= 0;
+      if (instance.source !== source || instance.packed !== packed) {
         fleet?.invalidate(group);
-        if (instance.source) hullPool.release(instance.source, hull.children[0]);
+        if (instance.source && !instance.packed) hullPool.release(instance.source, hull.children[0]);
         hull.clear();
-        hull.add(hullPool.take(source));
+        instance.packed = packed;
+        if (!packed) hull.add(hullPool.take(source));
         for (const [slotIndex, mount] of mounts.entries()) {
           const { x, y, z } = weaponMount(entry.sprite.model, slotIndex);
           mount.position.set(x, y, z);
@@ -739,6 +751,7 @@ export async function createShipRenderer(spriteSize, {
         group.rotation.y = yaw;
         dirty = true;
       }
+      if (packed) flightHulls.set(source, slot, group, attitude);
       if (showDroid) {
         if (!instance.droid) {
           instance.droid = readyDroid ?? droidEffects.create(droidSource);
@@ -749,6 +762,7 @@ export async function createShipRenderer(spriteSize, {
       }
     }
 
+    if (flightHulls) flightHulls.commit();
     if (droidEffects?.finishFrame()) dirty = true;
     if (updateMissiles(missiles, width, height, ratio)) dirty = true;
     for (const [data, entry] of [[stationData, freight], [pirateStationData, pirateBase]]) {
@@ -778,6 +792,7 @@ export async function createShipRenderer(spriteSize, {
     let swimming = 0, heartCount = 0;
     if (includeWorldModels) {
       for (const alien of aliens) {
+        if (alien.variant) continue;
         if (alien.cryonite) {
           const swimmer = alien.heart ? frostHeart.read()?.(heartCount++) : cryonite.read()?.(swimming++);
           if (swimmer) {
@@ -842,6 +857,16 @@ export async function createShipRenderer(spriteSize, {
     wakes ??= createEngineWakes(scene);
     return wakes.reset();
   };
+  draw.prewarmSector = (sector, iceSites) => {
+    if (!sector) return;
+    if (sector.heatRadius) warm(station.preload);
+    if (sector.kind === "pirate") warm(warmPirateDock);
+    if (sector.fieldId) warm(asteroids.preload);
+    if (sector.noctils) warm(noctils.preload);
+    for (const site of iceSites.values()) {
+      if (site.sector === sector.id) warm(site.kind === FROST_HEART ? frostHeart.preload : cryonite.preload);
+    }
+  };
   draw.prewarm = (pilot, players, aliens, rocks, sector) => {
     warm(warmCapsule);
     warm(warmWakes);
@@ -874,7 +899,7 @@ export async function createShipRenderer(spriteSize, {
       }
       reserveHulls(model, count, 1);
     }
-    if (rocks?.size) warm(asteroids.preload);
+    if (rocks?.size || sector?.fieldId) warm(asteroids.preload);
     for (const alien of aliens.values()) {
       if (alien.kind === CRYONITE) warm(cryonite.preload);
       else if (alien.kind === FROST_HEART) warm(frostHeart.preload);

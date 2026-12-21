@@ -1,3 +1,4 @@
+import { RARITIES } from "../shared/frontier.js";
 import { engineModel, MISSILE_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
@@ -40,6 +41,11 @@ export function itemIcon(item) {
     return icon;
   }
   const model = ITEMS[item];
+  const rarity = RARITIES[model?.rarity];
+  if (rarity) {
+    icon.style.boxShadow = "inset 0 -3px " + rarity[1];
+    icon.title = rarity[0] + " · " + model.name;
+  }
   const engineIcon = ENGINE_ICONS[`./engine-icons/${item}.webp`];
   const index = ICONS.indexOf(model?.icon ?? item);
   const missile = Object.hasOwn(MISSILE_MODELS, item);

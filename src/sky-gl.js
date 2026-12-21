@@ -1,3 +1,4 @@
+import { createLandmarks } from "./landmarks-gl.js";
 import { createRemnantPass } from "./remnant-gl.js";
 import { createNebula, screenVertex } from "./nebula-gl.js";
 
@@ -5,7 +6,6 @@ const skyFragment = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D landmarks, clouds;
-uniform vec2 landmarkScale;
 uniform float strength;
 uniform sampler2D gas, knots;
 uniform vec4 disk;
@@ -16,7 +16,7 @@ vec2 rotateBack(vec2 p, vec2 axis) {
 }
 out vec4 color;
 void main() {
-  vec3 light = texture(landmarks, vec2(uv.x, 1.-uv.y) * landmarkScale).rgb;
+  vec3 light = texture(landmarks, vec2(uv.x, 1.-uv.y)).rgb;
   if (strength > 0.) light += strength * texture(clouds, uv).rgb;
   if (disk.z > 0.) {
     vec2 p = rotateBack((vec2(uv.x,1.-uv.y)-disk.xy)*disk.zw,vec2(.908966,-.416871));
@@ -84,14 +84,14 @@ export function createSkyPass(gl, compile, instances) {
   const sky = compile(screenVertex, skyFragment);
   const stars = compile(starVertex, starFragment);
   const remnant = createRemnantPass(gl, compile);
-  if (!sky || !stars || !remnant) return;
+  const landmarks = createLandmarks(gl, compile);
+  if (!sky || !stars || !remnant || !landmarks) return;
   // Unit 1 stays reserved for the nebula's noise lattice.
   const nebula = createNebula(gl);
   const disk = gl.getUniformLocation(sky, "disk");
   const turns = gl.getUniformLocation(sky, "turns");
   const pulse = gl.getUniformLocation(sky, "diskPulse");
   let uploaded = false;
-  const landmarkScale = gl.getUniformLocation(sky, "landmarkScale");
   const strength = gl.getUniformLocation(sky, "strength");
   gl.useProgram(sky);
   gl.uniform1i(gl.getUniformLocation(sky, "landmarks"), 0);
@@ -146,11 +146,11 @@ export function createSkyPass(gl, compile, instances) {
         gl.uniform4f(turns, Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b));
         gl.uniform1f(pulse, .93 + .07 * Math.sin(t * .9));
       } else gl.uniform4f(disk, 0, 0, 0, 0);
-      gl.uniform2f(landmarkScale, background.uScale ?? 1, background.vScale ?? 1);
       gl.uniform1f(strength, clouds ? (field[5] === 3 ? .95 : .86) : 0);
       gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       if (background.remnant) remnant(field, background.time);
+      if (background.landmark) landmarks(background.landmark, field);
     }
     if (!layers) return;
     gl.useProgram(stars);

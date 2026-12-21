@@ -26,16 +26,18 @@ function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width,
     trail.count = Math.min(CAPACITY, trail.count + 1);
   }
   let fallback = false;
+  let startX = originX + x, startY = originY + y;
   for (let i = 0; i < trail.count; i++) {
     const point = points[(trail.head + CAPACITY - i) % CAPACITY];
     const power = 1 - (time - point.time) / LIFETIME;
-    if (power <= 0) break;
-    if ((i || thrust) && segmentVisible(originX + x, originY + y, originX + point.x, originY + point.y, 5, width, height)) {
-      if (batch?.add(originX + x, originY + y, originX + point.x, originY + point.y, color, power)) {
-        x = point.x;
-        y = point.y;
-        continue;
-      }
+    if (power <= 0) {
+      trail.count = i;
+      break;
+    }
+    const endX = originX + point.x, endY = originY + point.y;
+    const inside = startX >= 0 && startX <= width && startY >= 0 && startY <= height;
+    if ((i || thrust) && (inside || segmentVisible(startX, startY, endX, endY, 6, width, height)) &&
+        !batch?.add(startX, startY, endX, endY, color, power)) {
       // Ships normally sample at exactly the same frame time. One shared
       // path per age and color preserves the original width and fade.
       let path = paths.get(point.time);
@@ -44,11 +46,11 @@ function collectTrail(paths, trail, time, x, y, originX, originY, thrust, width,
         paths.set(point.time, path);
       }
       fallback = true;
-      path.moveTo(originX + x, originY + y);
-      path.lineTo(originX + point.x, originY + point.y);
+      path.moveTo(startX, startY);
+      path.lineTo(endX, endY);
     }
-    x = point.x;
-    y = point.y;
+    startX = endX;
+    startY = endY;
   }
   return fallback;
 }

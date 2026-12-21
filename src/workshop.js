@@ -1,3 +1,4 @@
+import { RARITIES } from "../shared/frontier.js";
 import { BUILDABLE_HULLS, ITEMS } from "../shared/inventory.js";
 import {
   INSURANCE_COST, INSURANCE_CAP, MAX_RANK, MULTI_BRANCH_LEVEL, shipProgress, RECIPES, SKILLS, oreCompensation, pilotProgress, recipeQuote,
@@ -52,6 +53,11 @@ export function setupWorkshop(submit) {
     const list = hull ? hull.branch ? "#ship-branches" : "#vega-recipe" : "#workshop-recipes";
     const { title, hint, button } = card(document.querySelector(list), name, detail,
       action + " · " + name, () => submit("craft", id, Number(button.dataset.cost), "Готово · " + name));
+    const rarity = RARITIES[ITEMS[id]?.rarity];
+    if (rarity) {
+      title.style.color = rarity[1];
+      title.textContent += " · " + rarity[0];
+    }
     if (hull) {
       const image = document.createElement("img");
       image.src = shipProfile(id);

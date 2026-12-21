@@ -1,3 +1,4 @@
+import { VARIANTS } from "../shared/frontier.js";
 import { CRYONITE, ICE, FROST_HEART } from "../shared/cryonite.js";
 import { NOCTIL_HATCHLING, NOCTIL_MATRIARCH } from "../shared/noctils.js";
 
@@ -25,8 +26,8 @@ const MATRIARCH_PROFILE = { distance: 220, strafe: .4, speed: 73, windup: .95, r
 const HATCHLING_PROFILE = { distance: 80, strafe: .6, speed: 130, windup: .55, recovery: 2.4 };
 
 export function createNoctilBrain(x, y, index, kind, sector) {
-  const profile = kind === FROST_HEART ? FROST_PROFILE : kind === CRYONITE ? CRYONITE_PROFILE : kind === NOCTIL_MATRIARCH ? MATRIARCH_PROFILE
-    : kind === NOCTIL_HATCHLING ? HATCHLING_PROFILE : PROFILES[index % PROFILES.length];
+  const profile = kind === FROST_HEART ? FROST_PROFILE : kind === CRYONITE ? CRYONITE_PROFILE : kind === NOCTIL_MATRIARCH || VARIANTS[kind]?.boss ? MATRIARCH_PROFILE
+    : kind === NOCTIL_HATCHLING || VARIANTS[kind]?.species === "vespid" ? HATCHLING_PROFILE : PROFILES[index % PROFILES.length];
   return { x, y, phase: index * 2.4, turn: index % 2 ? 1 : -1, target: undefined,
     sector, obstacles: [], profile, windup: 0, recovery: 0 };
 }
@@ -49,7 +50,7 @@ function headingDelta(from, to) {
 }
 
 export function advanceNoctil(alien, brain, pilots, asteroidGrid, seconds) {
-  const boss = alien.kind === NOCTIL_MATRIARCH || alien.kind === FROST_HEART;
+  const boss = VARIANTS[alien.kind]?.boss || alien.kind === NOCTIL_MATRIARCH || alien.kind === FROST_HEART;
   const detection = boss ? 900 : LEASH;
   const leash = alien.kind === FROST_HEART ? 200 : alien.kind === CRYONITE ? 210 : detection;
   const pursuitRange = boss ? 840 : PURSUIT_RANGE;

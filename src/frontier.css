@@ -1,0 +1,19 @@
+#frontier {
+  width:min(620px,94vw); max-height:82dvh; padding:0; color:#e6eef9;
+  border:1px solid #344052; border-radius:14px; background:#101620;
+  font:14px/1.5 system-ui; box-shadow:0 24px 80px #0009;
+}
+#frontier::backdrop { background:#030711aa }
+#frontier header { position:sticky; top:0; padding:14px 20px; background:#161f2d; display:flex; gap:8px }
+#frontier header button:last-child { margin-left:auto }
+#frontier section { padding:18px 22px }
+#frontier :is(button,input,select),#frontier-dock,#module-q { color:#dcefff; background:#213148; border:1px solid #425470; border-radius:7px; padding:8px; font:13px system-ui }
+#frontier button:hover,#frontier-dock:hover,#module-q:hover { background:#335579 }
+#frontier p { color:#afbed3; margin:4px 0 18px }
+#frontier h2 { font-size:18px; margin:0 }
+#frontier article:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:12px 0; border-top:1px solid #273243 }
+#frontier :is(span,select) { flex:1; min-width:140px }
+#frontier input { width:85px }
+#frontier time,#frontier small { color:#84dacc; margin-left:8px; font-variant-numeric:tabular-nums }
+#module-q { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); z-index:6 }
+#module-q:disabled { opacity:.68 }

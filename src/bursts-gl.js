@@ -116,7 +116,14 @@ void main() {
 export function createBurstBatch(gl, compile) {
   const program = compile(vertex, fragment);
   if (!program) return;
-  const combat = createCombatBatch(gl, compile);
+  let left, top, right, bottom;
+  function cover(x, y, pad) {
+    left = Math.min(left, x - pad);
+    top = Math.min(top, y - pad);
+    right = Math.max(right, x + pad);
+    bottom = Math.max(bottom, y + pad);
+  }
+  const combat = createCombatBatch(gl, compile, cover);
   const view = gl.getUniformLocation(program, "view");
   const stride = gl.getUniformLocation(program, "stride");
   const vao = gl.createVertexArray();
@@ -130,7 +137,7 @@ export function createBurstBatch(gl, compile) {
     gl.vertexAttribPointer(i, i ? 2 : 4, gl.FLOAT, false, 24, i * 16);
     gl.vertexAttribDivisor(i, 1);
   }
-  const shields = createShieldBatch(gl, compile);
+  const shields = createShieldBatch(gl, compile, cover);
   const smokeCells = new Set();
   const smoke = new Float32Array(256 * 6), fire = new Float32Array(256 * 6);
   let smokeUsed = 0, fireUsed = 0;
@@ -149,6 +156,7 @@ export function createBurstBatch(gl, compile) {
   let used = 0, scale = 1;
   function add(x, y, age, kind, seed, radius) {
     if (used >= data.length) return false;
+    cover(x, y, kind === 0 ? 50 : kind === 1 ? 155 : radius * 3.6 + 12);
     data[used++] = x;
     data[used++] = y;
     data[used++] = age;
@@ -161,6 +169,8 @@ export function createBurstBatch(gl, compile) {
     combat,
     shields,
     reset(resolution = 1) {
+      left = top = Infinity;
+      right = bottom = -Infinity;
       scale = resolution;
       used = 0;
       smokeCells.clear();
@@ -186,7 +196,16 @@ export function createBurstBatch(gl, compile) {
       if (!used && !combat?.pending && !shields?.pending) return;
       const w = Math.max(1, Math.round(gl.canvas.width * scale));
       const h = Math.max(1, Math.round(gl.canvas.height * scale));
+      // Keep projection unchanged. Only clear and composite the touched
+      // rectangle, with a one-texel gutter for filtered copies.
+      const x0 = Math.max(0, Math.floor(left * w / width) - 1);
+      const y0 = Math.max(0, Math.floor(top * h / height) - 1);
+      const dx = Math.min(w, Math.ceil(right * w / width) + 1) - x0;
+      const dy = Math.min(h, Math.ceil(bottom * h / height) + 1) - y0;
+      if (dx <= 0 || dy <= 0) return this.reset();
       gl.viewport(0, 0, w, h);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x0, h - y0 - dy, dx, dy);
       gl.clear(gl.COLOR_BUFFER_BIT);
       combat?.draw(width, height);
       if (used) {
@@ -206,7 +225,9 @@ export function createBurstBatch(gl, compile) {
         drawGroup(data, used, 27, step);
       }
       if (shields?.pending) shields.draw(width, height);
-      ctx.drawImage(gl.canvas, 0, gl.canvas.height - h, w, h, 0, 0, width, height);
+      gl.disable(gl.SCISSOR_TEST);
+      ctx.drawImage(gl.canvas, x0, gl.canvas.height - h + y0, dx, dy,
+        x0 * width / w, y0 * height / h, dx * width / w, dy * height / h);
       gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
       this.reset();
     },

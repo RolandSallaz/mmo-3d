@@ -24,12 +24,27 @@ export function createEngineEffects() {
       blending: AdditiveBlending,
       uniforms: { outer: { value: new Color(outer) }, inner: { value: new Color(inner) }, time: clock },
       vertexShader: `
+        uniform float time;
         varying vec2 flame;
         varying float rim;
         void main() {
           flame = uv;
           vec3 objectNormal = normal;
           vec3 transformed = position;
+          // Static ship nozzle scales encode left/right. Droid thrusters
+          // use their physical (smaller) scale and a separate thrust curve.
+          #ifdef USE_INSTANCING
+            float axial = length(instanceMatrix[1].xyz);
+          #else
+            float axial = length(modelMatrix[1].xyz);
+          #endif
+          if (axial > 1.5) {
+            float side = step(2.5, axial);
+            float pulse = 1.3 + .27*sin(time*(1000./34.) + side*2.3)
+                              + .12*sin(time*(1000./13.) + side);
+            transformed.y *= pulse/axial;
+            objectNormal.y *= axial/pulse;
+          }
           #include <defaultnormal_vertex>
           #include <project_vertex>
           rim = abs(normalize(transformedNormal).z);
@@ -75,9 +90,16 @@ export function createEngineEffects() {
     const changed = jets.visible !== visible;
     jets.visible = visible;
     const shape = compact ? plume : geometry;
-    if (!visible || (!animate && !changed && jets.children[0].geometry === shape)) return changed;
-
-    clock.value = time / 1000;
+    if (!visible) return changed;
+    if (animate || changed) clock.value = time / 1000;
+    const state = jets.userData;
+    if (state.hull === sprite.model && state.primary === sprite.engineModel &&
+        state.secondary === sprite.secondaryEngineModel && jets.children[0].geometry === shape &&
+        state.configured) return animate || changed;
+    state.configured = true;
+    state.hull = sprite.model;
+    state.primary = sprite.engineModel;
+    state.secondary = sprite.secondaryEngineModel;
     const nozzle = patrol ? PATROL_NOZZLE : pirate ? PIRATE_NOZZLE : undefined;
     const nozzles = capsule ? [0] : nozzle ? [-nozzle.x, nozzle.x] : [-0.69, 0.69];
     jets.children.forEach((jet, index) => {
@@ -88,8 +110,9 @@ export function createEngineEffects() {
         nozzle?.y ?? (SHIP_HULL_Y + (capsule ? 0 : .06)),
         nozzle?.z ?? (capsule ? 1.3 : 1.75));
       jet.scale.x = jet.scale.z = capsule ? 1.36 : 1;
-      jet.scale.y = 1.3 + 0.27 * Math.sin(time / 34 + index * 2.3) +
-        0.12 * Math.sin(time / 13 + index);
+      jet.scale.y = 2 + index;
+      jet.updateMatrix();
+      jet.matrixAutoUpdate = false;
       const engine = index === 1 && sprite.model === "courier" ? sprite.secondaryEngineModel : sprite.engineModel;
       jet.material = materialFor(nozzle ? sprite.model : engine ?? "");
     });

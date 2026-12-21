@@ -84,34 +84,29 @@ export function createLiveSpace() {
   function drawSky(target, w, h, x, y, t, zone, system, quality, low) {
     const { limit, interval } = skySettings[quality];
     const ratio = Math.min(target.getTransform().a, limit / Math.max(w, h));
-    // The landmark is anchored in the upper left. Keep full texel density
-    // but omit the empty margins from the animated Canvas upload.
-    const fullWidth = Math.max(1, Math.round(w * ratio));
-    const fullHeight = Math.max(1, Math.round(h * ratio));
-    const crop = combined && !low && system !== "frost-belt";
-    background.remnant = combined && !low && system === "copper-belt";
-    const blank = crop && (system === "lumena" || background.remnant);
-    const reach = system === "drift" || system === "ochre" ? 240 : 190;
-    const pad = reach * Math.min(fullWidth / 680, fullHeight / 425);
-    const width = !crop ? fullWidth : blank ? 1 : Math.ceil(fullWidth * .25 + pad);
-    const height = !crop ? fullHeight : blank ? 1 : Math.ceil(fullHeight * .31 + pad);
-    background.uScale = fullWidth / width;
-    background.vScale = fullHeight / height;
+    const blank = combined && !low;
+    background.remnant = blank && system === "copper-belt";
+    background.landmark = blank && !background.remnant && system !== "lumena" ? system : null;
+    const width = blank ? 1 : Math.max(1, Math.round(w * ratio));
+    const height = blank ? 1 : Math.max(1, Math.round(h * ratio));
     if (sky.width !== width || sky.height !== height) {
       sky.width = width;
       sky.height = height;
       lastPaint = -Infinity;
     }
     if (system !== previousSystem || quality !== previousQuality || t - lastPaint >= interval - .001) {
+      draw.refreshedAt = t * 1000;
       previousSystem = system;
       previousQuality = quality;
       lastPaint = t;
-      paint.save();
-      paint.setTransform(fullWidth / w, 0, 0, fullHeight / h, 0, 0);
-      paint.clearRect(0, 0, w, h);
-      paint.globalCompositeOperation = "lighter";
+      if (!blank) {
+        paint.save();
+        paint.setTransform(width / w, 0, 0, height / h, 0, 0);
+        paint.clearRect(0, 0, w, h);
+        paint.globalCompositeOperation = "lighter";
+      }
       paintSky(paint, w, h, x, y, t, zone, system, quality, low);
-      paint.restore();
+      if (!blank) paint.restore();
       // Fully GPU-rendered systems share one blank landmark texel.
       if (!blank || !background.blank) background.version++;
       background.blank = blank;
@@ -146,7 +141,7 @@ export function createLiveSpace() {
       if (combined) spiral.disks = galaxy;
       else galaxy(c, galaxyX, galaxyY, radius, t, gpu ? 0 : count);
     }
-    if (!background.remnant) drawSkyObject(c, system, px, py, scale, t, low);
+    if (!combined || low) drawSkyObject(c, system, px, py, scale, t, low);
   }
 
   function renderer() {

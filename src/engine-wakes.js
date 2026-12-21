@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry,
+  AdditiveBlending, DynamicDrawUsage, InstancedInterleavedBuffer, InstancedBufferGeometry, InterleavedBufferAttribute,
   Mesh, PlaneGeometry, ShaderMaterial, Vector4,
 } from "three";
 
@@ -11,10 +11,10 @@ export function createEngineWakes(scene) {
   const quad = new PlaneGeometry(2, 2);
   geometry.setIndex(quad.index);
   geometry.setAttribute("position", quad.attributes.position);
-  const lines = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
-  const colors = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
-  geometry.setAttribute("ends", lines);
-  geometry.setAttribute("shade", colors);
+  const data = new Float32Array(capacity * 8);
+  const stream = new InstancedInterleavedBuffer(data, 8).setUsage(DynamicDrawUsage);
+  geometry.setAttribute("ends", new InterleavedBufferAttribute(stream, 4, 0));
+  geometry.setAttribute("shade", new InterleavedBufferAttribute(stream, 4, 4));
   geometry.instanceCount = 0;
   const viewport = new Vector4();
   const mesh = new Mesh(geometry, new ShaderMaterial({
@@ -74,8 +74,15 @@ export function createEngineWakes(scene) {
         color = [(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255];
         palette.set(hex, color);
       }
-      lines.setXYZW(count, x, y, endX, endY);
-      colors.setXYZW(count++, color[0], color[1], color[2], power);
+      const offset = count++ * 8;
+      data[offset] = x;
+      data[offset+1] = y;
+      data[offset+2] = endX;
+      data[offset+3] = endY;
+      data[offset+4] = color[0];
+      data[offset+5] = color[1];
+      data[offset+6] = color[2];
+      data[offset+7] = power;
       batch.left = Math.min(batch.left, x - 6, endX - 6);
       batch.top = Math.min(batch.top, y - 6, endY - 6);
       batch.right = Math.max(batch.right, x + 6, endX + 6);
@@ -88,11 +95,9 @@ export function createEngineWakes(scene) {
       mesh.visible = count > 0;
       if (!count) return previous > 0;
       viewport.set(left, top, width, height);
-      for (const attribute of [lines, colors]) {
-        attribute.clearUpdateRanges();
-        attribute.addUpdateRange(0, count * 4);
-        attribute.needsUpdate = true;
-      }
+      stream.clearUpdateRanges();
+      stream.addUpdateRange(0, count * 8);
+      stream.needsUpdate = true;
       count = 0;
       return true;
     },

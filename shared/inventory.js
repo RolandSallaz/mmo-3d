@@ -1,3 +1,4 @@
+import { FRONTIER_ITEMS } from "./frontier.js";
 import { ENGINE_MODELS, LASER_MODELS, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MOUNTS } from "./equipment.js";
 import { CONTRACT_CARGO } from "./delivery-contracts.js";
 
@@ -51,6 +52,7 @@ export const SHIP_SLOTS = [
 ];
 
 export const ITEMS = {
+  ...FRONTIER_ITEMS,
   ...Object.fromEntries(Object.entries(ENGINE_MODELS).map(([id, model]) => [id, {
     ...model, slot: "engine", description: `+${model.speedBonus} ед/с к максимальной скорости корабля.`,
   }])),
@@ -86,7 +88,7 @@ export const ITEMS = {
 };
 
 export function isStackableCargo(item) {
-  return item === NOCTIL_SLIME || Boolean(ITEMS[item]?.oreColor);
+  return item === NOCTIL_SLIME || ITEMS[item]?.stackable === true || Boolean(ITEMS[item]?.oreColor);
 }
 
 export const CAPSULE_SLOTS = SHIP_SLOTS.filter(({ type, id }) => type !== "weapon" || id === "weapon-nose");

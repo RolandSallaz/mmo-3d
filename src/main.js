@@ -1,3 +1,5 @@
+import { setupFrontier, drawShell } from "./frontier.js";
+import { VARIANTS, phased } from "../shared/frontier.js";
 import { cryoniteSites, CRYONITE, ICE, FROST, FROST_HEART } from "../shared/cryonite.js";
 import { drawFrostStrike, drawFrozenHull, drawIceBolt, drawIceBurst, drawIceWindup } from "./ice-effects.js";
 import { setupPirateCall } from "./pirate-call.js";
@@ -338,10 +340,12 @@ function openOutpost(id) {
   outposts.open(OUTPOSTS.get(id));
 }
 
+const frontier = setupFrontier(() => selectionId, () => localSprite, stopSteering);
 const inventoryPanel = setupInventory(() => {
   stopSteering();
   clearHover();
 }, (snapshot) => {
+  frontier.update(snapshot);
   market.update(snapshot);
   quests.update(snapshot);
   outposts.update(snapshot);
@@ -1119,8 +1123,14 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   if (mapWindow.hidden) return;
   const galaxy = mapWindow.mode === "galaxy";
   const showContacts = map === minimap;
-  if (!galaxy && cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange &&
-      time - cache.lastDraw < graphics.preset.mapMs) return;
+  if (!galaxy && cache.bounds && cache.zoom === cameraZoom && cache.missileRange === missileRange) {
+    const elapsed = time - cache.lastDraw;
+    if (elapsed < graphics.preset.mapMs) return;
+    // Offset periodic minimap work by one frame when sky and map tick
+    // together. Explicit invalidations and target/zoom changes bypass this.
+    if (showContacts && elapsed < graphics.preset.mapMs + 12 &&
+        Math.abs(time - liveSpace.refreshedAt) < .01 && renderLists.detail.crowded) return;
+  }
   const { systems, zones } = worldTopology();
   const currentSystem = closestSystem(systems, localSprite);
   if (galaxy) {
@@ -1346,10 +1356,13 @@ function drawMap(map, viewWidth, viewHeight, bodies, missileRange, time, route =
   }
   if (showContacts) {
     for (const alien of wildNoctils.values()) {
-      if (!alien.hp || (alien.kind !== CRYONITE && alien.kind !== FROST_HEART)) continue;
+      if (!alien.hp || (alien.kind !== CRYONITE && alien.kind !== FROST_HEART && !VARIANTS[alien.kind]?.boss)) continue;
       const x = (alien.x - left) * scale, y = (alien.y - top) * scale;
       if (x < -8 || y < -8 || x > size + 8 || y > size + 8) continue;
-      drawCryoniteMarker(mapContext, x, y, alien.kind === FROST_HEART, null, true);
+      if (VARIANTS[alien.kind]?.boss) {
+        mapContext.fillStyle = VARIANTS[alien.kind].color;
+        mapContext.fillRect(x - 4, y - 4, 8, 8);
+      } else drawCryoniteMarker(mapContext, x, y, alien.kind === FROST_HEART, null, true);
       mark(alien, 7);
     }
   } else {
@@ -1683,6 +1696,11 @@ function drawJumpGates(gates, centerX, centerY, width, height, time) {
       renderGate = null;
       import("./jump-gate-model.js").then(({ createJumpGateRenderer }) => createJumpGateRenderer(GATE_TILT))
         .then((render) => { renderGate = render; }).catch(console.warn);
+    }
+    if (!gate.warmed) {
+      const { systems, iceSites } = worldTopology();
+      renderShipModels.prewarmSector(systems.find(s => s.id === gate.to), iceSites);
+      gate.warmed = true;
     }
     const exit = gates.find(({ id }) => id === gate.exitId);
     const aperture = JUMP_GATE_APERTURE_RADIUS;
@@ -2215,7 +2233,7 @@ function drawShips(time, width, height, ratio, stations) {
       const heart = alien.kind === FROST_HEART;
       const cryonite = heart || alien.kind === CRYONITE;
       const phase = cryonite ? (simulationTime / 2500 + alien.phaseOffset) % 1 : 0;
-      aliens.push({ x, y, radius, heart, cryonite, phase, angle: -alien.heading + .08 * Math.sin(time / 600),
+      aliens.push({ variant: VARIANTS[alien.kind], phased: phased(alien.kind, simulationTime), x, y, radius, heart, cryonite, phase, angle: -alien.heading + .08 * Math.sin(time / 600),
         nickname: alien.nickname, charging: alien.charging, hatch, summoning: alien.summoning,
         matriarch: alien.kind === NOCTIL_MATRIARCH, hp: alien.hp, maxHp: alien.maxHp });
     }
@@ -2266,6 +2284,7 @@ function drawShips(time, width, height, ratio, stations) {
       context.stroke();
       context.restore();
     }
+    if (alien.variant) drawShell(context, alien, time);
     drawNoctilStatus(alien, time);
   }
 
@@ -2285,6 +2304,7 @@ function drawShips(time, width, height, ratio, stations) {
   }
   const slimeVisible = drawSlimeCharges(width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
   const noctilBurstVisible = drawNoctilBursts(context, noctilBursts, width / 2 - localSprite.x, height / 2 - localSprite.y, time, view);
+  frontier.drawMine(context, width / 2 - localSprite.x, height / 2 - localSprite.y, time);
   const lootVisible = drawSpaceLoot(width / 2 - localSprite.x, height / 2 - localSprite.y, width, height, time);
   if (welding) drawRepairBeams(context, entries, view.bursts?.combat, time);
   const lasersVisible = drawLaserShots(context, laserEffects, width / 2 - localSprite.x,
@@ -2378,9 +2398,9 @@ function drawNoctilStatus(alien, time) {
     return;
   }
   const labelY = y + radius + 14;
-  labels.fillStyle = alien.cryonite ? "#9fddff" : matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
+  labels.fillStyle = alien.variant ? alien.variant.color : alien.cryonite ? "#9fddff" : matriarch ? MATRIARCH_COLOR : HOSTILE_NAME_COLOR;
   labels.fillText(alien.nickname, x, labelY);
-  if (!matriarch) return;
+  if (!matriarch && !alien.variant?.boss) return;
   labels.fillStyle = "#231a2b";
   labels.fillRect(x - 49, labelY + 6, 98, 4);
   labels.fillStyle = MATRIARCH_COLOR;
@@ -2811,6 +2831,7 @@ async function connect(nickname, reconnectionToken) {
       selectionId = undefined;
     });
     activeRoom = room;
+    frontier.bind(room);
     hideReconnect();
     showAccount(room);
     monitorConnection(room);
@@ -3020,6 +3041,7 @@ async function connect(nickname, reconnectionToken) {
         cache.background = undefined;
       }
       activeRoom = undefined;
+      frontier.bind();
       pendingTravelTarget = undefined;
       selectionId = undefined;
       targetStatus.hidden = true;

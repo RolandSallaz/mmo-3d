@@ -18,7 +18,7 @@ in vec2 uv;
 out vec4 color;
 void main() { color = texture(atlas,uv); }`;
 
-export function createShieldBatch(gl, compile) {
+export function createShieldBatch(gl, compile, cover) {
   const program = compile(vertex, fragment);
   if (!program) return;
   const view = gl.getUniformLocation(program, "view");
@@ -52,6 +52,7 @@ export function createShieldBatch(gl, compile) {
         groups.set(atlas, group);
       }
       if (group.used >= capacity) return false;
+      cover(x, y, extent / 2);
       group.data[group.used++] = x;
       group.data[group.used++] = y;
       group.data[group.used++] = extent;

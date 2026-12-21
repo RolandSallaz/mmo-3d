@@ -146,7 +146,9 @@
         <small></small>
         <button id="outpost-action" class="console-action"></button>
       </aside>
+      <button id="module-q" hidden></button>
       <nav class="ship-tools" aria-label="Панели корабля" hidden>
+        <button id="frontier-open" class="ship-tool" aria-label="Рубеж" title="Рубеж"><svg class="ui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M16 6l-2 8-6 4 2-8z"/></svg></button>
         <button id="inventory-toggle" class="ship-tool" type="button" aria-label="Корабль" aria-haspopup="dialog" aria-controls="inventory">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 21l9-4 9 4z M12 17v-6"/></svg>
           <span class="ship-tool-tooltip" aria-hidden="true">Корабль</span>
@@ -189,6 +191,7 @@
             <h2 id="inventory-title">Корабль</h2>
           </div>
           <div class="inventory-header-actions">
+            <button type="button" id="frontier-dock">Рубеж</button>
             <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
             <button id="port-open" class="console-action" type="button" aria-haspopup="dialog" title="Заказы пилотов и корпорации">Сеть</button>
             <button id="inventory-party" class="console-action" type="button" hidden>Группа</button>

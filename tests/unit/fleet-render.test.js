@@ -6,7 +6,9 @@ import { createShipWeaponModels, mountedCopy } from "../../src/ship-weapons.js";
 import { WEAPON_BARREL_REACH } from "../../shared/ship-geometry.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Scene } from "three";
+import { createFlightHulls } from "../../src/flight-hulls.js";
+import { SHIP_HULL_Y } from "../../shared/ship-geometry.js";
+import { BoxGeometry, Group, Matrix4, Mesh, MeshLambertMaterial, MeshStandardMaterial, Quaternion, Scene, Vector3 } from "three";
 import { createFleetBatches } from "../../src/fleet-batches.js";
 import { createEngineTrails } from "../../src/engine-trails.js";
 
@@ -276,4 +278,55 @@ test("distant wakes sample less often but retain precision on the selected ship"
     draw(null, [ship], observer, 1800, 600, time, batch, target);
     assert.equal(segments, expected);
   }
+});
+
+test("compact flight batches retain banking, heading and hull height across reuse", () => {
+  const scene = new Scene();
+  const fleet = createFlightHulls(scene);
+  const hull = new Mesh(new BoxGeometry(), new MeshLambertMaterial());
+  const group = new Group(), attitude = new Group();
+  group.position.set(14, 0, -7);
+  group.rotation.y = .63;
+  attitude.position.y = .04;
+  attitude.rotation.set(.07, 0, -.1);
+  group.add(attitude);
+  group.updateMatrixWorld(true);
+  const slot = fleet.reserve(hull);
+  fleet.set(hull, slot, group, attitude);
+  fleet.commit();
+  const { mesh, poses } = fleet.prepare(hull);
+  assert.equal(mesh.geometry.instanceCount, 1);
+  const sample = new Vector3(.3, SHIP_HULL_Y + .4, .5);
+  const expected = sample.clone().applyMatrix4(attitude.matrixWorld);
+  const projected = sample.applyQuaternion(new Quaternion().fromArray(poses.array, 3))
+    .add(new Vector3().fromArray(poses.array));
+  assert.ok(projected.distanceTo(expected) < .00001);
+  fleet.commit();
+  assert.equal(mesh.visible, false);
+  for (let i = 0; i < poses.count; i++) assert.equal(fleet.reserve(hull), i);
+  assert.equal(fleet.reserve(hull), -1);
+  fleet.commit();
+  assert.equal(fleet.reserve(hull), 0);
+  assert.equal(scene.children.length, 1);
+});
+
+test("engine materials and fixed nozzles survive thrust and equipment changes", () => {
+  const engines = createEngineEffects(), jets = engines.create();
+  const pilot = { model: "courier", thrustUntil: 1000 };
+  engines.update(jets, pilot, 100);
+  const first = jets.children[0], second = jets.children[1];
+  const origin = first.matrix.clone(), material = first.material;
+  engines.update(jets, pilot, 200);
+  assert.deepEqual(first.matrix, origin);
+  assert.equal(first.material, material);
+  assert.equal(material.uniforms.time.value, .2);
+  engines.update(jets, pilot, 1100);
+  assert.equal(jets.visible, false);
+  pilot.model = "capsule";
+  pilot.thrustUntil = 2000;
+  engines.update(jets, pilot, 1200);
+  assert.equal(jets.visible, true);
+  assert.equal(second.visible, false);
+  assert.equal(first.position.x, 0);
+  assert.notDeepEqual(first.matrix, origin);
 });

@@ -1014,6 +1014,12 @@ test("GPU particles render two sky batches and one mixed impact batch, then reco
       ctx.clearRect(0, 0, 480, 180);
       scaled.flush(ctx, 480, 180, 2);
       const drained = canvas.toDataURL() === empty;
+      const sparse = layer.beginBursts(ctx, .75);
+      sparse.combat.trail(25, 132, 115, 132, 1);
+      sparse.flush(ctx, 480, 180, 1);
+      if (!ctx.getImageData(75, 132, 1, 1).data[3] || ctx.getImageData(400, 90, 1, 1).data[3] ||
+          gl.isEnabled(gl.SCISSOR_TEST)) throw Error("Cropped combat layer shifted or retained old pixels");
+      ctx.clearRect(0, 0, 480, 180);
       layer.drawTunnel(ctx, 240, 90, 480, 180, .5);
       const tunnel = canvas.toDataURL() !== empty;
       const error = gl.getError();
@@ -1035,7 +1041,7 @@ test("GPU particles render two sky batches and one mixed impact batch, then reco
       await restored;
       return { visible, calls, hits, painted, cleared, flash, shield, drained, tunnel, error, stopped, ready: layer.ready && Boolean(layer.beginBursts(ctx)?.combat) };
     });
-    assert.deepEqual(result, { visible: true, calls: [180, 560, 180, 560, 3, 7, 1, 2, 2, 1, 180], hits: [true, true, true],
+    assert.deepEqual(result, { visible: true, calls: [180, 560, 180, 560, 3, 7, 1, 2, 2, 1, 1, 180], hits: [true, true, true],
       painted: [true, true, true], cleared: true, flash: true, shield: true, drained: true, tunnel: true, error: 0, stopped: true, ready: true });
   } finally {
     await page.close();
@@ -1120,4 +1126,24 @@ test("the GPU sky combines the nebula and moving stars in one canvas copy and re
   } finally {
     await page.close();
   }
+});
+
+test("frontier panel lists stored cargo and Q activates a fitted module", { timeout:90000 }, async () => {
+  const inventory = createInventory();
+  inventory.stationStorage = { vespidPart:2 };
+  inventory.equipment.module = "afterburner";
+  await inBrowser("frontier", { nickname:"Рубежник", inventory }, async page => {
+    await page.click("#frontier-dock");
+    await page.locator("#frontier time").first().waitFor();
+    await page.getByRole("button",{name:"Аукцион",exact:true}).click();
+    await page.getByText("Открытых лотов пока нет.").waitFor();
+    await page.waitForTimeout(400);
+    await page.getByRole("button",{name:"Выставить",exact:true}).click();
+    await page.locator("#frontier").getByText("Снять",{exact:true}).waitFor();
+    await page.locator("#frontier").getByText("Закрыть").click();
+    await page.click("#dock-launch");
+    await page.waitForSelector("#module-q");
+    await page.keyboard.press("q");
+    await page.waitForSelector("#module-q:disabled");
+  });
 });
