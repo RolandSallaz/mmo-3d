@@ -327,3 +327,51 @@ test("shield worker transfers both atlases and nickname cache preserves color an
   assert.deepEqual(result.blue, [false, true]);
   assert.deepEqual(result.retina, result.blue);
 });
+
+test("hunting grounds render animated 3D creatures and bosses and release hidden instances", { timeout: 60000 }, async t => {
+  const web = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  t.after(() => web.close());
+  await web.listen();
+  const browser = await chromium.launch({
+    channel: process.env.E2E_BROWSER_CHANNEL || undefined,
+    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/test-fauna", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto(web.resolvedUrls.local[0] + "test-fauna");
+  const results = await page.evaluate(async () => {
+    const { createShipRenderer } = await import("/src/ship-model.js");
+    const { SPECIES, VARIANTS } = await import("/shared/frontier.js");
+    let loaded = 0;
+    const render = await createShipRenderer(64, { includeWorldModels: true, onReady: () => loaded++ });
+    const aliens = Object.keys(SPECIES).flatMap(key => ["", "Elite", "Boss"].map(suffix => ({
+      x: 64, y: 64, radius: 43, angle: .25, hp: 10, maxHp: 10, variant: VARIANTS[key + suffix],
+    })));
+    const frame = (list, time) => render([], 128, 128, 1, time, [], [], [], undefined, list);
+    frame(aliens, 0);
+    while (loaded < Object.keys(SPECIES).length) await new Promise(resolve => setTimeout(resolve, 20));
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const pixels = (list, time) => {
+      ctx.clearRect(0, 0, 128, 128);
+      ctx.drawImage(frame(list, time), 0, 0);
+      return ctx.getImageData(0, 0, 128, 128).data;
+    };
+    const checks = aliens.map(alien => {
+      const idle = pixels([alien], 0);
+      const active = pixels([alien], 146);
+      alien.charging = true;
+      const strike = pixels([alien], 146);
+      return alien.hasModel && idle.some(Boolean) && idle.some((v,i) => v !== active[i]) &&
+        strike.some((v,i) => v !== active[i]) && render.calls === 1 &&
+        render.triangles > 500 && render.triangles <= 4000;
+    });
+    frame(aliens, 160);
+    const count = render.calls;
+    const clear = !pixels([], 170).some(Boolean);
+    return { checks, clear, count };
+  });
+  assert.equal(results.count, 15);
+  assert.ok(results.checks.every(Boolean));
+  assert.ok(results.clear);
+});

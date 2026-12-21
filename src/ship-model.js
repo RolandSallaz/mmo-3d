@@ -1,3 +1,4 @@
+import { createFauna } from "./fauna.js";
 import { CRYONITE, FROST_HEART } from "../shared/cryonite.js";
 import frostHeartUrl from "../assets/frost-heart.glb?url";
 import cryoniteUrl from "../assets/cryonite.glb?url";
@@ -354,7 +355,7 @@ export async function createShipRenderer(spriteSize, {
   const warmCapsule = () => prepareProgram(capsule);
   const warmWakes = () => (wakes ??= createEngineWakes(scene)).prewarm(prepareProgram);
 
-  function loadOnDemand(url, prepare = (model) => model, fallbackUrl) {
+  function loadOnDemand(url, prepare = (model) => model, fallbackUrl, configure) {
     let request;
     let asset;
     function load(preload = false) {
@@ -364,6 +365,7 @@ export async function createShipRenderer(spriteSize, {
           return loader.loadAsync(fallbackUrl);
         })
         .then(async ({ scene: model, animations }) => {
+          configure?.(model);
           if (preload && !context.isContextLost()) {
             try { await prepareProgram(model); } catch (error) { console.warn("Shader warmup", error); }
           }
@@ -408,6 +410,7 @@ export async function createShipRenderer(spriteSize, {
   const security = levels("security-ship", securityUrl);
   const courier = levels("courier-02", courierUrl);
   const alienPools = [];
+  const fauna = createFauna(scene, loadOnDemand, units);
   const swimmers = [], hearts = [];
   const iceTint = new Color(0x219fff);
   const rageTint = new Color(0xe47dff);
@@ -792,7 +795,10 @@ export async function createShipRenderer(spriteSize, {
     let swimming = 0, heartCount = 0;
     if (includeWorldModels) {
       for (const alien of aliens) {
-        if (alien.variant) continue;
+        if (alien.variant) {
+          fauna.draw(alien, width, height, time);
+          continue;
+        }
         if (alien.cryonite) {
           const swimmer = alien.heart ? frostHeart.read()?.(heartCount++) : cryonite.read()?.(swimming++);
           if (swimmer) {
@@ -830,6 +836,7 @@ export async function createShipRenderer(spriteSize, {
         updateAlienModel(pool.models[pool.count++], alien, width, height);
       }
     }
+    if (fauna.finish()) dirty = true;
     hideSwimmers(hearts, heartCount);
     hideSwimmers(swimmers, swimming);
     for (const pool of alienPools) {
@@ -859,6 +866,7 @@ export async function createShipRenderer(spriteSize, {
   };
   draw.prewarmSector = (sector, iceSites) => {
     if (!sector) return;
+    if (sector.kind === "hunt") warm(fauna.preload(sector.species));
     if (sector.heatRadius) warm(station.preload);
     if (sector.kind === "pirate") warm(warmPirateDock);
     if (sector.fieldId && sector.kind !== "hunt") warm(asteroids.preload);
@@ -873,6 +881,7 @@ export async function createShipRenderer(spriteSize, {
     if (pilot.model === COURIER_HULL) warm(courier.preload);
     else if (pilot.model !== STARTER_HULL) warm(civilian.preload);
     if (sector?.heatRadius) warm(station.preload);
+    if (sector?.kind === "hunt") warm(fauna.preload(sector.species));
     if (sector?.kind === "pirate") warm(warmPirateDock);
     const counts = new Map();
     let total = 0;

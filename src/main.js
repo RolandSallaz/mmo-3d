@@ -2233,7 +2233,7 @@ function drawShips(time, width, height, ratio, stations) {
       const heart = alien.kind === FROST_HEART;
       const cryonite = heart || alien.kind === CRYONITE;
       const phase = cryonite ? (simulationTime / 2500 + alien.phaseOffset) % 1 : 0;
-      aliens.push({ variant: VARIANTS[alien.kind], phased: phased(alien.kind, simulationTime), x, y, radius, heart, cryonite, phase, angle: -alien.heading + .08 * Math.sin(time / 600),
+      aliens.push({ phaseOffset: alien.phaseOffset, variant: VARIANTS[alien.kind], phased: phased(alien.kind, simulationTime), x, y, radius, heart, cryonite, phase, angle: -alien.heading + .08 * Math.sin(time / 600),
         nickname: alien.nickname, charging: alien.charging, hatch, summoning: alien.summoning,
         matriarch: alien.kind === NOCTIL_MATRIARCH, hp: alien.hp, maxHp: alien.maxHp });
     }
@@ -2284,7 +2284,7 @@ function drawShips(time, width, height, ratio, stations) {
       context.stroke();
       context.restore();
     }
-    if (alien.variant) drawShell(context, alien, time);
+    if (alien.variant && (!models || !alien.hasModel)) drawShell(context, alien, time);
     drawNoctilStatus(alien, time);
   }
 
