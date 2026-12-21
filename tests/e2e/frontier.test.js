@@ -34,27 +34,28 @@ test("auction reserves cargo, refunds outbid pilots and settles exactly once", a
   assert.equal((await read(b)).inventory.stationStorage.frostShard,2);
 });
 
-test("belt contains a queen and a deployed mine yields chitin and the hunt bonus", async t=>{
+test("hive contains a queen and a deployed mine yields chitin and the hunt bonus", async t=>{
   const game = await startGame();
   const clients = [];
   t.after(async()=>{
     for (const c of clients) await c.room.leave();
     await game.close();
   });
-  const {miningSystems,WORLD_SIZE} = await import("../../shared/world.js");
-  const belt = miningSystems(WORLD_SIZE).find(f=>f.id==="belt");
+  const {huntingSystems,WORLD_SIZE} = await import("../../shared/world.js");
+  const hive = huntingSystems(WORLD_SIZE).find(f=>f.id==="hive");
   async function join(nickname,x,y) {
     const inventory = createInventory();
     inventory.equipment.module = "mineLayer";
     const pilot = await createPilot(game,{nickname,position:{x,y,heading:0},inventory});
     const client = await connectPilot(game,pilot);
     clients.push(client);
-    await waitFor(()=>client.player?.online,"pilot in belt");
+    await waitFor(()=>client.player?.online,"pilot in hive");
     return client;
   }
-  const scout = await join("Наблюдатель",belt.x,belt.y);
+  const scout = await join("Наблюдатель",hive.x,hive.y);
   const creatures = ()=>[...scout.room.state.wildNoctils.values()];
   await waitFor(()=>creatures().some(a=>a.kind==="vespidBoss"),"queen");
+  assert.ok(creatures().every(a=>a.kind.startsWith("vespid")));
   const vespid = await waitFor(()=>creatures().find(a=>a.kind==="vespid"),"worker");
   const hunter = await join("Минёр",vespid.x,vespid.y);
   hunter.room.send("module:activate","");

@@ -114,7 +114,8 @@ for (const site of ICE_SITES) {
   const field = ASTEROID_FIELDS.find(entry => entry.id === site.sector);
   for (const home of site.patrols) FIELD_NOCTIL_SPAWNS.push({ field, home, kind: CRYONITE });
 }
-addFrontierSpawns(FIELD_NOCTIL_SPAWNS, ASTEROID_FIELDS);
+const HUNTING_GROUNDS = SYSTEMS.filter(system => system.kind === "hunt");
+addFrontierSpawns(FIELD_NOCTIL_SPAWNS, HUNTING_GROUNDS);
 const FIELD_BUMP_COOLDOWN_MS = 950;
 const GATE_EXIT_CLEARANCE = JUMP_GATE_RADIUS * .75;
 const GATE_APPROACH_DISTANCE = 100;
@@ -288,7 +289,7 @@ class WorldRoom extends Room {
   fieldContacts = new WeakMap();
   previousPositions = new WeakMap();
   nearbyRocks = [];
-  fieldPilots = new Map(ASTEROID_FIELDS.map(({ id }) => [id, []]));
+  fieldPilots = new Map([...ASTEROID_FIELDS, ...HUNTING_GROUNDS].map(({ id }) => [id, []]));
   anomalies = new MiningAnomalies(performance.now());
   fieldNavigators = new Map();
   advanceFieldFlight = createFieldFlight([]);
@@ -841,7 +842,7 @@ class WorldRoom extends Room {
     const neighbors = [...this.state.wildNoctils.values()].filter((other) => other.hp);
     for (let attempt = 0; attempt < 32; attempt++) {
       const direction = Math.random() * 2 * Math.PI;
-      const distance = ice ? attempt * 3 : spread * ((inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470));
+      const distance = home ? attempt * 3 : spread * ((inner ? 540 : 1_680) + Math.random() * (inner ? 360 : 470));
       const px = (home?.x ?? x) + Math.cos(direction) * distance;
       const py = (home?.y ?? y) + Math.sin(direction) * distance;
       if (!ice && (distance > spread * (ASTEROID_FIELD_RADIUS - 600) || inIceClearing(px, py, radius))) continue;

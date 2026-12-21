@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { addFrontierSpawns, createFrontier } from "../../server/frontier.js";
 import { ACTIVE_MODULES, EVENT_MS, VARIANTS, phased, sectorEvent } from "../../shared/frontier.js";
-import { WORLD_SIZE, miningSystems } from "../../shared/world.js";
+import { WORLD_SIZE, miningSystems, huntingSystems, jumpGates } from "../../shared/world.js";
 import { createInventory } from "../../server/inventory.js";
 import { workshopOrder } from "../../server/workshop.js";
 import { ITEMS } from "../../shared/inventory.js";
@@ -10,7 +10,19 @@ import { ITEMS } from "../../shared/inventory.js";
 const fields = miningSystems(WORLD_SIZE);
 test("frontier spawns and event locations resolve to actual systems",()=>{
   const spawns = [];
-  addFrontierSpawns(spawns,fields);
+  const grounds = huntingSystems(WORLD_SIZE);
+  addFrontierSpawns(spawns,grounds);
+  for (const site of grounds) {
+    assert.ok(!fields.some(f=>f.id===site.id));
+    const gates = jumpGates(WORLD_SIZE).filter(g=>g.from===site.id);
+    assert.deepEqual(gates.map(g=>g.to),[site.entrance]);
+    const locals = spawns.filter(s=>s.field===site);
+    assert.equal(locals.length,4);
+    for (const {home,kind} of locals) {
+      assert.equal(VARIANTS[kind].species,site.species);
+      assert.ok(Math.hypot(home.x-gates[0].x,home.y-gates[0].y)>1500);
+    }
+  }
   assert.equal(spawns.filter(s=>VARIANTS[s.kind].boss).length,5);
   for (const spawn of spawns) {
     assert.ok(spawn.field);
@@ -21,10 +33,11 @@ test("frontier spawns and event locations resolve to actual systems",()=>{
   const unique = new Set();
   for (let i=0;i<30;i++) {
     const event = sectorEvent(i*EVENT_MS,fields);
+    assert.ok((event.type==="hunt"?grounds:fields).some(s=>s.id===event.sector));
     unique.add(event.type+event.sector);
     assert.equal(event.endsAt,(i+1)*EVENT_MS);
   }
-  assert.equal(unique.size,30);
+  assert.equal(unique.size,25);
 });
 
 test("every active module consumes its recipe and fits into cargo",()=>{

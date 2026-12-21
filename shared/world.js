@@ -1,3 +1,4 @@
+import { HABITATS } from "./frontier.js";
 export const WORLD_SIZE = 655_360;
 export const PLANET_RADIUS = 144;
 export const FREIGHT_STATION_RADIUS = 104;
@@ -119,6 +120,7 @@ export const SYSTEM_CONNECTIONS = [
     [HOME_BELTS[home], inner], [HOME_BELTS[home], outer], [inner, outer],
     [inner, DEEP_RIFT_ID], [outer, FRONTIERS[neighbor].inner],
   ]),
+  ...HABITATS.map(({ entrance, id }) => [entrance, id]),
 ];
 
 export function solarSystems(worldSize) {
@@ -158,8 +160,16 @@ export function isStationDock(id) {
   return id === "station:nival" || id === "station:saffron" || id === "freight-station" || id === PIRATE_STATION_ID;
 }
 
+export function huntingSystems(worldSize) {
+  return HABITATS.map(system => {
+    const parent = MINING_SYSTEMS.find(field => field.id === system.entrance);
+    return { ...system, x: worldSize / 2 + system.offsetX, y: worldSize / 2 + system.offsetY,
+      entryX: parent.offsetX - system.offsetX, entryY: parent.offsetY - system.offsetY };
+  });
+}
+
 export function travelSystems(worldSize) {
-  return [...solarSystems(worldSize), ...miningSystems(worldSize), pirateSystem(worldSize)].map((system) => ({
+  return [...solarSystems(worldSize), ...miningSystems(worldSize), ...huntingSystems(worldSize), pirateSystem(worldSize)].map((system) => ({
     ...system, mapX: system.x / worldSize - .5, mapY: system.y / worldSize - .5,
   }));
 }

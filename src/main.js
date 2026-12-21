@@ -439,7 +439,7 @@ function worldTopology() {
     systems,
     stars: systems.filter((system) => system.heatRadius),
     iceSites: new Map(cryoniteSites(miningSystems(worldSize)).map(site => [site.id, site])),
-    zones: miningSystems(worldSize).map((system) => ({ ...system, id: system.fieldId })),
+    zones: systems.filter(system => system.fieldId).map((system) => ({ ...system, id: system.fieldId })),
   };
   topologySize = worldSize;
   return topology;

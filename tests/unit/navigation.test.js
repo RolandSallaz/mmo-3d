@@ -24,14 +24,15 @@ test("each belt has two connected frontier sectors, a border crossing and a path
   const homes = { lumena: "belt", nival: "frost-belt", saffron: "copper-belt" };
   const systems = travelSystems(WORLD_SIZE);
   const gates = new Map(jumpGates(WORLD_SIZE).map((gate) => [gate.id, gate]));
-  assert.equal(SYSTEM_CONNECTIONS.length, 18);
-  assert.equal(gates.size, 36);
+  assert.equal(SYSTEM_CONNECTIONS.length, 23);
+  assert.equal(gates.size, 46);
   for (const [star, belt] of Object.entries(homes)) {
     const exits = (from) => [...gates.values()].filter((gate) => gate.from === from).map(({ to }) => to);
     assert.deepEqual(exits(star), [belt]);
     const { inner, outer, neighbor } = FRONTIERS[star];
     assert.deepEqual(new Set(exits(belt)), new Set([star, inner, outer]));
-    assert.deepEqual(new Set(exits(outer)), new Set([belt, inner, FRONTIERS[neighbor].inner]));
+    const branch = systems.find(s => s.entrance === outer);
+    assert.deepEqual(new Set(exits(outer)), new Set([belt, inner, FRONTIERS[neighbor].inner, branch.id]));
     assert.ok(exits(inner).includes(outer));
     assert.deepEqual(systemRoute(star, "deep-field"), [star, belt, inner, "deep-field"]);
     assert.deepEqual(systemRoute("deep-field", belt), ["deep-field", inner, belt]);

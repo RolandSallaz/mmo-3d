@@ -1,16 +1,19 @@
 import { advanceNoctil } from "./noctil-ai.js";
-import { ACTIVE_MODULES, SPECIES, VARIANTS, sectorEvent, phased } from "../shared/frontier.js";
+import { ACTIVE_MODULES, VARIANTS, sectorEvent, phased } from "../shared/frontier.js";
 import { WORLD_SIZE } from "../shared/world.js";
 import { CRYONITE, FROST_HEART } from "../shared/cryonite.js";
 import { NOCTIL_MATRIARCH } from "../shared/noctils.js";
 
 export function addFrontierSpawns(spawns, fields) {
-  for (const [key, species] of Object.entries(SPECIES)) {
-    for (const [index,id] of species.sectors.entries()) {
-      const field = fields.find(f => f.id === id);
-      for (const [slot,suffix] of ["","","Elite",...(index ? [] : ["Boss"])].entries()) {
-        spawns.push({field,slot,kind:key+suffix});
-      }
+  for (const field of fields) {
+    // Two sentries on opposite flanks, then an elite and a boss deeper inside.
+    const entry = Math.atan2(field.entryY, field.entryX);
+    for (const [slot, [suffix, angle, distance]] of [
+      ["", .72, 1200], ["", -.72, 1200], ["Elite", Math.PI / 2, 520], ["Boss", Math.PI, 1150],
+    ].entries()) {
+      const home = { x: field.x + Math.cos(entry + angle) * distance,
+        y: field.y + Math.sin(entry + angle) * distance };
+      spawns.push({ field, slot, kind: field.species + suffix, home });
     }
   }
 }

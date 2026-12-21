@@ -493,6 +493,11 @@ function drawJumpArrow(context, start, end) {
 // Schematic coordinates only. Flight times and gate bearings use world coordinates.
 const chart = new Map([
   [DEEP_RIFT_ID, { x: 0, y: 0, side: "above" }],
+  ["hive", { x: .16, y: -.345, side: "above" }],
+  ["mirage", { x: -.41, y: -.24, side: "above" }],
+  ["caldera", { x: .185, y: .37, side: "above" }],
+  ["foundry", { x: .325, y: .03, side: "above" }],
+  ["abyss", { x: -.135, y: .01, side: "left" }],
   ["quiet-harbor", { x: .365, y: -.38, side: "below" }],
 ]);
 for (const [home, angle] of [["lumena", -90], ["nival", 150], ["saffron", 30]]) {
@@ -597,13 +602,13 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
       southWest: [-width * .25, 23], southEast: [width * .25, 23],
       above: [0, -23], below: [0, 23], left: [-dx, 0], right: [dx, 0],
     };
-    for (const side of new Set([preferred, "above", "below", "left", "right"])) {
+    for (const side of new Set([preferred, "above", "below", "left", "right", "northWest", "northEast", "southWest", "southEast"])) {
       const [ox, oy] = offsets[side] ?? offsets.above;
       const cx = clamp(x + ox, width / 2 + 4, size - width / 2 - 4);
       const cy = clamp(y + oy, 13, size - 13);
-      if (captions.some(box => Math.abs(cx - box.cx) < (width + box.width) / 2 + 3 && Math.abs(cy - box.cy) < 21)) continue;
+      if (captions.some(box => Math.abs(cx - box.cx) < (width + box.width) / 2 + 3 && Math.abs(cy - box.cy) < (size < 360 ? 19 : 21))) continue;
       if (points.some(p => Math.hypot(Math.max(0, Math.abs(cx - p.x) - width / 2),
-        Math.max(0, Math.abs(cy - p.y) - 9)) < 13)) continue;
+        Math.max(0, Math.abs(cy - p.y) - 9)) < (size < 360 ? 10 : 13))) continue;
       captions.push({ cx, cy, width });
       return { captionWidth: width, captionX: cx, captionY: cy + 4 };
     }
@@ -618,7 +623,7 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     const visible = x >= 0 && x <= size && y >= 0 && y <= size;
     if (!visible) return { x, y, radius: 14, id, name: label, current, label };
 
-    const { captionWidth, captionX, captionY } = caption(x, y, context.measureText(label).width + 14, side);
+    const { captionWidth, captionX, captionY } = caption(x, y, context.measureText(label).width + (size < 360 ? 6 : 14), side);
     const halo = context.createRadialGradient(x, y, 0, x, y, 29);
     halo.addColorStop(0, color + "66");
     halo.addColorStop(1, color + "00");
@@ -628,7 +633,13 @@ export function drawGalaxyMap(context, size, systems, { range, offset, currentId
     context.lineWidth = 1.5;
     context.beginPath();
     const radius = fieldId ? 7 : 8;
-    if (kind === "pirate") {
+    if (kind === "hunt") {
+      for (let i = 0; i < 6; i++) {
+        const angle = i * Math.PI / 3;
+        context.lineTo(x + radius * Math.cos(angle), y + radius * Math.sin(angle));
+      }
+      context.closePath();
+    } else if (kind === "pirate") {
       context.moveTo(x, y - radius);
       context.lineTo(x + radius, y + radius * .72);
       context.lineTo(x - radius, y + radius * .72);

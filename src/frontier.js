@@ -1,9 +1,9 @@
 import { ACTIVE_MODULES, SPECIES } from "../shared/frontier.js";
 import { ITEMS } from "../shared/inventory.js";
-import { WORLD_SIZE, miningSystems } from "../shared/world.js";
+import { WORLD_SIZE, travelSystems } from "../shared/world.js";
 import "./frontier.css";
 
-const sectors = new Map(miningSystems(WORLD_SIZE).map(f => [f.id, f.label]));
+const sectors = new Map(travelSystems(WORLD_SIZE).map(f => [f.id, f]));
 function element(tag, text, click) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -76,12 +76,18 @@ export function setupFrontier(selection, pilot, stop) {
         dialog.close();
       }));
     }
-    info.append(element("h3","Охота · вожаки обитают в первом указанном секторе"),
+    info.append(element("h3","Охота · отдельные системы"),
       element("p","Ядра вожаков и трофеи идут на сборку модулей в мастерской. Установите модуль и нажмите Q в полёте."));
     for (const species of Object.values(SPECIES)) {
       const label = element("strong",species.name+" / "+species.boss);
       label.style.color = species.color;
-      info.append(label,element("p",species.sectors.map(id=>sectors.get(id)).join(", ")+" · "+species.drop+" — "+species.trait));
+      const site = sectors.get(species.sector);
+      const route = element("button",sectors.get(site.entrance).label+" → "+site.label,()=>{
+        room?.send("system:travel",site.id);
+        dialog.close();
+      });
+      route.disabled = !!pilot()?.landing;
+      info.append(label,document.createElement("br"),route,element("p",species.drop+" · "+species.trait));
     }
   }
   function open() {

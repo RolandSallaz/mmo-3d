@@ -332,6 +332,11 @@ function ochre(c, t, low) {
 }
 
 const objects = {
+  hive: (c, t, low) => resonance(c, t, low, "#ffda72", 3, .2),
+  caldera: binary,
+  mirage: (c, t, low) => resonance(c, t, low, "#c998ff", 1, -.7),
+  foundry: asteroidBelt,
+  abyss: blackHole,
   halo: (c, t, low) => resonance(c, t, low, "#b990ff", 2, -.44),
   veil: (c, t, low) => resonance(c, t, low, "#61ffe3", 1, .6),
   crucible: (c, t, low) => resonance(c, t, low, "#ff8046", 3, -.25),

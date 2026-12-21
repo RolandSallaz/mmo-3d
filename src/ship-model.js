@@ -861,7 +861,7 @@ export async function createShipRenderer(spriteSize, {
     if (!sector) return;
     if (sector.heatRadius) warm(station.preload);
     if (sector.kind === "pirate") warm(warmPirateDock);
-    if (sector.fieldId) warm(asteroids.preload);
+    if (sector.fieldId && sector.kind !== "hunt") warm(asteroids.preload);
     if (sector.noctils) warm(noctils.preload);
     for (const site of iceSites.values()) {
       if (site.sector === sector.id) warm(site.kind === FROST_HEART ? frostHeart.preload : cryonite.preload);
@@ -899,11 +899,11 @@ export async function createShipRenderer(spriteSize, {
       }
       reserveHulls(model, count, 1);
     }
-    if (rocks?.size || sector?.fieldId) warm(asteroids.preload);
+    if (rocks?.size || (sector?.fieldId && sector.kind !== "hunt")) warm(asteroids.preload);
     for (const alien of aliens.values()) {
       if (alien.kind === CRYONITE) warm(cryonite.preload);
       else if (alien.kind === FROST_HEART) warm(frostHeart.preload);
-      else warm(noctils.preload);
+      else if (sector?.kind !== "hunt") warm(noctils.preload);
     }
   };
   return draw;

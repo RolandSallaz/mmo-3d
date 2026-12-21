@@ -1,3 +1,4 @@
+import { HABITATS, SPECIES } from "./frontier.js";
 import { travelSystems, WORLD_SIZE } from "./world.js";
 import { ITEMS } from "./inventory.js";
 
@@ -74,6 +75,15 @@ const sites = {
     trophy: "pirate", proof: "Пират гавани", credits: 115, xp: 18, minutes: 3,
   },
 };
+
+for (const { id, species, label } of HABITATS) {
+  const { boss } = SPECIES[species];
+  sites[id] = {
+    name: "Маяк «"+label+"»", type: "relay", angle: 0,
+    story: "Уничтожьте вожака «"+boss+"» и передайте запись боя через маяк.",
+    trophy: species+"Boss", proof: boss, credits: 120, xp: 20, minutes: 3,
+  };
+}
 
 export const OUTPOSTS = new Map(travelSystems(WORLD_SIZE).map(system => {
   const site = sites[system.id];

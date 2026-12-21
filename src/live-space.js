@@ -4,7 +4,7 @@ import { createSpiral, spiralPoints } from "./spiral.js";
 import { createNebula } from "./nebula-gl.js";
 import { hash } from "./space-textures.js";
 
-const zones = { veil: 1, drift: 1, crucible: 2, ochre: 2, nival: 1, "frost-belt": 1, saffron: 2, "copper-belt": 2, "quiet-harbor": 3, "deep-field": 4 };
+const zones = { hive: 0, caldera: 3, mirage: 1, foundry: 2, abyss: 4, veil: 1, drift: 1, crucible: 2, ochre: 2, nival: 1, "frost-belt": 1, saffron: 2, "copper-belt": 2, "quiet-harbor": 3, "deep-field": 4 };
 const accents = ["#ffd89c", "#81fff0", "#ffba62", "#ff6151", "#59ffc1"];
 const colors = accents.map(hex => new Float32Array(hex.slice(1).match(/../g).map(value => parseInt(value, 16) / 255)));
 const wrap = (n, size) => n - Math.floor(n / size) * size;

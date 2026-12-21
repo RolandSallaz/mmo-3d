@@ -6,17 +6,30 @@ export const RARITIES = {
 };
 
 export const SPECIES = {
-  vespid: { name: "Веспид", boss: "Королева роя", color: "#ffda72", sectors: ["belt"],
+  vespid: { name: "Веспид", boss: "Королева роя", color: "#ffda72", sector: "hive",
     drop: "Хитин роя", trait: "Быстро сближаются и выпускают парные заряды" },
-  ignid: { name: "Игнид", boss: "Сердце магмы", color: "#ff8051", sectors: ["copper-belt", "ochre"],
+  ignid: { name: "Игнид", boss: "Сердце магмы", color: "#ff8051", sector: "caldera",
     drop: "Плазма игнида", trait: "Попадания вызывают горение на 3 секунды" },
-  phantom: { name: "Фантом", boss: "Тень Вуали", color: "#c998ff", sectors: ["halo", "veil", "drift"],
+  phantom: { name: "Фантом", boss: "Тень Миража", color: "#c998ff", sector: "mirage",
     drop: "Фазовая ткань", trait: "Уходят из захвата на 2 секунды каждые 10 секунд" },
-  ferrite: { name: "Феррит", boss: "Страж Горнила", color: "#f0a487", sectors: ["crucible", "zenith"],
+  ferrite: { name: "Феррит", boss: "Страж Кузни", color: "#f0a487", sector: "foundry",
     drop: "Ферритовая броня", trait: "Восстанавливают броню после паузы в обстреле" },
-  devourer: { name: "Пожиратель", boss: "Левиафан", color: "#7ef7ac", sectors: ["deep-field"],
+  devourer: { name: "Пожиратель", boss: "Левиафан", color: "#7ef7ac", sector: "abyss",
     drop: "Сингулярное ядро", trait: "Поглощают энергию щита для собственного лечения" },
 };
+
+// Each hunting ground has a single entrance. Coordinates are relative to Lumena.
+export const HABITATS = [
+  ["vespid", "Улей", "zenith", 145000, 50000],
+  ["ignid", "Кальдера", "ochre", 55000, 317000],
+  ["phantom", "Мираж", "drift", -190000, 120000],
+  ["ferrite", "Кузня", "crucible", 62000, 158000],
+  ["devourer", "Бездна", "deep-field", -46000, 147000],
+].map(([species, label, entrance, offsetX, offsetY]) => {
+  const { sector:id, color, boss, drop } = SPECIES[species];
+  return { id, species, label, entrance, offsetX, offsetY, color, kind:"hunt",
+    fieldId:"hunt:"+id, radius:2200, description:boss+" · "+drop };
+});
 
 export const VARIANTS = {};
 export const SALVAGE = {
@@ -54,7 +67,8 @@ export const MODULE_RECIPES = Object.fromEntries(Object.entries(ACTIVE_MODULES)
 export const EVENT_MS = 10 * 60_000;
 export function sectorEvent(ms, fields) {
   const cycle = Math.floor(ms / EVENT_MS);
-  const field = fields[cycle % fields.length];
+  const round = Math.floor(cycle / 3);
+  const field = cycle % 3 === 0 ? HABITATS[round % HABITATS.length] : fields[cycle % fields.length];
   const type = ["hunt","vein","wreck"][cycle % 3];
   const [name,detail] = {
     hunt:["Большая охота","За каждого уничтоженного пришельца выпадает титановый сплав."],
