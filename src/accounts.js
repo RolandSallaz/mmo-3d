@@ -17,24 +17,26 @@ function showPassword(visible) {
   reveal.setAttribute("aria-label", visible ? "Скрыть пароль" : "Показать пароль");
 }
 reveal.onclick = () => showPassword(pass.type === "password");
-const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const liveSpace = document.querySelector("#settings-space");
-let flight;
-function syncFlight() {
-  if (!form.classList.contains("registering") || form.hidden || motion.matches || !liveSpace.checked) {
-    flight?.abort();
-    flight = undefined;
-  } else if (!flight) {
-    flight = new AbortController();
-    const { signal } = flight;
-    import("./registration-flight.js").then(module => {
-      if (!signal.aborted) return module.startFlight(signal);
-    }).catch(error => console.warn("Registration flight unavailable", error));
+export function setupAccountFlight(liveSpace) {
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let flight;
+  function syncFlight() {
+    if (form.classList.contains("choosing") || form.hidden || motion.matches || !liveSpace.checked) {
+      flight?.abort();
+      flight = undefined;
+    } else if (!flight) {
+      flight = new AbortController();
+      const { signal } = flight;
+      import("./registration-flight.js").then(module => {
+        if (!signal.aborted) return module.startFlight(signal);
+      }).catch(error => console.warn("Account flight unavailable", error));
+    }
   }
+  motion.addEventListener("change", syncFlight);
+  liveSpace.addEventListener("change", syncFlight);
+  new MutationObserver(syncFlight).observe(form, { attributes:true, attributeFilter:["hidden", "class"] });
+  syncFlight();
 }
-motion.addEventListener("change", syncFlight);
-liveSpace.addEventListener("change", syncFlight);
-new MutationObserver(syncFlight).observe(form, { attributes:true, attributeFilter:["hidden", "class"] });
 
 let mode;
 function select(next) {

@@ -7,7 +7,7 @@ import { LINK_RANGE, OUTPOSTS, outpostReward } from "../shared/outposts.js";
 import { drawOutpost, setupOutposts } from "./outposts.js";
 import { FACTIONS, sameFaction, rivalFaction } from "../shared/factions.js";
 import { bindNetwork } from "./port-network.js";
-import { joinAccount, showAccount, accountError } from "./accounts.js";
+import { joinAccount, showAccount, accountError, setupAccountFlight } from "./accounts.js";
 import { showReconnect, hideReconnect, reconnectFailed } from "./reconnect.js";
 import { monitorConnection } from "./network-stats.js";
 import { paintResource } from "./resource-sprites.js";
@@ -218,6 +218,7 @@ pirateStationImage.addEventListener("load", () => {
 pirateStationImage.src = pirateStationUrl;
 const liveSpace = createLiveSpace();
 const liveSpaceToggle = document.querySelector("#settings-space");
+setupAccountFlight(liveSpaceToggle);
 let starLayers;
 const illustratedSystems = { nival: nivalBackdrop, saffron: saffronBackdrop };
 const initialGates = jumpGates(WORLD_SIZE);
