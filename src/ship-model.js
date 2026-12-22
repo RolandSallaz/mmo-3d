@@ -16,6 +16,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import courierUrl from "./courier-02.glb?url";
 import modelUrl from "./spaceship.glb?url";
+import scoutUrl from "./scout.glb?url";
 import pirateUrl from "./pirate-ship.glb?url";
 import securityUrl from "./security-ship.glb?url";
 import meteoriteUrl from "./small-meteorite.glb?url";
@@ -406,6 +407,7 @@ export async function createShipRenderer(spriteSize, {
   }
 
   const civilian = loadOnDemand(modelUrl);
+  const scout = loadOnDemand(scoutUrl, undefined, modelUrl);
   const pirate = levels("pirate-ship", pirateUrl);
   const security = levels("security-ship", securityUrl);
   const courier = levels("courier-02", courierUrl);
@@ -483,7 +485,7 @@ export async function createShipRenderer(spriteSize, {
   }
   const warmPirateDock = () => prepareProgram(pirateDock().model);
   let updateAsteroids;
-  if (!includeWorldModels) await Promise.all([civilian.load(), courier.load()]);
+  if (!includeWorldModels) await Promise.all([civilian.load(), courier.load(), scout.load()]);
 
   // Share the scout airframe and its sockets, but cache a separate source per variant.
   const variants = new Map();
@@ -526,7 +528,11 @@ export async function createShipRenderer(spriteSize, {
     if (model === COURIER_HULL) return courier;
   }
 
-  function shipSource(model, level) {
+  function shipSource(model, level, focused = false) {
+    // Keep the lightweight airframe while loading and for distant fleets.
+    if (model === "scout" && (level === 0 || (focused && level === 1))) {
+      return scout.read() ?? civilian.read();
+    }
     if (model === "vega") return vega ??= createVegaModel();
     if (model === "falcon" || model === "atlasFreighter") return variant(model);
     if (model === STARTER_HULL) return capsule;
@@ -662,7 +668,7 @@ export async function createShipRenderer(spriteSize, {
       const level = entry?.sprite.local || entry?.focus ? shipLevel :
         entry?.distant ? (entry.farPirate ? 3 : 2) : remoteLevel;
       const compact = entry?.distant && !entry.focus && !entry.sprite.local;
-      const original = entry && shipSource(entry.sprite.model, level);
+      const original = entry && shipSource(entry.sprite.model, level, entry.sprite.local || entry.focus);
       // Do not bake the temporary, potentially full-resolution fallback
       // while the far LOD is still loading.
       const levels = compact && hullLevels(entry.sprite.model);

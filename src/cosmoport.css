@@ -9,7 +9,7 @@
   overflow: hidden;
   border: 1px solid var(--console-edge);
   border-radius: 13px;
-  background: #11121a;
+  background: #101122;
   box-shadow: 0 20px 80px #000b;
 }
 
@@ -24,7 +24,7 @@
   padding: .75rem clamp(1rem, 3vw, 2rem);
   box-sizing: border-box;
   border: 0;
-  background: transparent;
+  background: linear-gradient(105deg, #282943, #17182a);
 }
 .dock-services .inventory-header-actions { margin-left:auto }
 #inventory.dock-services :is(#port-open, #inventory-party, #display-controls) { display: none; }
@@ -57,7 +57,7 @@
   min-height: 44px;
   padding-inline: .84rem;
   border: 0;
-  background: var(--console-accent);
+  background: var(--console-primary);
   color: #151328;
 }
 
@@ -88,6 +88,7 @@
 .dock-tabs img { flex: none; object-fit: contain; }
 .dock-tabs button:hover { color: var(--console-text); }
 .dock-tabs button[aria-selected="true"] {
+  background:linear-gradient(transparent, #bcb0ff17);
   box-shadow:inset 0 -2px var(--console-accent);
   color:var(--console-accent);
 }

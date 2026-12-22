@@ -18,24 +18,34 @@
           </svg><span>STARRIFT <small>ONLINE</small></span>
         </div>
         <h1>Вход в игру</h1>
+        <ol class="signup-steps" aria-label="Этапы регистрации" hidden>
+          <li><span>01</span> Аккаунт</li>
+          <li><span>02</span> Фракция</li>
+        </ol>
         <div id="credentials">
-        <label for="nickname">Ник</label>
-        <div class="auth-field">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>
+          <label for="nickname">Ник <span class="signup-hint">3–24 символа</span></label>
+          <div class="auth-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>
             <input id="nickname" name="nickname" type="text" autocomplete="username" required maxlength="24">
           </div>
-        <label id="pass-label" for="account-pass">Пароль</label>
-        <div class="auth-field">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>
-            <input id="account-pass" type="password" minlength="10" maxlength="128" required autocomplete="current-password"><button type="button" id="reveal" aria-label="Показать пароль" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
-          </div>
-        <section id="signup" hidden>
-          <label for="confirm-pass">Повторите пароль</label>
+          <label id="pass-label" for="account-pass">Пароль <span class="signup-hint">Минимум 10 символов</span></label>
           <div class="auth-field">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>
-            <input id="confirm-pass" type="password" autocomplete="new-password" maxlength="128" required>
+            <input id="account-pass" type="password" minlength="10" maxlength="128" required autocomplete="current-password">
+            <button type="button" id="reveal" aria-label="Показать пароль" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
           </div>
-        </section>
+          <section id="signup" hidden>
+            <div class="confirm-label">
+              <label for="confirm-pass">Повторите пароль</label>
+              <span id="password-match" role="status"></span>
+            </div>
+            <div class="auth-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.8 5v6c0 5.4 4.7 9.1 8.2 11 3.5-1.9 8.2-5.6 8.2-11V5L12 2Z"/><path d="m8.5 11.8 2.5 2.5 4.7-5"/></svg>
+              <input id="confirm-pass" aria-describedby="password-match" type="password" autocomplete="new-password" maxlength="128" required>
+            </div>
+          </section>
         </div>
         <section id="allegiance" hidden>
           <p>Выберите родную систему. После начала игры сменить фракцию нельзя.</p>
@@ -66,6 +76,7 @@
         <button id="join" type="submit">Войти</button>
         <div class="switch-mode">
           <span id="new-pilot">Нет аккаунта?</span>
+          <span class="signup-hint">Уже есть аккаунт?</span>
           <button type="button" data-mode="register">Регистрация</button>
           <button type="button" data-mode="login" hidden>Вернуться ко входу</button>
         </div>
@@ -73,10 +84,14 @@
       <p id="status" role="status"></p>
       <aside id="game-news" aria-label="Новости игры">
         <header>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="2" fill="currentColor"/>
+            <path d="M8 7.5a6 6 0 0 0 0 9m8-9a6 6 0 0 1 0 9M5 4.8a10 10 0 0 0 0 14.4M19 4.8a10 10 0 0 1 0 14.4"/>
+          </svg>
           <strong>Новости игры</strong>
           <span id="news-count"></span>
-          <button type="button" aria-label="Предыдущая новость" data-step="-1">‹</button>
-          <button type="button" aria-label="Следующая новость" data-step="1">›</button>
+          <button type="button" aria-label="Предыдущая новость" data-step="-1"></button>
+          <button type="button" aria-label="Следующая новость" data-step="1"></button>
         </header>
         <div aria-live="polite">
           <article>
@@ -484,8 +499,10 @@
           <p>Режим «Авто» подстраивает разрешение и детализацию мира для 60 FPS. Интерфейс и подписи остаются чёткими.</p>
         </fieldset>
         <p id="account-info"></p>
-        <button id="logout" type="button" class="console-action">Выйти из игры</button>
-        <form method="dialog" class="settings-footer"><button class="console-action" type="submit">Готово</button></form>
+        <form method="dialog" class="settings-footer">
+          <button id="logout" type="button" class="console-action">Выйти из игры</button>
+          <button class="console-action" type="submit">Готово</button>
+        </form>
       </dialog>
       <canvas id="world" width="640" height="640" aria-label="Космическое поле" hidden></canvas>
       <div id="flight-metrics" hidden>

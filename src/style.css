@@ -1,10 +1,11 @@
 :root {
   color-scheme: dark;
-  --console-edge: #ffffff1c;
+  --console-edge: #c6c0ff2e;
+  --console-primary: linear-gradient(105deg, #dfccff, #afabff 75%, #a1baff);
   --console-accent: #bcb0ff;
-  --console-panel: #161821;
-  --console-control: #222530;
-  --console-hover: #303342;
+  --console-panel: #17182a;
+  --console-control: #23253b;
+  --console-hover: #33364e;
   --console-text: #f1f1f6;
   --console-muted: #a8acbb;
   --console-credit: #ffda99;
@@ -92,7 +93,7 @@ main {
   box-sizing: border-box;
   padding: 0;
   overflow: auto;
-  border: 1px solid #587887;
+  border: 1px solid #c6c0ff47;
   border-radius: 10px;
   background: var(--console-panel);
   color: var(--console-text);
@@ -103,7 +104,7 @@ main {
 #settings header {
   padding: clamp(.65rem, 3dvh, 1rem) 1.2rem;
   border-bottom: 1px solid var(--console-edge);
-  background: linear-gradient(110deg, #213e49, var(--console-control) 85%);
+  background: linear-gradient(110deg, #36345c, var(--console-control) 85%);
 }
 #settings h2 { margin: 0; font-size: 1.25rem; font-weight: 700; }
 
@@ -137,9 +138,9 @@ main {
   align-items: center;
   gap: 0 .6rem;
   padding: .26rem .7rem .1rem;
-  border: 1px solid #2b4650;
+  border: 1px solid var(--console-edge);
   border-radius: 6px;
-  background: #11232c;
+  background: #101225;
   font-size: .88rem;
 }
 
@@ -147,10 +148,10 @@ main {
   min-width: 3.25rem;
   padding: .13rem .4rem;
   box-sizing: border-box;
-  border: 1px solid #395962;
+  border: 1px solid var(--console-edge);
   border-radius: 4px;
-  background: #08191f;
-  color: #a3f0f2;
+  background: var(--console-control);
+  color: #dad2ff;
   font: 650 .78rem var(--console-type);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -158,9 +159,9 @@ main {
 
 .sound-level input {
   --volume: 0%;
-  --volume-track: #2a434e;
-  --volume-fill: #78dce3;
-  --volume-thumb: #d8f8f8;
+  --volume-track: #383b56;
+  --volume-fill: var(--console-accent);
+  --volume-thumb: #eeeaff;
   grid-column: 1 / -1;
   width: 100%;
   height: 29px;
@@ -174,8 +175,8 @@ main {
 .sound-level input::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 10px;
-  background: linear-gradient(90deg, #459aa9, var(--volume-fill) var(--volume), var(--volume-track) var(--volume));
-  box-shadow: 0 0 0 1px #5c85934d;
+  background: linear-gradient(90deg, #9285ed, var(--volume-fill) var(--volume), var(--volume-track) var(--volume));
+  box-shadow: 0 0 0 1px #cccaff1a;
 }
 .sound-level input::-moz-range-track { height: 6px; border-radius: 10px; background: var(--volume-track); }
 .sound-level input::-moz-range-progress { height: 6px; border-radius: 10px; background: var(--volume-fill); }
@@ -186,28 +187,39 @@ main {
   box-sizing: border-box;
   -webkit-appearance: none;
   appearance: none;
-  border: 3px solid #102e3a;
+  border: 3px solid #242243;
   border-radius: 50%;
   background: var(--volume-thumb);
-  box-shadow: 0 0 0 1px #6ccbd3;
+  box-shadow: 0 0 0 1px var(--console-accent);
 }
 .sound-level input::-moz-range-thumb {
   width: 14px;
   height: 14px;
-  border: 3px solid #102e3a;
+  border: 3px solid #242243;
   border-radius: 50%;
   background: var(--volume-thumb);
-  box-shadow: 0 0 0 1px #6ccbd3;
+  box-shadow: 0 0 0 1px var(--console-accent);
+}
+#menu:not([hidden]) ~ #settings :is(#logout, #account-info),
+#account-info:empty { display: none; }
+#account-info {
+  grid-column: 1 / -1;
+  margin: 0 1.2rem .75rem;
+  color: var(--console-muted);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
 }
 .settings-footer {
   display: flex;
+  gap: .5rem;
   justify-content: flex-end;
   margin: 0;
   padding: .65rem 1.2rem;
   border-top: 1px solid var(--console-edge);
 }
-.settings-footer button { min-width: 6.2rem; background: var(--console-accent); color: #0b252c; font-weight: 700; }
-.settings-footer button:hover:not(:disabled) { background: #b5f3f3; }
+#logout { margin-right: auto; color: #ffc3cc; border-color: #ffc3cc55; }
+.settings-footer button[type=submit] { min-width: 6rem; background: var(--console-primary); color: #17112c; font-weight: 700; }
+#settings .settings-footer button[type=submit]:hover { background: #dfd9ff; }
 
 #settings-quality {
   margin-left: auto;
