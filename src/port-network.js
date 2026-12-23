@@ -1,9 +1,14 @@
+import { MARKET_GOODS, orderFee, productionCost } from "../shared/workshop.js";
 import "./port-network.css";
 import { ITEMS } from "../shared/inventory.js";
 import { ORE_VALUES } from "../shared/ore-market.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 
 const open = document.querySelector("#port-open");
+let openBoard;
+export function openPlayerOrders(item) {
+  openBoard?.(item);
+}
 const dialog = document.querySelector("#port-network");
 const body = document.querySelector("#port-body");
 const status = document.querySelector("#port-result");
@@ -29,12 +34,43 @@ function line(text, label, send, muted = false) {
   body.append(row);
 }
 
-function showOrders({ port, orders }, send) {
+function showOrders({ port, orders }, send, selected) {
   body.innerHTML = `<h3>Новый заказ · ${name(port)}</h3>
-    <p>Поставка и расчёт проходят в этом порту. Сеть резервирует руду при продаже или всю сумму при заказе поставки.</p>
-    <form>${goods}${number("Сумма за лот, K","total",100000)}
+    <p>Товар или оплата резервируются в этом порту. Снаряжение и сплавы продаются поштучно. Комиссия продавца 3%, для руды — 0%.</p>
+    <form><label>Товар<select name="item"></select></label>${number("Количество","quantity",80)}
+      ${number("Сумма за лот, K","total",100000)}
       ${action("offer","Продать")}${action("request","Заказать поставку")}</form>
-    <h3>Доска заказов</h3>`;
+    <p id="lot-summary"></p><h3>Доска заказов</h3>`;
+  const form = body.querySelector("form");
+  const item = form.elements.namedItem("item");
+  const { quantity, total } = form.elements;
+  for (const id of MARKET_GOODS) item.add(new Option(ITEMS[id].name, id));
+  if (selected) item.value = selected;
+  function preview() {
+    const price = total.valueAsNumber;
+    const fee = orderFee(item.value, price);
+    const base = productionCost(item.value);
+    const hint = base ? `Базовая оценка за шт. · ${base} кр.  ` : "Цена договорная. ";
+    body.querySelector("#lot-summary").textContent = hint + (price > 0 && quantity.valueAsNumber > 0
+      ? `За шт. · ${(price / quantity.valueAsNumber).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} кр.   Продавцу · ${price - fee} кр.` : "");
+  }
+  let customTotal = false;
+  function select() {
+    customTotal = false;
+    quantity.readOnly = !resources.includes(item.value);
+    quantity.value = 1;
+    total.value = productionCost(item.value) ?? "";
+    preview();
+  }
+  item.onchange = select;
+  total.oninput = () => { customTotal = true; preview(); };
+  quantity.oninput = () => {
+    if (!customTotal && quantity.validity.valid) total.value = productionCost(item.value) * quantity.valueAsNumber;
+    preview();
+  };
+  select();
+  orders.sort((a,b) => Number(b.mine) - Number(a.mine) || Number(b.port === port) - Number(a.port === port) ||
+    Number(b.item === item.value) - Number(a.item === item.value));
   if (!orders.length) line("Открытых заказов пока нет.");
   for (const lot of orders) {
     const label = lot.mine ? (lot.filled ? "Забрать" : "Отменить") : lot.requested ? "Поставить" : "Купить";
@@ -76,7 +112,7 @@ function showCorp({ corp, sites, port }, send) {
 }
 
 export function bindNetwork(room) {
-  let page = "orders", state, pending = false;
+  let page = "orders", state, selected, pending = false;
   function send(message) {
     if (pending || !room.connection.isOpen) return;
     pending = true;
@@ -88,13 +124,16 @@ export function bindNetwork(room) {
     for (const button of dialog.querySelectorAll("[data-page]")) {
       button.setAttribute("aria-pressed", String(button.dataset.page === page));
     }
-    if (state) (page === "corp" ? showCorp : showOrders)(state, send);
+    if (state) (page === "corp" ? showCorp : showOrders)(state, send, selected);
   }
   function finish(message) {
     status.textContent = message;
     pending = body.inert = false;
   }
-  open.onclick = () => {
+  open.onclick = () => openBoard();
+  openBoard = item => {
+    selected = item;
+    page = "orders";
     body.replaceChildren();
     state = null;
     dialog.showModal();
@@ -110,6 +149,7 @@ export function bindNetwork(room) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.target));
     for (const key of ["quantity","total","id"]) if (key in data) data[key] = Number(data[key]);
+    if (page === "orders") selected = data.item;
     send({ ...data, action: event.submitter.value });
   };
   room.onMessage("port:state", next => {

@@ -1,3 +1,4 @@
+import { oreCapacity, oreVolume, oreSpace, ORE_VALUES } from "../shared/ore-market.js";
 import { RARITIES } from "../shared/frontier.js";
 import { engineModel, MISSILE_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import { getShipSpeed } from "../shared/flight.js";
@@ -8,7 +9,7 @@ import courierProfileUrl from "./courier-profile.webp";
 import { resourceIcon } from "./resource-sprites.js";
 import {
   ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, BUILDABLE_HULLS, hullHp,
-  canStoreItem, canWithdrawTo, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
+  canStoreItem, canWithdrawTo, storageAt, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
 const formatSeconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -192,18 +193,20 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       if (!render || version !== previewVersion || !dialog.open || hangarPanel.hidden) return;
       const sprite = { heading: 0, model: shipModel };
       for (const { id, field } of WEAPON_MOUNTS) sprite[field] = equipment[id];
+      const resolution = dialog.classList.contains("dock-services") && preview.parentElement.clientWidth > 260 ? 3 : 1.5;
+      preview.width = preview.height = 240 * resolution;
       const canvas = preview.getContext("2d");
       const entries = [{ x: 120, y: 120, sprite }];
       function draw(time) {
         previewFrame = 0;
         if (!dialog.open || version !== previewVersion || hangarPanel.hidden) return;
-        sprite.heading = reducedMotion.matches ? 0 : ((time - previewStartedAt) / 10_000 % 1) * 2 * Math.PI;
-        const source = render(entries, 240, 240, 1.5);
+        sprite.heading = -.78 + (reducedMotion.matches ? 0 : ((time - previewStartedAt) / 20_000 % 1) * 2 * Math.PI);
+        const source = render(entries, 240, 240, resolution);
         preview.hidden = !source;
         previewImage.hidden = Boolean(source);
         if (source) {
-          canvas.clearRect(0, 0, 240, 240);
-          canvas.drawImage(source, 0, 0, 240, 240);
+          canvas.clearRect(0, 0, preview.width, preview.height);
+          canvas.drawImage(source, 0, 0, preview.width, preview.height);
         }
         if (!reducedMotion.matches) previewFrame = requestAnimationFrame(draw);
       }
@@ -233,7 +236,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     unload.hidden = storage.hidden;
     if (storage.hidden) return;
     setPosition(storage, "storage");
-    const contents = Object.entries(inventory?.stationStorage ?? {});
+    const contents = Object.entries(storageAt(inventory, dockDestination));
     unload.disabled = pending || !inventory || !(
       inventory.cargo.some(Boolean) || inventory.storedCargo?.length || Object.values(inventory.equipment).some(Boolean)
     );
@@ -247,7 +250,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       button.type = "button";
       button.title = `${ITEMS[item].name} ×${amount} · Забрать в трюм`;
       button.setAttribute("aria-label", button.title);
-      button.disabled = pending || (!inventory.cargo.includes(null) &&
+      button.disabled = pending || (Object.hasOwn(ORE_VALUES, item) && !oreSpace(inventory)) || (!inventory.cargo.includes(null) &&
         !(isStackableCargo(item) && inventory.cargo.includes(item)));
       button.append(itemIcon(item));
       if (amount > 1) {
@@ -307,6 +310,7 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       caption.textContent = shipName(model);
       button.append(icon, caption);
       button.disabled = active || pending;
+      if (!active && oreVolume(inventory)) button.title = "При смене корабля руда останется на складе этого порта";
       if (active) {
         button.setAttribute("aria-current", "true");
         const label = document.createElement("small");
@@ -503,13 +507,13 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       return cell;
     }));
     const stored = inventory.storedCargo?.length ?? 0;
-    count.textContent = `${inventory.cargo.filter(Boolean).length} / ${inventory.cargo.length}` +
+    count.textContent = `${inventory.cargo.filter(Boolean).length} / ${inventory.cargo.length} · Руда ${oreVolume(inventory)} / ${oreCapacity(inventory.shipModel)} м³` +
       (stored ? ` · В резерве: ${stored}` : "");
     showSelection();
   }
 
   function canDrop(source, destination) {
-    if (source?.storageItem) return Boolean(dockDestination) && canWithdrawTo(inventory, source.storageItem, destination);
+    if (source?.storageItem) return Boolean(dockDestination) && canWithdrawTo(inventory, source.storageItem, destination, dockDestination);
     if (destination === "storage") return Boolean(dockDestination) && canStoreItem(inventory, source);
     return canMoveInventoryItem(inventory, source, destination);
   }

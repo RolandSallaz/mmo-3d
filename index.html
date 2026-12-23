@@ -208,13 +208,13 @@
       <dialog id="inventory" aria-labelledby="inventory-title">
         <header class="inventory-header">
           <div>
+            <svg class="port-insignia" viewBox="0 0 60 56" fill="currentColor" aria-hidden="true"><path d="M30 1 48 43 30 33 12 43zm0 14-7 17 7-4 7 4z" fill-rule="evenodd"/><path d="m0 18 15 5-2 5-9-4zm6 11 6 2-2 5zm54-11-15 5 2 5 9-4zm-6 11-6 2 2 5zM30 38l6 4-6 13-6-13z"/></svg>
             <p id="dock-system" hidden></p>
             <h2 id="inventory-title">Корабль</h2>
           </div>
           <div class="inventory-header-actions">
             <button type="button" id="frontier-dock">Рубеж</button>
             <span id="inventory-credits" class="credit-balance" role="group" aria-label="Кредиты" title="Кредиты">—</span>
-            <button id="port-open" class="console-action" type="button" aria-haspopup="dialog" title="Заказы пилотов и корпорации">Сеть</button>
             <button id="inventory-party" class="console-action" type="button" hidden>Группа</button>
             <form id="inventory-close" method="dialog"><button type="submit" autofocus>Закрыть</button></form>
             <button id="dock-launch" type="button" hidden><span id="dock-launch-label">Взлететь</span><span class="dock-launch-arrow" aria-hidden="true"></span></button>
@@ -228,72 +228,111 @@
         </div>
         <section id="planet-market" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-trade" hidden>
           <div class="planet-trade-actions" aria-label="Раздел торговли">
-            <button id="planet-ore" type="button" aria-pressed="true">Биржа руды</button>
-            <button id="planet-buy" type="button" aria-pressed="false">Каталог</button>
-            <button id="planet-sell" type="button" aria-pressed="false">Трюм</button>
-            <button id="planet-workshop" type="button" aria-pressed="false" aria-controls="workshop">Мастерская</button>
+            <button id="planet-ore" type="button" aria-pressed="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16v-5m7 5V4m7 12V8M3 8l8-6 9 3"/></svg>Биржа руды</button>
+            <button id="planet-buy" type="button" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 9h18M9 9v11m4-7h4m-4 3h3"/></svg>Каталог</button>
+            <button id="planet-sell" type="button" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 4l9 5"/></svg>Трюм</button>
+            <button id="port-open" class="console-action" type="button" aria-haspopup="dialog" title="Заказы пилотов и корпорации">Рынок игроков ↗</button>
+            <button id="planet-workshop" type="button" aria-pressed="false" aria-controls="workshop"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4a6 6 0 0 0-6 8l-6 6 4 4 6-6a6 6 0 0 0 8-7l-4 4-4-4 4-5z"/></svg>Мастерская</button>
           </div>
           <div id="ore-market" class="market-content">
             <p id="ore-market-empty">В этом порту нет биржи руды.</p>
             <div id="ore-exchange" hidden>
-              <div class="ore-table-wrap">
+              <section class="ore-table-wrap">
+                <header>
+                  <h3 id="ore-port-name">Рынок руды</h3>
+                  <button type="button" id="compare-ports">Цены в других портах <span aria-hidden="true">↗</span></button>
+                </header>
                 <table class="ore-table" aria-label="Котировки руды в этом порту">
-                  <thead><tr><th scope="col">Руда</th><th scope="col">Склад</th><th scope="col" title="Кредиты за единицу">Покупка</th><th scope="col">В трюме</th><th scope="col" title="Кредиты за единицу">Продажа</th></tr></thead>
+                  <thead><tr><th>Ресурс</th><th>В порту</th><th>В трюме</th><th>Купить</th><th>Продать</th></tr></thead>
                   <tbody id="ore-market-quotes"></tbody>
                 </table>
-              </div>
-              <section class="ore-order" aria-labelledby="ore-order-title">
-                <div class="ore-quote-heading" id="ore-order-title"></div>
-                <div class="ore-order-sides" aria-label="Тип сделки">
-                  <button id="ore-order-buy" class="console-action" type="button" aria-pressed="true">Покупка</button>
-                  <button id="ore-order-sell" class="console-action" type="button" aria-pressed="false">Продажа</button>
-                </div>
-                <label for="ore-quantity">Количество</label>
-                <div class="ore-quantity-controls">
-                  <input id="ore-quantity-slider" type="range" min="0" max="0" value="0" aria-label="Количество руды">
-                  <input id="ore-quantity" type="number" min="0" max="0" value="0" inputmode="numeric">
-                  <button id="ore-quantity-max" class="console-action" type="button">Макс.</button>
-                </div>
-                <div class="ore-order-summary">
-                  <p id="ore-order-hint"></p>
-                  <button id="ore-order-confirm" class="console-action" type="button" disabled>Купить</button>
-                </div>
-                <p id="ore-trade-status" role="status"></p>
+                <footer>
+                  <span id="market-space"></span>
+                  <button type="button" id="sell-all">Продать всю руду</button>
+                </footer>
               </section>
-              <section class="ore-comparison" aria-labelledby="ore-comparison-title">
-                <h4 id="ore-comparison-title">Котировки в других портах</h4>
-                <p id="ore-route-hint"></p>
-                <table class="ore-table">
-                  <thead><tr><th scope="col">Порт</th><th scope="col">Купить, кр.</th><th scope="col">Продать, кр.</th></tr></thead>
-                  <tbody id="ore-comparison-quotes"></tbody>
-                </table>
+              <section class="ore-order" aria-labelledby="ore-order-title">
+                <header>
+                  <h3 id="ore-order-title">Ваша сделка</h3>
+                  <button type="button" id="clear-order" hidden>Очистить</button>
+                </header>
+                <div id="ore-lines"></div>
+                <div id="last-exchange" hidden></div>
+                <div id="empty-order">
+                  <svg viewBox="0 0 180 106" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+                    <path opacity=".26" d="m5 62 85 41 85-41M5 47l85 41 85-41M23 38l85 41M157 38 72 79M5 76l85-41 85 41M20 84l70-34 70 34"/>
+                    <path fill="#192b39" d="m52 28 38-19 38 19v43L90 90 52 71z"/>
+                    <path fill="#263d4e" d="m52 28 38-19 38 19-38 19z"/>
+                    <path fill="#10212e" d="M90 47l38-19v43L90 90z"/>
+                    <path d="m63 23 38 19v42m16-8V34L79 15M63 76V34l38-19m16 8L79 42v42"/>
+                    <path stroke="#ffc979" stroke-width="3" d="m68 48 6 3"/>
+                    <path stroke-width="1.6" d="m20 37 18 9-8 3m8-3-3-8m125-1-18 9 8 3m-8-3 3-8"/>
+                  </svg>
+                  <strong>Выберите руду</strong>
+                  <p>Нажмите на цену, чтобы добавить руду. Можно купить и продать разные ресурсы за один раз.</p>
+                </div>
+                <div class="ore-settlement">
+                  <p id="ore-trade-status" role="status"></p>
+                  <p id="ore-order-hint" role="alert"></p>
+                  <dl class="ore-preview">
+                    <div><dt id="ore-net-label">Итого</dt><dd id="ore-net"></dd></div>
+                    <div><dt>Баланс после сделки</dt><dd id="ore-balance"></dd></div>
+                  </dl>
+                  <button id="ore-order-confirm" type="button" disabled>Подтвердить обмен</button>
+                </div>
               </section>
             </div>
+            <dialog id="price-book" aria-labelledby="price-book-title">
+              <header>
+                <h3 id="price-book-title">Цены в других портах</h3>
+                <form method="dialog"><button aria-label="Закрыть сравнение">×</button></form>
+              </header>
+              <select id="price-item" aria-label="Сравнить цены на руду"></select>
+              <table class="ore-table">
+                <thead><tr><th>Порт</th><th>Купить, кр.</th><th>Продать, кр.</th></tr></thead>
+                <tbody id="ore-comparison-quotes"></tbody>
+              </table>
+            </dialog>
           </div>
           <section id="workshop" class="market-content" aria-labelledby="planet-workshop" hidden>
             <p id="workshop-status" role="status"></p>
-            <h3>Верфь</h3>
-            <p id="ship-path"></p>
-            <ul id="vega-recipe" aria-label="Общий корпус"></ul>
-            <h3>Специализация</h3>
-            <p id="branch-status"></p>
-            <ul id="ship-branches" aria-label="Выбор специализации"></ul>
-            <h3 id="pilot-progress">Подготовка пилота</h3>
-            <p>За первую доставку +10 опыта, за контракт +20, за производство +5, за сбор руды +2, за продажу единицы руды +1. Каждый уровень даёт одно очко навыка.</p>
-            <p id="pilot-standing"></p>
-            <ul id="pilot-skills" aria-label="Навыки пилота"></ul>
-            <h3>Производство</h3>
-            <p>Материалы берутся из трюма. Числа рядом с ними показывают запас и расход на одно изделие.</p>
-            <ul id="workshop-recipes" aria-label="Чертежи"></ul>
-            <h3>Страхование руды</h3>
-            <p id="ore-policy"></p>
-            <button id="insure-ore" class="console-action" type="button" disabled>Застраховать</button>
+            <div class="workshop-nav" role="group" aria-label="Раздел мастерской">
+              <button type="button" aria-pressed="true" aria-controls="yard">Верфь</button>
+              <button type="button" aria-pressed="false" aria-controls="manufacturing">Производство</button>
+              <button type="button" aria-pressed="false" aria-controls="training">Навыки пилота</button>
+              <button type="button" aria-pressed="false" aria-controls="insurance">Страхование</button>
+            </div>
+            <section id="yard">
+              <h3>Верфь</h3>
+              <p id="ship-path"></p>
+              <ul id="vega-recipe" aria-label="Общий корпус"></ul>
+              <h3>Специализация</h3>
+              <p id="branch-status"></p>
+              <ul id="ship-branches" aria-label="Выбор специализации"></ul>
+            </section>
+            <section id="training" hidden>
+              <h3 id="pilot-progress">Подготовка пилота</h3>
+              <p>За первую доставку +10 опыта, за контракт +20, за производство +5, за сбор руды +2, за продажу единицы руды +1. Каждый уровень даёт одно очко навыка.</p>
+              <p id="pilot-standing"></p>
+              <ul id="pilot-skills" aria-label="Навыки пилота"></ul>
+            </section>
+            <section id="manufacturing" hidden>
+              <h3>Производство</h3>
+              <p>Материалы берутся из трюма. Числа рядом с ними показывают запас и расход на одно изделие.</p>
+              <ul id="workshop-recipes" aria-label="Чертежи"></ul>
+            </section>
+            <section id="insurance" hidden>
+              <h3>Страхование руды</h3>
+              <p id="ore-policy"></p>
+              <button id="insure-ore" class="console-action" type="button" disabled>Застраховать</button>
+            </section>
           </section>
           <div id="market-goods" class="market-content" hidden>
             <div id="market-catalog-controls" hidden>
               <div class="market-catalog-search">
                 <input id="market-search" type="search" aria-label="Поиск по каталогу" placeholder="Название или модель" autocomplete="off" spellcheck="false">
-                <label class="market-in-stock"><input id="market-in-stock" type="checkbox"> Только в продаже</label>
+                <label class="market-in-stock"><input id="market-in-stock" type="checkbox"> Есть у NPC</label>
+                <span id="market-count"></span>
               </div>
               <div id="market-categories" class="market-categories" role="group" aria-label="Тип предметов">
                 <button type="button" data-market-category="all" aria-pressed="true">Всё</button>
@@ -428,6 +467,7 @@
             <div id="cargo-grid" class="cargo-grid"></div>
             <section id="station-storage" aria-labelledby="station-storage-title" hidden>
               <h3 id="station-storage-title">Личное хранилище</h3>
+              <p class="ore-storage-note">Руда хранится в этом порту. При смене корабля она выгружается сюда.</p>
               <p id="storage-empty">Перетащите сюда предмет из трюма или с корабля.</p>
               <div id="storage-items" class="cargo-grid" role="group" aria-label="Ячейки хранилища"></div>
             </section>

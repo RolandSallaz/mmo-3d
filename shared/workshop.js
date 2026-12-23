@@ -4,12 +4,24 @@ import { ORE_VALUES } from "./ore-market.js";
 
 export const RECIPES = {
   ...MODULE_RECIPES,
+  starterLaser: { cost: 10, needs: { ironOre: 2, copperOre: 1 } },
+  pulse: { cost: 75, needs: { alloy: 1, copperOre: 3, cobaltOre: 2 } },
+  ion: { cost: 240, needs: { alloy: 1, cobaltOre: 4, iridiumOre: 5 } },
+  missile3: { cost: 130, needs: { alloy: 1, copperOre: 6, cobaltOre: 3, iridiumOre: 2 } },
+  missile4: { cost: 240, needs: { missile3: 1, cobaltOre: 4, iridiumOre: 3 } },
+  missile: { cost: 380, needs: { missile4: 1, cobaltOre: 5, iridiumOre: 5 } },
+  engine20: { cost: 10, needs: { ironOre: 1, copperOre: 1 } },
+  engine40: { cost: 35, needs: { engine30: 1, copperOre: 2 } },
+  engine50: { cost: 45, needs: { engine40: 1, cobaltOre: 2 } },
+  engine70: { cost: 95, needs: { engine60: 1, cobaltOre: 3, iridiumOre: 1 } },
+  engine80: { cost: 120, needs: { engine70: 1, cobaltOre: 4, iridiumOre: 2 } },
+  engine: { cost: 150, needs: { engine80: 1, cobaltOre: 4, iridiumOre: 3 } },
   alloy: { cost: 5, needs: { ironOre: 2, cobaltOre: 1 } },
   engine30: { cost: 15, needs: { ironOre: 2, copperOre: 2 } },
   shield: { cost: 35, needs: { copperOre: 3, cobaltOre: 2, iridiumOre: 1 } },
   repairDroid: { cost: 20, needs: { ironOre: 3, copperOre: 2, cobaltOre: 2 } },
   engine60: { cost: 60, needs: { alloy: 1, copperOre: 4, iridiumOre: 3 } },
-  engine100: { cost: 180, needs: { alloy: 1, cobaltOre: 8, iridiumOre: 8 } },
+  engine100: { cost: 180, needs: { engine: 1, cobaltOre: 5, iridiumOre: 4 } },
   prism: { cost: 130, needs: { shield: 1, cobaltOre: 5, iridiumOre: 6 } },
   separator: { cost: 85, needs: { alloy: 1, ironOre: 6, copperOre: 4 } },
   capacitor: { cost: 110, needs: { alloy: 1, cobaltOre: 5, iridiumOre: 4 } },
@@ -91,6 +103,7 @@ export function recipeQuote(inventory, item) {
   const hull = Object.hasOwn(BUILDABLE_HULLS, item);
   let reason = inventory && hull ? hullRequirement(inventory, item) : undefined;
   if (!inventory) reason = "Загружаем трюм…";
+  else if (catalogLevelRequirement(inventory, item)) reason = catalogLevelRequirement(inventory, item);
   else if (item === "prism" && (inventory.samples ?? 0) < 3) reason = "Изучите 3 образца аномалий";
   else if (reason) return { total, ingredients, reason };
   else if (ingredients.some(({ owned, needed }) => owned < needed)) reason = "Не хватает материалов";
@@ -99,4 +112,25 @@ export function recipeQuote(inventory, item) {
     reason = "Освободите ячейку в трюме";
   }
   return { total, ingredients, reason };
+}
+
+// Reference value only. Pilots choose their own prices, NPC purchases use catalogPrice.
+export const MARKET_GOODS = [...Object.keys(ORE_VALUES),
+  ...Object.keys(RECIPES).filter(id => Object.hasOwn(ITEMS, id))];
+
+export function productionCost(item, inventory) {
+  if (Object.hasOwn(ORE_VALUES, item)) return ORE_VALUES[item];
+  if (!Object.hasOwn(RECIPES, item)) return;
+  const recipe = RECIPES[item];
+  let cost = Math.ceil(recipe.cost * (100 - 10 * (inventory?.skills?.engineer ?? 0)) / 100);
+  for (const [ingredient, count] of Object.entries(recipe.needs)) {
+    const price = productionCost(ingredient, inventory);
+    if (price === undefined) return; // Rare trophies have no guaranteed NPC price.
+    cost += price * count;
+  }
+  return cost;
+}
+
+export function orderFee(item, total) {
+  return Object.hasOwn(ORE_VALUES, item) ? 0 : Math.floor(total * .03);
 }

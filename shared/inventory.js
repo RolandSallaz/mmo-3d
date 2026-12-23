@@ -1,3 +1,4 @@
+import { oreSpace, ORE_VALUES } from "./ore-market.js";
 import { FRONTIER_ITEMS } from "./frontier.js";
 import { ENGINE_MODELS, LASER_MODELS, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MOUNTS } from "./equipment.js";
 import { CONTRACT_CARGO } from "./delivery-contracts.js";
@@ -29,7 +30,7 @@ export const COURIER_HULL = "courier";
 export const COURIER_CARGO_SIZE = 8;
 export const QUEST_NOCTIL_COUNT = 2;
 export const REPAIR_DROID = "repairDroid";
-export const REPAIR_DROID_PRICE = 150;
+export const REPAIR_DROID_PRICE = 340;
 
 export function repairDroidDeployed({ repairDroid, online, hp, landing }) {
   return repairDroid && online && hp > 0 &&
@@ -54,10 +55,11 @@ export const SHIP_SLOTS = [
 export const ITEMS = {
   ...FRONTIER_ITEMS,
   ...Object.fromEntries(Object.entries(ENGINE_MODELS).map(([id, model]) => [id, {
-    ...model, slot: "engine", description: `+${model.speedBonus} ед/с к максимальной скорости корабля.`,
+    ...model, slot: "engine", price: ({ engine20: 80, engine30: 130, engine40: 240 })[id],
+    description: `+${model.speedBonus} ед/с к скорости. Поворот с основным двигателем — ${model.turnSpeed} рад/с.`,
   }])),
-  prism: { ...SHIELD_MODELS.prism, slot: "shield", description: "Редкий щит из иридия. Ёмкость 90 ед. Изучается по образцам из аномалий." },
-  shield: { ...SHIELD_MODELS.shield, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
+  prism: { ...SHIELD_MODELS.prism, slot: "shield", description: "Редкий щит из иридия. Ёмкость 105 ед. Изучается по образцам из аномалий." },
+  shield: { ...SHIELD_MODELS.shield, price: 600, slot: "shield", description: "Генератор сферического энергетического поля вокруг корпуса." },
   separator: { name: "Сепаратор руды", slot: "module", icon: "scanner", description: "+20% к сбору руды в космосе. Бонус накапливается и складывается с навыком шахтёра." },
   capacitor: { name: "Буфер поля", slot: "module", icon: "shield", description: "+30 к максимальной ёмкости установленного щита. Без щита не действует." },
   scanner: { name: "Сканер сектора", slot: "module", description: "Бортовой модуль для исследования пространства." },
@@ -79,8 +81,8 @@ export const ITEMS = {
     name: "Опломбированный контейнер", icon: "lumena-freight", questItem: true,
     description: "Груз по межсистемному контракту. Передаётся получателю через доску заданий.",
   },
-  pulse: { ...LASER_MODELS.pulse, slot: "weapon", description: "Импульсная лазерная пушка." },
-  starterLaser: { ...LASER_MODELS.starterLaser, slot: "weapon", description: "Лёгкий лазер для стартовой капсулы." },
+  pulse: { ...LASER_MODELS.pulse, price: 520, slot: "weapon", description: "Импульсная лазерная пушка." },
+  starterLaser: { ...LASER_MODELS.starterLaser, price: 90, slot: "weapon", description: "Лёгкий лазер для стартовой капсулы." },
   ion: { ...LASER_MODELS.ion, slot: "weapon", description: "Фиолетовый дальнобойный лазер." },
   ...Object.fromEntries(Object.entries(MISSILE_MODELS).map(([id, model]) => [id, {
     ...model, slot: "weapon", description: `Ракет в залпе: ${model.salvo}. После запуска наводятся на выбранный корабль.`,
@@ -132,8 +134,18 @@ export function canStoreItem(inventory, source) {
   return Boolean(item) && item !== CONTRACT_CARGO;
 }
 
-export function canWithdrawTo(inventory, item, slot) {
-  if (!Number.isInteger(slot) || !Object.hasOwn(ITEMS, item) || !inventory.stationStorage?.[item]) return false;
+// Previously stored ore remains claimable from the old shared warehouse.
+export function storageAt(inventory, port) {
+  const contents = { ...inventory?.stationStorage };
+  for (const [id, amount] of Object.entries(inventory?.oreStores?.[port] ?? {})) {
+    contents[id] = (contents[id] ?? 0) + amount;
+  }
+  return contents;
+}
+
+export function canWithdrawTo(inventory, item, slot, port) {
+  if (!Number.isInteger(slot) || !Object.hasOwn(ITEMS, item) || !storageAt(inventory, port)[item]) return false;
+  if (Object.hasOwn(ORE_VALUES, item) && !oreSpace(inventory)) return false;
   const target = inventory.cargo[slot];
   return target === null || (target === item && isStackableCargo(item));
 }

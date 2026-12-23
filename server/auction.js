@@ -1,3 +1,4 @@
+import { catalogLevelRequirement } from "../shared/workshop.js";
 import { ITEMS } from "../shared/inventory.js";
 import { upgradeInventory } from "./inventory.js";
 
@@ -58,6 +59,8 @@ export async function tradeLot(pool, actor, order) {
       await db.query(`INSERT INTO pilot_auction(seller,item,amount,price,ends_at)
         VALUES($1,$2,$3,$4,now()+interval '30 minutes')`,[actor,item,amount,price]);
     } else if (action === "bid") {
+      const restriction = catalogLevelRequirement(self.inventory, lot.item);
+      if (restriction) fail(restriction);
       if (self.inventory.credits < price) fail("Недостаточно кредитов.");
       self.inventory.credits -= price;
       if (lot.bidder) accounts.get(lot.bidder).inventory.credits += lot.price;

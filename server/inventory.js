@@ -1,9 +1,10 @@
+import { ORE_VALUES, oreSpace } from "../shared/ore-market.js";
 import { catalogLevelRequirement, catalogPrice, oreCompensation } from "../shared/workshop.js";
 import { awardExperience } from "./workshop.js";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
   QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
-  ITEMS, REPAIR_DROID, isStackableCargo, canStoreItem, canWithdrawTo, canMoveInventoryItem, defaultInventoryDestination,
+  ITEMS, REPAIR_DROID, storageAt, isStackableCargo, canStoreItem, canWithdrawTo, canMoveInventoryItem, defaultInventoryDestination,
   hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 import { CONTRACT_CARGO, FIRST_DELIVERY, deliveryFine } from "../shared/delivery-contracts.js";
@@ -128,12 +129,18 @@ export function loseShipCargo(inventory, shipId) {
   return true;
 }
 
-export function switchInventoryShip(inventory, shipId) {
+export function switchInventoryShip(inventory, shipId, port) {
   if (shipId === inventory.activeShipId) return false;
   const next = inventory.ownedShips.find(({ id }) => id === shipId);
   const current = inventory.ownedShips.find(({ id }) => id === inventory.activeShipId);
   if (!current || !next?.cargo || !next.equipment) return false;
 
+  // A parked hull cannot carry bulk goods to the next port remotely.
+  if (port) {
+    for (const [slot, item] of inventory.cargo.entries()) {
+      if (Object.hasOwn(ORE_VALUES, item)) depositAtStation(inventory, slot, port);
+    }
+  }
   current.cargo = inventory.cargo;
   current.equipment = inventory.equipment;
   current.cargoExtras = inventory.cargoExtras;
@@ -250,11 +257,12 @@ export function buyEquipment(inventory, { item, side, quantity, total }) {
   inventory.credits -= price;
 }
 
-export function tradeOre(inventory, { item, side, quantity }, total, grantExperience = true) {
+export function tradeOre(inventory, { item, side, quantity }, total) {
   const { cargo } = inventory;
   const slots = cargo.flatMap((entry, slot) => entry === item ? [slot] : []);
   const extras = inventory.cargoExtras?.[item] ?? 0;
   if (side === "buy") {
+    if (quantity > oreSpace(inventory)) return "Превышена вместимость рудного отсека.";
     if (inventory.credits < total) return "Недостаточно кредитов.";
     if (!slots.length) {
       const empty = cargo.indexOf(null);
@@ -275,18 +283,37 @@ export function tradeOre(inventory, { item, side, quantity }, total, grantExperi
     }
     for (const slot of slots.slice(0, Math.max(0, quantity - extras))) cargo[slot] = null;
     inventory.credits += total;
-    if (grantExperience) awardExperience(inventory, quantity);
   }
 }
 
-export function unloadToStation(inventory) {
+// Sell first so the same exchange can reuse both credits and cargo slots.
+// updateInventory also returns a snapshot on rejection, so never mutate it on partial success.
+export function exchangeOre(inventory, lines) {
+  const draft = structuredClone(inventory);
+  for (const side of ["sell", "buy"]) {
+    for (const line of lines) {
+      if (line.side !== side) continue;
+      const error = tradeOre(draft, line, line.total);
+      if (error) return error;
+    }
+  }
+  Object.assign(inventory, draft);
+}
+
+export function storeAtPort(inventory, port, item, quantity) {
+  const storage = port && Object.hasOwn(ORE_VALUES, item)
+    ? ((inventory.oreStores ??= {})[port] ??= {})
+    : (inventory.stationStorage ??= {});
+  storage[item] = (storage[item] ?? 0) + quantity;
+}
+
+export function unloadToStation(inventory, port) {
   const items = [...inventory.cargo, ...(inventory.storedCargo ?? []), ...Object.values(inventory.equipment)]
     .filter((item) => item && item !== CONTRACT_CARGO);
   if (!items.length) return false;
-  const storage = inventory.stationStorage ??= {};
-  for (const item of items) storage[item] = (storage[item] ?? 0) + 1;
+  for (const item of items) storeAtPort(inventory, port, item, 1);
   for (const [item, count] of Object.entries(inventory.cargoExtras ?? {})) {
-    if (items.includes(item)) storage[item] += count;
+    if (items.includes(item)) storeAtPort(inventory, port, item, count);
   }
   inventory.cargo = inventory.cargo.map((item) => item === CONTRACT_CARGO ? item : null);
   if (inventory.storedCargo?.includes(CONTRACT_CARGO)) {
@@ -297,37 +324,46 @@ export function unloadToStation(inventory) {
   return true;
 }
 
-export function depositAtStation(inventory, source) {
+export function depositAtStation(inventory, source, port) {
   if (!canStoreItem(inventory, source)) return false;
   const item = inventoryItemAt(inventory, source);
   const fromCargo = Number.isInteger(source);
   const stack = fromCargo && inventory.cargo.indexOf(item) === source;
   const amount = 1 + (stack ? inventory.cargoExtras?.[item] ?? 0 : 0);
-  const storage = inventory.stationStorage ??= {};
-  storage[item] = (storage[item] ?? 0) + amount;
+  storeAtPort(inventory, port, item, amount);
   if (stack && inventory.cargoExtras) delete inventory.cargoExtras[item];
   const slots = fromCargo ? inventory.cargo : inventory.equipment;
   slots[source] = null;
   return true;
 }
 
-export function withdrawFromStation(inventory, item, destination) {
-  if (!Object.hasOwn(ITEMS, item) || !inventory.stationStorage?.[item]) return false;
+export function withdrawFromStation(inventory, item, destination, port) {
+  const stock = storageAt(inventory, port)[item];
+  if (!Object.hasOwn(ITEMS, item) || !stock) return false;
   const stackable = isStackableCargo(item);
   const existing = stackable ? inventory.cargo.indexOf(item) : -1;
   const slot = destination === undefined ? (existing >= 0 ? existing : inventory.cargo.indexOf(null)) : destination;
-  if (!canWithdrawTo(inventory, item, slot)) return false;
+  if (!canWithdrawTo(inventory, item, slot, port)) return false;
+  const amount = Object.hasOwn(ORE_VALUES, item)
+    ? Math.min(oreSpace(inventory), stock)
+    : stackable ? stock : 1;
+  if (!amount) return false;
   // Stacks share a single extras counter. Move the existing stack to the chosen empty cell.
   if (existing >= 0 && inventory.cargo[slot] === null) inventory.cargo[existing] = null;
-  const amount = stackable ? inventory.stationStorage[item] : 1;
   inventory.cargo[slot] = item;
   const extras = amount - (existing >= 0 ? 0 : 1);
   if (extras) {
     inventory.cargoExtras ??= {};
     inventory.cargoExtras[item] = (inventory.cargoExtras[item] ?? 0) + extras;
   }
-  inventory.stationStorage[item] -= amount;
-  if (!inventory.stationStorage[item]) delete inventory.stationStorage[item];
+  let remaining = amount;
+  for (const storage of [inventory.oreStores?.[port], inventory.stationStorage]) {
+    if (!storage?.[item] || !remaining) continue;
+    const moved = Math.min(storage[item], remaining);
+    remaining -= moved;
+    storage[item] -= moved;
+    if (!storage[item]) delete storage[item];
+  }
   return true;
 }
 

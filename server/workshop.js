@@ -1,5 +1,5 @@
 import { BUILDABLE_HULLS, inventorySlots } from "../shared/inventory.js";
-import { ORE_VALUES } from "../shared/ore-market.js";
+import { ORE_VALUES, oreSpace } from "../shared/ore-market.js";
 import {
   INSURANCE_COST, MAX_RANK, SKILLS, pilotProgress, recipeQuote,
 } from "../shared/workshop.js";
@@ -15,7 +15,7 @@ export function recordOrePickup(inventory, item) {
   if (!rank) return;
   // Accumulate tenths so small hauls earn the same bonus as large hauls.
   inventory.miningProgress = (inventory.miningProgress ?? 0) + rank;
-  if (inventory.miningProgress >= 10) {
+  if (inventory.miningProgress >= 10 && oreSpace(inventory)) {
     inventory.miningProgress -= 10;
     inventory.cargoExtras ??= {};
     inventory.cargoExtras[item] = (inventory.cargoExtras[item] ?? 0) + 1;

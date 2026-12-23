@@ -342,29 +342,44 @@ test("a browser player trades ore at a remote port with the balance and cargo pe
     await page.getByRole("heading", { name: "Агат", exact: true }).first().waitFor();
     await page.getByRole("tab", { name: "Торговля" }).click();
     const row = page.getByRole("table", { name: "Котировки руды в этом порту" }).getByRole("row", { name: /Иридиевая руда/ });
-    const owned = row.getByRole("cell").nth(2);
-    const amount = page.getByRole("spinbutton", { name: "Количество" });
+    const owned = row.getByRole("cell").nth(1);
+    const amount = page.getByRole("spinbutton", { name: "Количество · Иридиевая руда" });
+    const confirm = page.locator("#ore-order-confirm");
+    const done = page.getByText("Сделка проведена.", { exact: true });
     await row.getByRole("button", { name: "Купить · Иридиевая руда" }).click();
-    await amount.fill("2");
-    const buy = page.getByRole("button", { name: /Купить · \d+ кр\./ });
-    const cost = Number((await buy.innerText()).match(/\d+/)[0]);
-    await buy.click();
-    await page.getByText("Сделка проведена.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Больше · Иридиевая руда" }).click();
+    assert.equal(await amount.inputValue(), "2");
+    const cost = Number((await page.innerText("#ore-net")).match(/\d+/)[0]);
+    assert.equal(await page.innerText("#ore-balance"), (300 - cost) + " кр.");
+    await confirm.click();
+    await done.waitFor();
     await waitFor(async () => (await owned.innerText()) === "2", "two units in the hold");
     assert.equal(await page.locator("#inventory-credits").innerText(), String(300 - cost));
 
-    await row.getByRole("button", { name: "Продать · Иридиевая руда" }).click();
-    await amount.fill("1");
-    const sell = page.getByRole("button", { name: /Продать · \d+ кр\./ });
-    const revenue = Number((await sell.innerText()).match(/\d+/)[0]);
-    await sell.click();
-    await page.getByText("Сделка проведена.", { exact: true }).waitFor();
+    await page.click("#sell-all");
+    assert.equal(await amount.inputValue(), "2");
+    await page.click("#clear-order");
+    assert.ok(await confirm.isDisabled());
+    await page.click("#planet-sell");
+    await page.locator("#market-goods").getByRole("button", { name: "Продать · Иридиевая руда" }).click();
+    await page.getByRole("button", { name: "Меньше · Иридиевая руда" }).click();
+    assert.equal(await amount.inputValue(), "1");
+    const revenue = Number((await page.innerText("#ore-net")).match(/\d+/)[0]);
+    await page.getByRole("button", { name: "Купить · Железная руда" }).click();
+    const ironCost = Number((await page.locator(".order-line[data-side=buy]:visible b").innerText()).match(/\d+/)[0]);
+    assert.equal(await page.innerText("#ore-balance"), (300 - cost + revenue - ironCost) + " кр.");
+    await confirm.click();
+    await done.waitFor();
+    assert.equal(await page.locator("#last-exchange > div").count(), 2);
     await waitFor(async () => (await owned.innerText()) === "1", "one unit in the hold");
-    assert.equal(await page.locator("#inventory-credits").innerText(), String(300 - cost + revenue));
+    assert.equal(await page.locator("#inventory-credits").innerText(), String(300 - cost + revenue - ironCost));
+    await page.click("#compare-ports");
     assert.equal(await page.locator("#ore-comparison-quotes tr").count(), 8);
+    await page.getByRole("button", { name: "Закрыть сравнение" }).click();
 
     const { rows: [{ inventory }] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE character_id = $1", [pilot.id]);
-    assert.equal(inventory.credits, 300 - cost + revenue);
+    assert.equal(inventory.credits, 300 - cost + revenue - ironCost);
+    assert.ok(inventory.cargo.includes("ironOre"));
     assert.equal(inventory.cargo.filter((item) => item === "iridiumOre").length, 1);
     assert.equal(inventory.cargoExtras?.iridiumOre, undefined);
   });
@@ -378,17 +393,11 @@ test("a browser player buys a repair droid and sees it fly around the ship", { t
     nickname: "Пилот с дроидом", inventory,
   });
   await inBrowser("repair-droid", pilot, async (page) => {
-    await page.getByRole("tab", { name: "Торговля" }).click();
-    await page.getByRole("button", { name: "Каталог", exact: true }).click();
-    await page.getByRole("button", { name: "Оборудование", exact: true }).click();
-    await page.getByRole("button", { name: `Купить дроида-ремонтника за ${REPAIR_DROID_PRICE} кредитов` }).click();
-    await page.getByText("Сделка проведена.", { exact: true }).waitFor();
-    assert.equal(await page.locator("#inventory-credits").innerText(), "0");
-    await page.getByRole("tab", { name: "Ангар" }).click();
-    await page.locator("#cargo-grid").getByRole("button", { name: "Дроид-ремонтник", exact: true }).click();
-    await page.getByRole("button", { name: "Установить", exact: true }).click();
-    await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
-    const model = page.waitForResponse((response) => new URL(response.url()).pathname === "/assets/repair-droid.glb");
+    // Nearby pilots can trigger preloading before the player opens the shop.
+    const model = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/assets/repair-droid.glb" && !url.searchParams.has("import");
+    }, { timeout: 45000 });
     await page.evaluate(() => {
       const gl = WebGL2RenderingContext.prototype;
       const draw = gl.drawElements;
@@ -417,6 +426,16 @@ test("a browser player buys a repair droid and sees it fly around the ship", { t
         return draw.call(this, mode, count, ...args);
       };
     });
+    await page.getByRole("tab", { name: "Торговля" }).click();
+    await page.getByRole("button", { name: "Каталог", exact: true }).click();
+    await page.getByRole("button", { name: "Оборудование", exact: true }).click();
+    await page.getByRole("button", { name: `Купить дроида-ремонтника за ${REPAIR_DROID_PRICE} кредитов` }).click();
+    await page.getByText("Сделка проведена.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#inventory-credits").innerText(), "0");
+    await page.getByRole("tab", { name: "Ангар" }).click();
+    await page.locator("#cargo-grid").getByRole("button", { name: "Дроид-ремонтник", exact: true }).click();
+    await page.getByRole("button", { name: "Установить", exact: true }).click();
+    await page.getByRole("button", { name: "Модуль: Дроид-ремонтник", exact: true }).waitFor();
     await page.getByRole("button", { name: "Взлететь", exact: true }).click();
     assert.ok((await model).ok());
     await page.waitForFunction(() => {
@@ -503,6 +522,13 @@ test("the ore exchange fits an emulated landscape phone and portrait prompts for
       };
     });
     assert.deepEqual(layout, { fitsWidth: true, fitsHeight: true, actionVisible: true });
+    for (const button of (await page.locator("#ore-market-quotes button[aria-label^=Купить]").all()).slice(0, 3)) {
+      await button.click();
+    }
+    assert.equal(await page.locator("#ore-lines .order-line:visible").count(), 3);
+    await page.locator("#ore-order-confirm").evaluate(button => {
+      if (button.getBoundingClientRect().bottom > innerHeight) throw new Error("Order confirmation below viewport");
+    });
     await page.setViewportSize({ width: 390, height: 780 });
     await page.getByRole("heading", { name: "Поверните телефон" }).waitFor();
     await page.setViewportSize({ width: 780, height: 390 });
@@ -638,6 +664,7 @@ test("a pilot creates a corporation and a reserved ore order in port", { timeout
   const inventory = { ...createInventory(), credits: 40 };
   const pilot = await createPilot(game, { nickname: "Глава корпорации", inventory });
   await inBrowser("port-network", pilot, async page => {
+    await page.click("#dock-tab-trade");
     await page.locator("#port-open").click();
     const dialog = page.locator("#port-network");
     await dialog.getByLabel("Сумма за лот, K").fill("25");
@@ -871,6 +898,11 @@ test("the shipyard builds Vega and offers three specializations", { timeout: 600
   await inBrowser("shipyard", { nickname: "Корабел", inventory }, async page => {
     await page.getByRole("tab", { name: "Торговля" }).click();
     await page.click("#planet-workshop");
+    for (const section of ["manufacturing", "training", "insurance", "yard"]) {
+      await page.click(`.workshop-nav [aria-controls="${section}"]`);
+      assert.ok(await page.isVisible("#" + section));
+      assert.equal(await page.locator("#workshop > section:visible").count(), 1);
+    }
     await page.locator("#vega-recipe button").click();
     await page.locator("#ship-path").getByText(/в ангаре/).waitFor();
     assert.equal(await page.locator("#ship-branches li").count(), 3);

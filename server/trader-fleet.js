@@ -5,7 +5,7 @@ import { getShipSpeed } from "../shared/flight.js";
 import { ORE_VALUES, ORE_PRODUCTION as PORTS, ORE_STOCK_LIMIT as STOCK_LIMIT, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 
 const CAPACITY = 8;
-const ECONOMY_INTERVAL = 15_000;
+const ECONOMY_INTERVAL = 45_000;
 const SERVICE_MS = 3_000;
 const ROUTE_RETRY_MS = 5_000;
 const ROUTE_REFRESH_MS = 120_000;
@@ -37,7 +37,7 @@ export class TraderFleet {
         online: true, landing: "landed", dockTarget: port,
       });
       state.players.set(id, ship);
-      this.pilots.set(id, { ship, port, credits: 450, readyAt: now + 2500 + index * 1600 });
+      this.pilots.set(id, { ship, port, credits: 1200, readyAt: now + 2500 + index * 1600 });
     });
     this.nextEconomyAt = now + ECONOMY_INTERVAL;
   }
@@ -46,24 +46,36 @@ export class TraderFleet {
     Object.assign(row, { stock, ...oreQuote(port, item, stock) });
   }
 
-  async trade(port, order, fill) {
-    const { item, side, quantity } = order;
-    const row = Object.hasOwn(ORE_VALUES, item) && this.market.get(`${port}:${item}`);
-    if (!row) return "На этой базе нет биржи для выбранного ресурса.";
-    if (this.trading.has(row)) return "По этому ресурсу уже проходит сделка. Попробуйте ещё раз.";
-    const buying = side === "buy";
-    if (quantity > (buying ? row.stock : STOCK_LIMIT - row.stock)) {
-      return buying ? "На бирже недостаточно руды." : "Склад биржи не вместит столько руды.";
+  async trade(port, lines, fill) {
+    if (!Array.isArray(lines) || !lines.length || lines.length > Object.keys(ORE_VALUES).length) {
+      return "Проверьте состав сделки.";
     }
-    const total = oreOrderTotal(port, item, row.stock, side, quantity);
-    if (order.total !== total) return "Цена изменилась. Проверьте новую котировку.";
-    this.trading.add(row);
+    const changes = new Map();
+    for (const line of lines) {
+      const { item, side, quantity, total } = line ?? {};
+      if (typeof item !== "string" || !Object.hasOwn(ORE_VALUES, item) ||
+          !["buy", "sell"].includes(side) || !Number.isInteger(quantity) || quantity < 1 || quantity > STOCK_LIMIT) {
+        return "Проверьте ресурс и количество.";
+      }
+      const row = this.market.get(`${port}:${item}`);
+      if (!row) return "На этой базе нет биржи для выбранного ресурса.";
+      if (changes.has(row)) return "Ресурс указан дважды.";
+      if (this.trading.has(row)) return "По этому ресурсу уже проходит сделка. Попробуйте ещё раз.";
+      const stock = row.stock + (side === "buy" ? -quantity : quantity);
+      if (stock < 0) return "На бирже недостаточно руды.";
+      if (stock > STOCK_LIMIT) return "Склад биржи не вместит столько руды.";
+      if (total !== oreOrderTotal(port, item, row.stock, side, quantity)) {
+        return "Цена изменилась. Проверьте новую котировку.";
+      }
+      changes.set(row, { item, stock });
+    }
+    for (const row of changes.keys()) this.trading.add(row);
     try {
-      const error = await fill(total);
+      const error = await fill();
       if (error) return error;
-      this.setStock(row, port, item, row.stock + (buying ? -quantity : quantity));
+      for (const [row, { item, stock }] of changes) this.setStock(row, port, item, stock);
     } finally {
-      this.trading.delete(row);
+      for (const row of changes.keys()) this.trading.delete(row);
     }
   }
 

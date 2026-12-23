@@ -1,0 +1,400 @@
+#planet-market {
+  --buy:#ffd085;
+  --sell:#70e8c1;
+  --market-pad:clamp(14px,2vw,26px);
+  --bar:58px;
+  scroll-padding-top:var(--bar);
+}
+.planet-trade-actions, .market-categories, .workshop-nav {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.planet-trade-actions {
+  position:sticky;
+  top:0;
+  z-index:2;
+  box-sizing:border-box;
+  min-height:var(--bar);
+  background:#0e192bee;
+  backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--console-edge);
+  padding:7px var(--market-pad);
+}
+.planet-trade-actions button, .market-categories button, .workshop-nav button {
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  border:1px solid transparent;
+  background:transparent;
+  color:var(--console-muted);
+  font:600 14px var(--console-type);
+  border-radius:2px;
+  min-height:38px;
+  padding:6px 14px;
+  cursor:pointer;
+}
+.planet-trade-actions .ui-icon { width:18px; height:18px }
+#planet-market :is(.planet-trade-actions,.market-categories,.workshop-nav) button:hover { background:var(--console-hover); color:white }
+#planet-market :is(.planet-trade-actions,.market-categories,.workshop-nav) button[aria-pressed=true] {
+  background:#93612e55;
+  color:var(--buy);
+  border-color:#ffcb7259;
+}
+/* Catalog and hold */
+.market-catalog-search { display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px; font-size:14px }
+#market-search {
+  flex:1 1 200px;
+  min-width:0;
+  min-height:40px;
+  font:inherit;
+  color:white;
+  background:#111f35;
+  border:1px solid var(--console-edge);
+  border-radius:2px;
+  padding:0 14px;
+}
+#market-search::placeholder, #market-count { color:var(--console-muted) }
+.market-in-stock { display:flex; align-items:center; gap:6px; cursor:pointer }
+.market-in-stock input { width:16px; height:16px; accent-color:var(--buy) }
+.market-categories, .workshop-nav { margin:10px 0 14px; gap:4px }
+.market-categories button, .workshop-nav button { font-size:13px; min-height:34px; padding:5px 11px; border-color:var(--console-edge) }
+#market-goods #planet-market-status:not(:empty) { margin:0 0 12px }
+#planet-market-items {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(425px,100%),1fr));
+  margin:0;
+  padding:0;
+  gap:10px;
+  list-style:none;
+}
+#planet-market-items li {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:6px 12px;
+  padding:14px;
+  border:1px solid var(--console-edge);
+  border-radius:2px;
+  background:linear-gradient(115deg,#162740,#101c2f);
+}
+#planet-market-items li:hover { border-color:#77b2e275 }
+.market-item-icon {
+  display:grid;
+  place-items:center;
+  background:radial-gradient(#284568,#0b172b);
+  border-radius:2px;
+  width:58px;
+  height:58px;
+}
+.market-item-icon .inventory-icon { width:44px; height:44px }
+.market-item-details { min-width:0 }
+.market-item-details strong { font-weight:620 }
+.market-item-details small { display:block; margin-top:3px; font-size:13px; color:var(--console-muted) }
+#market-goods[data-mode=buy] li {
+  grid-template-areas:"icon name action" "icon stats action";
+  grid-template-columns:auto minmax(0,1fr) minmax(122px,32%);
+}
+#market-goods[data-mode=buy] .market-item-icon { grid-area:icon }
+#market-goods[data-mode=buy] .market-item-details { grid-area:name; align-self:end }
+.market-card-stats { grid-area:stats; display:flex; flex-wrap:wrap; gap:3px 12px; margin:0; font-size:13px; align-self:start }
+.market-card-stats div { display:flex; gap:5px }
+.market-card-stats dt, .market-item-availability { color:var(--console-muted) }
+.market-card-stats dd { margin:0; font-weight:600; white-space:nowrap }
+.market-card-action { display:grid; grid-area:action; gap:6px; text-align:right; font-size:13px }
+.market-item-availability:empty { display:none }
+.market-buy-button, .cargo-sell { min-height:38px; padding:6px; font:600 14px var(--console-type) }
+.market-buy-button:enabled { background:var(--buy); color:#082038 }
+#inventory .market-buy-button:disabled { color:#adc1da; border-color:var(--console-edge); opacity:.86 }
+.market-buy-button:enabled:hover { background:#c4ebff }
+.market-item-count { font-size:16px; font-weight:650; color:var(--console-credit) }
+#market-goods[data-mode=sell] li:has(.cargo-sell) { grid-template-columns:auto minmax(0,1fr) auto auto }
+.cargo-sell { padding-inline:14px; color:var(--sell); border-color:#70e8c15c }
+.workshop-nav { margin-top:0 }
+
+@media (max-width:700px) {
+  .market-categories button, .workshop-nav button { font-size:12px; padding:4px 7px }
+  #planet-market-items li { padding:10px; column-gap:8px }
+  .market-item-icon { width:40px; height:40px }
+  .market-item-icon .inventory-icon { width:34px; height:34px }
+  #market-goods[data-mode=buy] li { grid-template-areas:"icon name name" "stats stats stats" "action action action" }
+  .market-card-action { display:flex; align-items:center; justify-content:space-between; text-align:left }
+  .market-buy-button { flex:none; margin-left:auto }
+}
+
+
+/* The exchange is one work surface. Keep the settlement visible while editing rows. */
+.dock-services #planet-market:not([hidden]) {
+  --buy:#ffcf89;
+  --sell:#7de1c7;
+  --line:#dce9fc24;
+  --paper:#101a26;
+  width:min(1140px,calc(100% - 2 * var(--gutter)));
+  align-self:start;
+  max-height:calc(100% - 18px);
+  margin-bottom:0;
+  background:linear-gradient(120deg,#0f1b29fa,#09111cf7);
+  border:1px solid #aecce63b;
+  border-radius:6px;
+  box-shadow:0 24px 64px #02061182;
+  font-variant-numeric:tabular-nums;
+}
+.planet-trade-actions { background:#08111cf7; gap:16px; padding:0 var(--market-pad) }
+.planet-trade-actions button {
+  min-height:var(--bar);
+  padding:0 6px;
+  border:0;
+  font-size:15px;
+  font-weight:520;
+}
+#planet-market .planet-trade-actions button[aria-pressed=true] {
+  background:none;
+  box-shadow:inset 0 -2px var(--buy);
+  color:var(--buy);
+}
+.market-content:not(#ore-market), #ore-market-empty { padding:var(--market-pad) }
+#ore-exchange:not([hidden]) {
+  display:grid;
+  grid-template-columns:minmax(0,1.55fr) minmax(362px,1fr);
+  min-height:clamp(455px,60vh,580px);
+}
+#ore-market :is(header, footer), .ore-preview div {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+#ore-market h3 {
+  font:600 clamp(19px,1.7vw,25px)/1.15 var(--console-type);
+  margin:0;
+  letter-spacing:-.025em;
+}
+#ore-market button {
+  font:550 14px var(--console-type);
+  background:transparent;
+  color:#bdd2e5;
+  padding:0;
+  border:none;
+  cursor:pointer;
+}
+#ore-market button:hover:enabled { color:white }
+#ore-market button:disabled { cursor:default }
+#ore-market #compare-ports span { font-size:18px; padding-left:4px }
+.ore-table-wrap, .ore-order { padding:var(--market-pad); display:flex; flex-direction:column; min-width:0 }
+.ore-table-wrap { gap:18px }
+.ore-table {
+  width:100%;
+  border-collapse:collapse;
+  text-align:center;
+  font-size:15px;
+  color:#cedceb;
+}
+.ore-table :is(th, td) { padding:0 4px; font-weight:500 }
+.ore-table th:first-child { text-align:left; padding-left:0 }
+.ore-table thead th {
+  color:#97aec3;
+  font-size:13px;
+  height:32px;
+}
+.ore-table tbody tr { border-top:1px solid var(--line) }
+.ore-table-wrap tbody tr { height:clamp(65px,9vh,88px) }
+.ore-table-wrap th div { display:flex; align-items:center; gap:12px; color:#eef5ff; font-size:16px }
+.ore-table .inventory-icon {
+  width:clamp(44px,4vw,60px);
+  height:clamp(44px,4vw,60px);
+  flex:none;
+  border-radius:5px;
+  box-shadow:inset 0 0 0 1px #ffffff18;
+  background-color:#342a24;
+}
+.ore-table tr:nth-child(2) .inventory-icon { background-color:#1e352e }
+.ore-table tr:nth-child(3) .inventory-icon { background-color:#1c3250 }
+.ore-table tr:nth-child(4) .inventory-icon { background-color:#342c48 }
+#ore-market .ore-table button {
+  border-radius:4px;
+  min-height:42px;
+  width:100%;
+  min-width:74px;
+  font-weight:630;
+  color:var(--tint);
+  background:color-mix(in srgb,var(--tint) 9%,transparent);
+  border:1px solid color-mix(in srgb,var(--tint) 20%,transparent);
+}
+.ore-table td:nth-last-child(2), .order-line[data-side=buy] { --tint:var(--buy) }
+.ore-table td:last-child, .order-line[data-side=sell] { --tint:var(--sell) }
+#ore-market .ore-table button:hover:enabled,
+#ore-market tr[data-side=buy] td:nth-last-child(2) button,
+#ore-market tr[data-side=sell] td:last-child button {
+  border-color:var(--tint);
+  background:color-mix(in srgb,var(--tint) 19%,transparent);
+}
+#ore-market .ore-table button:disabled { opacity:.66; border-color:transparent; background:#ffffff06 }
+.ore-table-wrap footer {
+  border-top:1px solid var(--line);
+  margin-top:auto;
+  padding-top:18px;
+  font-size:14px;
+  color:#bfcede;
+}
+#ore-market #sell-all { color:var(--sell); padding:7px 0 }
+#ore-market #sell-all:hover:enabled { text-decoration:underline }
+.ore-order { min-height:0; background:#050c1491; border-left:1px solid var(--line) }
+#empty-order:not([hidden]) {
+  display:flex;
+  flex:1;
+  align-items:center;
+  justify-content:center;
+  flex-direction:column;
+  text-align:center;
+  padding:20px 0;
+  color:var(--console-muted);
+}
+#empty-order svg { width:150px; color:#6a91ac; margin-bottom:16px }
+#empty-order strong { color:#e2edf8; font-size:18px; font-weight:580 }
+#empty-order p { font-size:14px; line-height:1.45; max-width:32ch; margin:8px 0 0 }
+#ore-lines { margin-top:12px }
+.order-line:not([hidden]) {
+  display:grid;
+  align-items:center;
+  grid-template-columns:1fr auto 20px;
+  gap:10px 8px;
+  padding:14px 0;
+  border-bottom:1px solid var(--line);
+  font-size:15px;
+}
+.order-line strong { font-weight:540 }
+.order-line b { font-weight:600; color:var(--tint); white-space:nowrap }
+#ore-market .remove-line { font-size:21px; line-height:1 }
+.line-quantity { display:flex; gap:3px; align-items:center }
+#ore-market .line-quantity :is(button,input) {
+  font:550 14px var(--console-type);
+  height:32px;
+  min-width:30px;
+  background:#192637;
+  color:#e5eef5;
+  text-align:center;
+  border:0;
+  border-radius:3px;
+}
+#ore-market .line-quantity button:last-child { font-size:12px; padding:0 7px }
+#ore-market .line-quantity button:hover:enabled { background:#2e4560 }
+#ore-market .line-quantity input { width:42px; padding:0; appearance:textfield }
+.line-quantity input::-webkit-inner-spin-button { appearance:none }
+.order-line small { grid-column:2/-1; color:var(--console-muted); text-align:right }
+.order-line .line-route { grid-column:1/-1; text-align:left; color:var(--sell) }
+.line-route:empty, #ore-trade-status:empty, #ore-order-hint:empty, #ore-lines:not(:has(.order-line:not([hidden]))) { display:none }
+.ore-settlement { margin-top:auto }
+#ore-trade-status, #ore-order-hint, #planet-market-status { color:var(--sell); margin:10px 0; font-size:14px }
+#ore-order-hint { color:#ffaf91 }
+.ore-preview { margin:12px 0 18px; border-top:1px dashed #adc4dc45; padding-top:16px; font-size:14px; color:#abc0d5 }
+.ore-preview div:first-child { font-size:18px; color:#f5f8ff; font-weight:600; margin-bottom:9px }
+.ore-preview dd { margin:0 }
+#ore-market #ore-order-confirm {
+  width:100%;
+  background:var(--buy);
+  color:#191c20;
+  font-size:16px;
+  font-weight:650;
+  min-height:46px;
+  border-radius:4px;
+}
+#ore-market #ore-order-confirm:hover:enabled { background:#ffe0a8 }
+#ore-market #ore-order-confirm:disabled { background:#253446; color:#adc1d7; opacity:.85 }
+#price-book {
+  width:min(490px,86vw);
+  background:var(--paper);
+  color:#fff;
+  padding:20px;
+  border:1px solid #47617a;
+  border-radius:6px;
+}
+#price-book::backdrop { background:#02060bb3 }
+#price-book header button { font-size:24px; width:32px }
+#price-item { margin:20px 0; width:100%; padding:9px; font:inherit; background:#192939; color:white; border:1px solid var(--line) }
+#price-book tbody tr { height:38px }
+#price-book [data-best] { color:var(--sell) }
+
+@media (max-width:1079px), (max-height:660px) {
+  .dock-services #planet-market:not([hidden]) { width:100%; border:none; border-radius:0; max-height:100% }
+  #planet-market { --market-pad:14px; --bar:44px }
+  #ore-exchange:not([hidden]) { grid-template-columns:minmax(0,1.55fr) minmax(295px,1fr); min-height:0 }
+  .ore-table-wrap { gap:8px }
+  .ore-table, .ore-table-wrap th div { font-size:13px }
+  .ore-table-wrap th div { gap:5px }
+  .ore-table :is(th,td) { padding:0 2px }
+  .ore-table thead th { font-size:12px }
+  #ore-market .ore-table button { min-width:52px; font-size:13px }
+  .ore-table .inventory-icon { width:34px; height:34px }
+  .order-line:not([hidden]) { font-size:13px; gap:6px 3px }
+  .planet-trade-actions { gap:4px }
+  .planet-trade-actions button { font-size:13px }
+}
+@media (max-height:660px) {
+  #planet-market { --market-pad:8px; --bar:36px }
+  #ore-exchange:not([hidden]) { height:calc(100dvh - 145px); grid-template-rows:minmax(0,1fr); min-height:225px }
+  #ore-market h3 { font-size:16px }
+  .ore-table-wrap tbody tr { height:38px }
+  .ore-table thead th { height:22px }
+  .ore-table-wrap { gap:2px }
+  .ore-table-wrap footer { padding-top:1px }
+  #ore-market .ore-table button { min-height:33px }
+  #ore-market #sell-all { padding:4px 0 }
+  #ore-lines { min-height:0; overflow:auto; margin:0; scrollbar-width:thin }
+  .order-line:not([hidden]) { padding:5px 0 }
+  .ore-preview { margin:5px 0; padding-top:4px; font-size:12px }
+  .ore-preview div:first-child { margin-bottom:3px; font-size:14px }
+  #ore-market #ore-order-confirm { min-height:35px; font-size:14px }
+  #empty-order svg { display:none }
+  #empty-order:not([hidden]) { padding:4px 0 }
+  #empty-order strong { font-size:15px }
+  #empty-order p { font-size:12px }
+}
+@media (max-width:730px) {
+  #ore-exchange:not([hidden]) { grid-template-columns:1fr; grid-template-rows:auto; height:auto }
+  .ore-order { border-left:0; border-top:1px solid var(--line) }
+  #planet-market { --market-pad:8px }
+  .planet-trade-actions .ui-icon, .ore-table .inventory-icon { display:none }
+  .planet-trade-actions { justify-content:space-between }
+  .planet-trade-actions button { padding:0 2px; font-size:12px }
+  .ore-table-wrap th div { font-size:12px }
+  .ore-table-wrap tbody tr { height:50px }
+  #ore-market h3 { font-size:16px }
+  #ore-market #compare-ports { font-size:12px }
+}
+#last-exchange { margin-top:14px; overflow:auto }
+#last-exchange div {
+  display:flex;
+  justify-content:space-between;
+  gap:6px;
+  padding:12px 0;
+  border-bottom:1px solid var(--line);
+  font-size:14px;
+}
+#last-exchange b { white-space:nowrap; font-weight:600 }
+@media (max-height:730px) {
+  .ore-table-wrap { gap:6px }
+  .order-line:not([hidden]) { padding-block:8px }
+}
+@media (max-height:660px) {
+  .ore-table-wrap { gap:2px }
+  .ore-table-wrap header h3 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1 }
+  #ore-market #compare-ports { font-size:12px }
+  .order-line:not([hidden]) { padding-block:5px }
+}
+
+#planet-market #port-open, .player-orders {
+  background:transparent;
+  color:var(--sell);
+  font-family:inherit;
+  border:0;
+  white-space:nowrap;
+  cursor:pointer;
+}
+.player-orders { font-size:13px; padding:4px 0 }
+.player-orders:hover { text-decoration:underline }
+@media (max-width:840px) {
+  .planet-trade-actions .ui-icon { display:none }
+  .planet-trade-actions { justify-content:space-between }
+  #market-goods[data-mode=buy] .market-card-action { flex-wrap:wrap }
+}

@@ -227,3 +227,20 @@ main #quest-tracker {
   .crew-lines header { align-self:center }
   .crew-lines #quest-description, .crew-choices { grid-column:1/-1; margin:0 }
 }
+
+/* The dock uses the same palette as the hangar and exchange. */
+.dock-services #planet-quest-board:not([hidden]) {
+  --line:var(--console-edge);
+  background:#0a1221;
+  font-family:var(--console-type);
+}
+.dock-services .quest-browser { background:#0e192b }
+.dock-services .quest-browser .quest-list-button[aria-current=true] {
+  background:#193657;
+  box-shadow:inset 3px 0 var(--console-accent);
+}
+.dock-services #planet-quest-board .quest-detail { background:linear-gradient(130deg,#12223a,#0a1221 80%) }
+.dock-services #planet-quest-board .quest-footer { background:#101d31 }
+.dock-services #planet-quest-board :is(#delivery-quest-title,.quest-state,.console-action,.crew-choices button) {
+  font-family:var(--console-type);
+}

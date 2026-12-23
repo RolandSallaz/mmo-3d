@@ -38,3 +38,23 @@ test("a trader with a full destination market redirects its cargo to another sys
   assert.equal(pilot.ship.landing, "launching");
   assert.equal(pilot.cargo.quantity, 3);
 });
+
+test("exchange reserves all resources together and releases them on a failed fill", async () => {
+  const { fleet } = setupFleet();
+  const iron = fleet.market.get("planet:ironOre");
+  const copper = fleet.market.get("planet:copperOre");
+  const stocks = () => [iron.stock, copper.stock];
+  const before = stocks();
+  const buy = { item: "ironOre", side: "buy", quantity: 1, total: iron.ask };
+  const sell = { item: "copperOre", side: "sell", quantity: 1, total: copper.bid };
+  for (const bad of [null, [], [buy, buy], [buy, { ...sell, total: 0 }], [{ ...buy, quantity: -1 }]]) {
+    assert.ok(await fleet.trade("planet", bad, assert.fail));
+  }
+  assert.equal(await fleet.trade("planet", [buy, sell], async () => {
+    assert.ok(await fleet.trade("planet", [sell], assert.fail));
+    return "rejected";
+  }), "rejected");
+  assert.deepEqual(stocks(), before);
+  assert.equal(await fleet.trade("planet", [buy, sell], () => undefined), undefined);
+  assert.deepEqual(stocks(), [before[0] - 1, before[1] + 1]);
+});

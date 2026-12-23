@@ -1,3 +1,4 @@
+import { oreCapacity, oreVolume } from "../shared/ore-market.js";
 import { isStackableCargo } from "../shared/inventory.js";
 import { cargoAmount, LINK_RANGE } from "../shared/outposts.js";
 import { awardExperience } from "./workshop.js";
@@ -33,6 +34,9 @@ export function tradeAtOutpost(state, site, now) {
         cargo[slot] = item;
       }
     }
+  }
+  if (oreVolume({ cargo, cargoExtras: extras }) > Math.max(oreCapacity(state.shipModel), oreVolume(state))) {
+    return "Освободите место в рудном отсеке.";
   }
   state.cargo = cargo;
   state.cargoExtras = extras;

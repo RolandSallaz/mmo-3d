@@ -12,7 +12,7 @@ test("auction reserves cargo, refunds outbid pilots and settles exactly once", a
   const [seller,a,b] = await Promise.all(["Seller","Alpha","Beta"].map(async nickname=>{
     const inventory = createInventory();
     inventory.credits = 100;
-    inventory.stationStorage = nickname === "Seller" ? {frostShard:2} : {};
+    inventory.stationStorage = nickname === "Seller" ? {frostShard:2,missile3:1} : {};
     return (await createPilot(game,{nickname,inventory})).id;
   }));
   const read = async id => (await db.query("SELECT inventory,revision FROM player_inventory WHERE character_id=$1",[id])).rows[0];
@@ -32,6 +32,10 @@ test("auction reserves cargo, refunds outbid pilots and settles exactly once", a
   assert.equal((await read(seller)).inventory.credits,111);
   assert.equal((await read(b)).inventory.credits,89);
   assert.equal((await read(b)).inventory.stationStorage.frostShard,2);
+  await order(seller,{action:"list",item:"missile3",amount:1,price:20});
+  const [launcher] = await listings(db,a);
+  await assert.rejects(order(a,{action:"bid",id:launcher.id,price:20}),/4-го уровня/);
+  assert.equal((await read(a)).inventory.credits,100);
 });
 
 test("hive contains a queen and a deployed mine yields chitin and the hunt bonus", async t=>{

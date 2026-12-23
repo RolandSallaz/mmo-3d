@@ -23,7 +23,9 @@ test("escrow is settled once, corporation shares local ore and alliances require
   });
   const cargo = ["ironOre","copperOre","cobaltOre","iridiumOre"];
   for (const nickname of ["Марс","Мира","Сириус"]) {
-    const inventory = { ...createInventory(), credits: 100, cargo, cargoExtras: Object.fromEntries(cargo.map(item => [item,9])) };
+    const inventory = { ...createInventory(), credits: 100, shipModel: "courier",
+      ownedShips: [{ id: "initial", model: "courier" }], cargo,
+      cargoExtras: Object.fromEntries(cargo.map(item => [item,9])) };
     pilots.push(await connectPilot(game, await createPilot(game, { nickname, inventory })));
   }
   const [a,b,c] = pilots.map(network);
@@ -71,4 +73,36 @@ test("players in different systems share the roster but only see nearby contacts
   await waitFor(() => invited, "party invite");
   remote.room.send("party:action",{action:"accept",target:home.room.sessionId});
   await waitFor(() => home.room.state.players.has(remote.room.sessionId), "remote teammate");
+});
+
+test("pilot-made equipment trades settle in both directions with a single seller fee", async t => {
+  const game = await startGame();
+  const pilots = [];
+  t.after(async () => {
+    await Promise.allSettled(pilots.map(p => p.room.leave()));
+    await game.close();
+  });
+  for (const nickname of ["Оружейник","Покупатель"]) {
+    const inventory = { ...createInventory(), credits: 2000 };
+    if (!pilots.length) inventory.cargo[0] = "ion";
+    pilots.push(await connectPilot(game, await createPilot(game, { nickname, inventory })));
+  }
+  const [a,b] = pilots.map(network);
+  const item = { item:"ion", quantity:1, total:1500 };
+  assert.ok((await a("offer",{ ...item, quantity:2 })).error);
+  assert.ok((await a("request",{ ...item, item:"missile" })).error);
+  assert.ok((await a("request",{ ...item, item:"lumenaFreight" })).error);
+  const { id } = (await a("offer",item)).orders[0];
+  assert.ok(!(await pilots[0].inventory()).cargo.includes("ion"));
+  assert.ok(!(await b("fill",{id})).error);
+  assert.ok((await pilots[1].inventory()).cargo.includes("ion"));
+  assert.equal((await pilots[1].inventory()).credits,500);
+  assert.ok(!(await a("settle",{id,filled:true})).error);
+  assert.equal((await pilots[0].inventory()).credits,3455);
+  const request = (await a("request",item)).orders[0];
+  assert.ok(!(await b("fill",{id:request.id})).error);
+  assert.equal((await pilots[1].inventory()).credits,1955);
+  assert.ok(!(await a("settle",{id:request.id,filled:true})).error);
+  assert.ok((await pilots[0].inventory()).cargo.includes("ion"));
+  assert.equal((await pilots[0].inventory()).credits,1955);
 });

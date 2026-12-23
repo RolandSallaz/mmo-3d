@@ -1,16 +1,30 @@
 #inventory.dock-services[open] {
+  --console-type: "Exo 2 Variable", system-ui, sans-serif;
+  --console-panel: #111e32;
+  --console-control: #1a2c44;
+  --console-hover: #203e5b;
+  --console-edge: #a7c3d142;
+  --console-accent: #ffd491;
+  --console-muted: #a8bbd1;
+  --console-primary: linear-gradient(#ffdc99,#eaa447);
+  --console-radius: 2px;
+  font-family: var(--console-type);
   --inventory-cell-size: clamp(34px, 3.9vw, 45px);
   display: grid;
   grid-template: "header" auto "nav" auto "content" minmax(0, 1fr) / minmax(0, 1fr);
-  width: min(68rem, calc(100vw - max(16px, env(safe-area-inset-left)) - max(16px, env(safe-area-inset-right))));
-  height: min(44rem, calc(100dvh - max(14px, env(safe-area-inset-top)) - max(14px, env(safe-area-inset-bottom))));
-  max-height: none;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--console-edge);
-  border-radius: 13px;
-  background: #101122;
-  box-shadow: 0 20px 80px #000b;
+  --gold:#ffcf80;
+  --glass:linear-gradient(115deg,#111c28f7,#08111df2);
+  --gutter:clamp(18px,3.5vw,80px);
+  width:100vw;
+  height:100dvh;
+  max-width:none;
+  max-height:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow:hidden;
+  border:none;
+  border-radius:0;
+  background:linear-gradient(#050b16a1,transparent 18%,#050d1b55 54%,#040912eb),
+    var(--dock-sky,url("./nebula.webp")) center / cover #070e1a;
 }
 
 #inventory.dock-services::backdrop { background: #040914bc; backdrop-filter: blur(4px); }
@@ -24,10 +38,25 @@
   padding: .75rem clamp(1rem, 3vw, 2rem);
   box-sizing: border-box;
   border: 0;
-  background: linear-gradient(105deg, #282943, #17182a);
+  background:linear-gradient(90deg,#07101aee,#0c1422da,#07101af5);
+  border-bottom: 1px solid var(--console-edge);
 }
+.dock-services[data-dock-system="lumena"] { --dock-sky:url("./lumena-backdrop.webp") }
+.dock-services[data-dock-system="nival"] { --dock-sky:url("./nival-backdrop.webp") }
+.dock-services[data-dock-system="saffron"] { --dock-sky:url("./saffron-backdrop.webp") }
+.dock-services[data-dock="planet"] { --dock-sky:url("./lumena-surface.webp") }
 .dock-services .inventory-header-actions { margin-left:auto }
-#inventory.dock-services :is(#port-open, #inventory-party, #display-controls) { display: none; }
+.port-insignia { display:none }
+.dock-services .inventory-header > div:first-child { position:relative }
+#inventory.dock-services .inventory-header-actions button { border-radius:2px }
+#inventory.dock-services #dock-launch:not([hidden]) {
+  clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);
+  padding-inline:22px;
+  text-transform:uppercase;
+  letter-spacing:.06em;
+}
+.dock-services #dock-system { color:var(--gold) }
+#inventory.dock-services :is(#inventory-party, #display-controls) { display: none; }
 #dock-system {
   margin: 0 0 .3rem;
   color: var(--console-muted);
@@ -39,32 +68,34 @@
 
 .dock-services .inventory-header h2 {
   color: #f6f7f4;
-  font: 680 clamp(1.25rem, 2vw, 1.7rem) / 1.06 system-ui, sans-serif;
+  font: 680 clamp(1.25rem, 2vw, 1.7rem) / 1.06 var(--console-type);
   letter-spacing: -.035em;
   text-transform: none;
   text-shadow: 0 2px 16px #020711d9;
 }
 
 .dock-services .inventory-header .credit-balance {
+  font-size:1rem;
   min-height: 1.75rem;
   padding: .35rem .6rem;
   border: 0;
   background: none;
 }
 
-#inventory.dock-services .inventory-header-actions button { border-radius: 6px; }
+
 #inventory.dock-services #dock-launch:not([hidden]) {
   min-height: 44px;
-  padding-inline: .84rem;
+
   border: 0;
   background: var(--console-primary);
   color: #151328;
 }
 
-#inventory.dock-services #dock-launch:hover:not(:disabled) { background: #d3cbff; }
+#inventory.dock-services #dock-launch:hover:not(:disabled) { background: #ffe5aa; }
 
 .dock-tabs:not([hidden]) {
   grid-area: nav;
+  background:#07111dee;
   display: flex;
   gap: 18px;
   padding: 0 clamp(16px,3vw,32px);
@@ -81,14 +112,14 @@
   border-radius: 0;
   background: transparent;
   color: var(--console-muted);
-  font: 550 .92rem system-ui, sans-serif;
+  font: 600 .97rem var(--console-type);
   cursor: pointer;
 }
 
 .dock-tabs img { flex: none; object-fit: contain; }
 .dock-tabs button:hover { color: var(--console-text); }
 .dock-tabs button[aria-selected="true"] {
-  background:linear-gradient(transparent, #bcb0ff17);
+  background:linear-gradient(transparent, #ffbc552b);
   box-shadow:inset 0 -2px var(--console-accent);
   color:var(--console-accent);
 }
@@ -121,16 +152,16 @@
 
 .dock-services #dock-hangar:not([hidden]) {
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: 1.5rem;
+  gap: 1rem;
   align-content: start;
-  padding: clamp(.8rem, 2.5vw, 2rem);
+  padding: clamp(.8rem, 2vw, 1.5rem);
 }
 
 .dock-services :is(.hangar-fleet, .ship-panel, .cargo-panel) {
-  border:0;
-  border-radius:8px;
-  background:none;
-  padding:0;
+  border:1px solid var(--console-edge);
+  border-radius:2px;
+  background:var(--glass);
+  padding:clamp(12px,1.5vw,22px);
 }
 
 .dock-services .hangar-fleet:not([hidden]) { grid-area: 1 / 1 / 2 / -1; }
@@ -142,9 +173,11 @@
 .dock-services .inventory-layout h3 { color:var(--console-text); font-weight:600 }
 .dock-services .ship-stats { font-size:13px }
 .dock-services .ship-stats dd { font-size:15px; font-weight:550; margin-top:5px }
-.dock-services .ship-schematic { background:radial-gradient(ellipse at center,#282b40,transparent 71%) }
+.dock-services .ship-schematic { background:radial-gradient(ellipse at center,#224366,transparent 69%),
+  repeating-linear-gradient(90deg,transparent 0 39px,#96d6ff08 39px 40px),
+  repeating-linear-gradient(transparent 0 39px,#96d6ff08 39px 40px) }
 .dock-services .ship-display { width:min(100%,300px) }
-.dock-services .ship-display :is(img,canvas) { transform:scale(1.32); pointer-events:none }
+.dock-services .ship-display :is(img,canvas) { transform:scale(1.55); pointer-events:none }
 .dock-services .cargo-heading { justify-content:start }
 .dock-services #cargo-count { font:13px system-ui; color:var(--console-muted) }
 #inventory.dock-services #storage-unload { margin-left:auto; min-height:34px; font-size:13px; border:0; border-radius:7px }
@@ -156,9 +189,9 @@
 .dock-services .cargo-heading { flex-wrap: wrap; }
 .dock-services .ship-stats div { background:transparent; border:0; padding-inline:0; }
 .dock-services .ship-display::before {
-  border-color:#ffffff12;
+  border-color:#92d4ff47;
   background:transparent;
-  box-shadow:none;
+  box-shadow:0 0 0 22px #96dcff04, inset 0 0 30px #579fff11;
 }
 
 .dock-services .cargo-grid { justify-content: start; }
@@ -166,97 +199,9 @@
 
 .dock-services #delivery-failure { margin: .85rem 1rem 0; border: 1px solid #7b4244; border-radius: 6px; }
 
-.dock-services .planet-trade-actions {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  gap: .4rem;
-  padding: .55rem clamp(.75rem, 2vw, 1.3rem);
-  background: #11121afa;
-}
 
-.dock-services .planet-trade-actions button { border: 1px solid transparent; border-radius: 6px; }
-.dock-services .planet-trade-actions button[aria-pressed="true"] { border-color: transparent; background: #ffffff0d; color: #f3f7fa; }
-.dock-services #planet-market-items li { padding: .7rem; border: 1px solid var(--console-edge); border-radius: 8px; background: var(--console-panel); }
-#ore-market-empty { margin: 0; color: var(--console-muted); }
-#ore-exchange:not([hidden]) {
-  display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(14rem, 1fr);
-  gap: .9rem;
-  align-items: start;
-}
-
-.ore-table-wrap, .ore-order, .ore-comparison {
-  min-width: 0;
-  border: 1px solid var(--console-edge);
-  border-radius: 8px;
-  background: var(--console-panel);
-}
-
-.ore-table-wrap { overflow: auto; }
-.ore-table { width: 100%; border-spacing: 0; font-size: .83rem; font-variant-numeric: tabular-nums; }
-.ore-table :is(th, td) { padding: .43rem .55rem; border-bottom: 1px solid var(--console-edge); text-align: center; }
-.ore-table :is(th, td):first-child { text-align: left; }
-.ore-table thead { color: #b9ccdb; background: #ffffff06; font-size: .73rem; }
-.ore-table tr:last-child > td, .ore-table tbody tr:last-child > th { border-bottom: 0; }
-.ore-table tbody tr:has([aria-pressed="true"]) { background: #bcb0ff14; }
-.ore-table tbody th { font-weight: 600; }
-.ore-table td[data-best] { color: #a7edc3; font-weight: 700; }
-.ore-table button {
-  min-height: 41px;
-  padding: .2rem .42rem;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.ore-table td button { min-width: 2.25rem; border-color: var(--console-edge); color: var(--console-credit); background: transparent; }
-.ore-table button:hover { border-color: var(--console-accent); background: #2e485e; }
-.ore-quote-heading { display: flex; align-items: center; gap: .35rem; text-align: start; }
-.ore-quote-heading .inventory-icon { flex: none; width: 2rem; height: 2rem; }
-.ore-order { display: grid; gap: .6rem; padding: .82rem; }
-#ore-order-title { font-weight: 700; }
-#ore-order-title .inventory-icon { width: 2.55rem; height: 2.55rem; }
-.ore-order-sides { display: grid; grid-template-columns: 1fr 1fr; gap: .32rem; }
-.ore-order-sides button { border-color: var(--console-edge); color: var(--console-muted); }
-.ore-order-sides button[aria-pressed="true"] { color: var(--console-text); border-color: #718fa6; background: #2a415b; }
-.ore-order label { color: var(--console-muted); font-size: .76rem; }
-.ore-quantity-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
-#ore-quantity-slider { flex: 1 1 4.5rem; min-width: 4.5rem; accent-color: var(--console-accent); }
-#ore-quantity {
-  box-sizing: border-box;
-  width: 4rem;
-  min-height: 44px;
-  padding: .35rem;
-  border: 1px solid var(--console-edge);
-  border-radius: 5px;
-  background: #0f1c2b;
-  color: var(--console-text);
-  font: inherit;
-}
-
-#ore-quantity-max { padding-inline: .55rem; font-size: .78rem; }
-.ore-order-summary { display: grid; gap: .5rem; }
-#ore-order-hint { margin: 0; color: var(--console-muted); font-size: .75rem; }
-#ore-order-confirm { background: #edc487; border-color: #edc487; color: #2b1b0b; font-weight: 700; }
-#ore-order-confirm:hover:not(:disabled) { background: #ffe1ad; }
-.ore-comparison { grid-column: 1 / -1; overflow: hidden; }
-.ore-comparison h4 { margin: 0; padding: .7rem .8rem; font-size: .9rem; }
-.dock-services #planet-market-items {
-  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
-  gap: .65rem;
-  border: none;
-  background: transparent;
-}
-
-.dock-services .market-item-icon { border-radius: 6px; background: #ffffff08; }
-
-@media (min-height: 541px) and (min-width: 721px) and (max-width: 1010px), (max-width: 700px) {
+@media (min-height: 541px) and (max-width: 1010px), (max-width: 700px) {
   #inventory.dock-services #dock-hangar:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
-  #ore-exchange:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 720px), (max-height: 540px) {
@@ -269,29 +214,79 @@
   .dock-tabs .ui-icon { width:18px; height:18px }
   .dock-tabs button[aria-selected="true"] { box-shadow: inset 0 -2px var(--console-accent); }
   .dock-tabs button[data-quest-alert]::after { margin-inline-start: 0; }
-  .dock-services .planet-trade-actions { position: static; }
 }
-
-@media (max-height: 540px) {
-  .dock-services .planet-trade-actions, .dock-services .market-content { padding: .36rem .65rem; }
-  .dock-services .planet-trade-actions button { min-height: 36px; padding-block: .3rem; }
-  .ore-table-wrap .ore-table { font-size: .76rem; }
-  .ore-table-wrap thead { font-size: .69rem; }
-  .ore-table :is(th, td) { padding: .21rem .32rem; }
-  .ore-table button { min-height: 32px; }
-  .ore-table-wrap :is(thead th, .ore-quote-heading) { white-space: nowrap; }
-  .ore-quote-heading .inventory-icon { width: 1.6rem; height: 1.6rem; }
-  .ore-order { grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; padding: .6rem; }
-  .ore-order > :is(label, .ore-quantity-controls, .ore-order-summary, #ore-trade-status) { grid-column: 1 / -1; }
-  #ore-order-title { font-size: .8rem; }
-  #ore-order-title .inventory-icon { width: 1.55rem; height: 1.55rem; }
-  .ore-order :is(button, #ore-quantity) { min-height: 37px; }
-  .ore-order-sides button { min-height: 35px; padding-inline: .35rem; font-size: .72rem; }
-}
-
 @media (max-width: 520px) {
   .dock-tabs .ui-icon { display:none }
-  .ore-table :is(th, td) { padding: .33rem .22rem; }
-  .ore-quote-heading { gap: .2rem; }
-  .ore-quote-heading .inventory-icon { width: 1.5rem; height: 1.5rem; }
 }
+
+@media (min-width:1080px) and (min-height:661px) {
+  #inventory.dock-services[open] {
+    grid-template-rows:74px clamp(42px,calc(34vh - 197px),160px) minmax(0,1fr);
+    --inventory-cell-size:clamp(44px,4vw,64px);
+  }
+  .dock-services .inventory-header { min-height:0; padding:0 var(--gutter) }
+  .dock-services .inventory-header > div:first-child { padding-left:64px; max-width:18vw }
+  .dock-services .inventory-header h2 { font-size:clamp(18px,1.65vw,28px) }
+  .dock-services .port-insignia {
+    display:block;
+    position:absolute;
+    left:0;
+    top:50%;
+    transform:translateY(-50%);
+    width:49px;
+    color:var(--gold);
+    filter:drop-shadow(0 0 10px #fbad4f40);
+  }
+  .dock-tabs:not([hidden]) {
+    grid-area:header;
+    justify-self:center;
+    z-index:1;
+    gap:0;
+    padding:0;
+    background:none;
+    border:none;
+  }
+  .dock-tabs button {
+    padding-inline:clamp(12px,1.75vw,36px);
+    font-size:15px;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+  }
+  .dock-services .dock-panel {
+    width:min(calc(100% - 2 * var(--gutter)),1500px);
+    justify-self:center;
+    margin-bottom:clamp(14px,3vh,40px);
+    box-sizing:border-box;
+  }
+  .dock-services #dock-hangar:not([hidden]) { padding:0; grid-template-columns:1.65fr 1fr }
+  .dock-services .ship-panel {
+    background:radial-gradient(ellipse at center,#13263933,#071220df 75%),linear-gradient(#091324ba,transparent);
+    overflow:hidden;
+  }
+  .dock-services .ship-schematic { min-height:clamp(290px,48vh,540px); background:none }
+  .dock-services .ship-display { width:min(100%,46vh) }
+  .dock-services .ship-display::before {
+    inset:0;
+    border:2px dashed #c2e4ff55;
+    box-shadow:0 0 0 10px #09111c66,0 0 0 11px #80caff44,inset 0 0 46px #59c4ff42;
+    background:radial-gradient(#3877a566,#12243480);
+  }
+  .dock-services .ship-display :is(img,canvas) { filter:drop-shadow(0 9px 6px #0009); transform:scale(1.9) }
+  .dock-services .cargo-grid { grid-template-columns:repeat(auto-fill,var(--inventory-cell-size)) }
+  .dock-services .inventory-layout .inventory-item:not(.drop-target,.drop-compatible,[aria-pressed=true]):not(:hover) {
+    border-radius:2px;
+    background:linear-gradient(135deg,#243a4b,#0b1520);
+    border-color:#7395b5a1;
+  }
+  .dock-services .inventory-layout h3 { color:var(--gold); font-size:20px }
+  .dock-services .ship-brief h3 { font-size:26px }
+  .dock-services .ship-stats { border-top:1px solid var(--console-edge); padding-top:14px }
+  .dock-services #planet-quest-board { background:var(--glass); border:1px solid var(--console-edge) }
+}
+@media (min-width:1080px) and (max-width:1279px) and (min-height:661px) {
+  .dock-tabs:not([hidden]) { margin-right:8vw }
+  .dock-tabs button { padding-inline:10px; font-size:13px }
+  #inventory.dock-services #dock-launch:not([hidden]) { padding-inline:14px; font-size:13px }
+  .dock-services .inventory-header-actions { gap:4px }
+}
+.ore-storage-note { margin:8px 0; color:var(--console-muted); font-size:13px; line-height:1.45 }

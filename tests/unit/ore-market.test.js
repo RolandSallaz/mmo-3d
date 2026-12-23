@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FIRST_DELIVERY } from "../../shared/delivery-contracts.js";
 import { ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../../shared/ore-market.js";
-import { createInventory, tradeOre } from "../../server/inventory.js";
+import { createInventory, exchangeOre, tradeOre } from "../../server/inventory.js";
 
-test("ore remains cheaper than a delivery and each ore has profitable routes between ports", () => {
+test("ore follows bounded regional prices and each ore has profitable routes between ports", () => {
   for (const [item, basePrice] of Object.entries(ORE_VALUES)) {
     const asks = [];
     const bids = [];
@@ -21,9 +20,10 @@ test("ore remains cheaper than a delivery and each ore has profitable routes bet
       }
     }
     const mostValuableSale = Math.max(...bids);
-    assert.ok(Math.max(...asks) - Math.min(...asks) <= Math.ceil(basePrice * .20));
+    assert.ok(Math.max(...asks) - Math.min(...asks) <= Math.ceil(basePrice * .30));
     assert.ok(mostValuableSale > Math.min(...asks), `No profitable route for ${item}`);
-    assert.ok(2 * mostValuableSale < FIRST_DELIVERY.credits / 2);
+    assert.ok(mostValuableSale <= Math.round(basePrice * 1.15));
+    assert.ok(Math.min(...asks) >= Math.round(basePrice * .85));
   }
 });
 
@@ -61,4 +61,27 @@ test("ore trades stack in one slot and rejected trades preserve credits and carg
   assert.ok(tradeOre(inventory, sell, 38));
   assert.equal(inventory.cargo[0], item);
   assert.equal(inventory.credits, 78);
+});
+
+test("ore exchanges reuse sale proceeds and slots without leaking rejected changes", () => {
+  const state = { ...createInventory(), credits: 0, cargo: ["copperOre"] };
+  const before = structuredClone(state);
+  const sell = { item: "copperOre", side: "sell", quantity: 1, total: 18 };
+  const buy = { item: "ironOre", side: "buy", quantity: 1, total: 14 };
+  assert.ok(exchangeOre(state, [{ ...buy, total: 20 }, sell]));
+  assert.deepEqual(state, before);
+  assert.equal(exchangeOre(state, [buy, sell]), undefined);
+  assert.deepEqual(state.cargo, ["ironOre"]);
+  assert.equal(state.credits, 4);
+});
+
+test("ore volume limits stack purchases and same-port reselling gives no XP", () => {
+  const pilot = { ...createInventory(), credits: 1000 };
+  const initialXp = pilot.pilotXp;
+  const order = { item: "ironOre", quantity: 20, side: "buy" };
+  assert.equal(tradeOre(pilot, order, 200), undefined);
+  assert.match(tradeOre(pilot, { ...order, quantity: 1 }, 10), /вместимость/);
+  assert.equal(tradeOre(pilot, { ...order, side: "sell" }, 180), undefined);
+  assert.equal(pilot.pilotXp, initialXp);
+  assert.equal(pilot.credits, 980);
 });

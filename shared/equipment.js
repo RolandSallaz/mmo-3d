@@ -13,12 +13,12 @@ const ENGINE_TIERS = [
 ];
 
 export const ENGINE_MODELS = Object.fromEntries(ENGINE_TIERS.map(([id, name, speedBonus, outer, inner]) => [
-  id, { name, icon: "engine", speedBonus, speed: BASE_SPEED + speedBonus, turnSpeed: 3.8, exhaust: [outer, inner] },
+  id, { name, icon: "engine", speedBonus, speed: BASE_SPEED + speedBonus, turnSpeed: speedBonus <= 30 ? 3.8 : speedBonus <= 60 ? 4.2 : speedBonus <= 80 ? 3.6 : 3.2, exhaust: [outer, inner] },
 ]));
 
 export const SHIELD_MODELS = {
   prism: {
-    name: "Призма СФ‑9", icon: "shield", radius: 46, capacity: 90,
+    name: "Призма СФ‑9", icon: "shield", radius: 46, capacity: 105,
     color: "173, 129, 255", shimmerHues: [255, 305],
   },
   shield: {
@@ -45,40 +45,40 @@ export const LASER_MODELS = {
   starterLaser: {
     name: "Искра ЛП‑1",
     icon: "pulse",
-    range: 150,
-    damage: 3,
-    cooldown: 1000,
+    range: 220,
+    damage: 5,
+    cooldown: 800,
     color: "#70ddff",
     lifetime: 150,
   },
   pulse: {
     name: "Луч ЛП‑2",
     icon: "pulse",
-    range: 430,
-    damage: 18,
-    cooldown: 390,
+    range: 370,
+    damage: 12,
+    cooldown: 450,
     color: "#ffad45",
     lifetime: 190,
   },
   ion: {
     name: "Призма ЛС‑4",
     icon: "ion",
-    range: 545,
-    damage: 28,
-    cooldown: 650,
+    range: 570,
+    damage: 26,
+    cooldown: 1150,
     color: "#bc84ff",
     lifetime: 245,
   },
 };
 
 const MISSILE_STATS = {
-  icon: "pulse", color: "#8cffa9", range: 700, damage: 8, cooldown: 5000, missileHp: 10,
+  icon: "pulse", color: "#8cffa9", damage: 14, cooldown: 5000, missileHp: 10,
 };
 
 export const MISSILE_MODELS = {
-  missile3: { ...MISSILE_STATS, name: "Вихрь РК‑3", salvo: 3, price: 600, minLevel: 4 },
-  missile4: { ...MISSILE_STATS, name: "Вихрь РК‑4", salvo: 4, price: 1500, minLevel: 7 },
-  missile: { ...MISSILE_STATS, name: "Вихрь РК‑5", salvo: 5, price: 3200, minLevel: 10 },
+  missile3: { ...MISSILE_STATS, name: "Вихрь РК‑3", salvo: 3, range: 660, price: 1200, minLevel: 4 },
+  missile4: { ...MISSILE_STATS, name: "Вихрь РК‑4", salvo: 4, range: 740, price: 2400, minLevel: 7 },
+  missile: { ...MISSILE_STATS, name: "Вихрь РК‑5", salvo: 5, range: 820, price: 4200, minLevel: 10 },
 };
 
 export const MISSILE_MODEL = MISSILE_MODELS.missile;

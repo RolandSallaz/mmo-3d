@@ -26,7 +26,7 @@ for (const [id, count] of [["missile3", 3], ["missile4", 4], ["missile", 5]]) {
   });
 }
 
-for (const [item, price, xp, level] of [["missile3", 600, 65, 4], ["missile4", 1500, 250, 7], ["missile", 3200, 640, 10]]) {
+for (const [item, price, xp, level] of [["missile3", 1200, 65, 4], ["missile4", 2400, 250, 7], ["missile", 4200, 640, 10]]) {
   test(`${item} needs level ${level} even with a full merchant discount`, () => {
     const pilot = createInventory();
     assert.equal(catalogPrice(pilot, item), price);

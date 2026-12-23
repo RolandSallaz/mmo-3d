@@ -54,7 +54,7 @@ import {
 } from "./inventory-store.js";
 
 import {
-  buyEquipment, tradeOre, depositAtStation, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
+  buyEquipment, exchangeOre, depositAtStation, unloadToStation, withdrawFromStation, acceptMaterialsQuest, completeMaterialsQuest, acceptAridFlight, acceptFirstDelivery, acceptWeaponFitment, completeAridFlight, completeFirstDelivery, completeWeaponFitment,
 } from "./inventory.js";
 
 const SUN = sunPosition(WORLD_SIZE);
@@ -392,7 +392,7 @@ class WorldRoom extends Room {
         client.send("inventory:error", "Смена корабля доступна после посадки в одной игровой сессии.");
         return;
       }
-      loadout.dockAction = this.sendInventory(client, () => selectInventoryShip(characterId, message));
+      loadout.dockAction = this.sendInventory(client, () => selectInventoryShip(characterId, message, player.dockTarget));
       try {
         await loadout.dockAction;
       } finally {
@@ -416,7 +416,7 @@ class WorldRoom extends Room {
         loadout.dockAction = undefined;
       }
     };
-    this.onMessage("storage:unload", dockInventoryAction(null, unloadToStation));
+    this.onMessage("storage:unload", dockInventoryAction(null, (inventory, _, port) => unloadToStation(inventory, port)));
     this.onMessage("market:trade", async (client, order) => {
       const reply = (error) => client.send("market:result", { error });
       const { characterId } = client.auth;
@@ -427,9 +427,11 @@ class WorldRoom extends Room {
         return;
       }
       const workshop = ["craft", "train", "insure"].includes(order?.side);
-      if (!order || (!workshop && !["buy", "sell"].includes(order.side)) || typeof order.item !== "string" ||
+      const batch = order?.side === "exchange";
+      if (!Number.isInteger(order?.revision) || (!batch && (
+          (!workshop && !["buy", "sell"].includes(order.side)) || typeof order.item !== "string" ||
           !Number.isInteger(order.quantity) || order.quantity < 1 || order.quantity > ORE_STOCK_LIMIT ||
-          !Number.isInteger(order.total) || !Number.isInteger(order.revision)) {
+          !Number.isInteger(order.total)))) {
         reply("Проверьте количество и цену.");
         return;
       }
@@ -442,10 +444,11 @@ class WorldRoom extends Room {
         });
         return error;
       };
-      const sellsEquipment = Object.hasOwn(ITEMS, order.item) && ITEMS[order.item].price !== undefined;
+      const lines = batch ? order.lines : [order];
+      const sellsEquipment = !batch && Object.hasOwn(ITEMS, order.item) && ITEMS[order.item].price !== undefined;
       const action = workshop || sellsEquipment
         ? commitTrade((state) => workshop ? workshopOrder(state, order) : buyEquipment(state, order))
-        : this.traders.trade(player.dockTarget, order, (total) => commitTrade((state) => tradeOre(state, order, total)));
+        : this.traders.trade(player.dockTarget, lines, () => commitTrade((state) => exchangeOre(state, lines)));
       loadout.dockAction = action;
       try {
         const error = await action;
@@ -461,10 +464,10 @@ class WorldRoom extends Room {
         loadout.dockAction = undefined;
       }
     });
-    this.onMessage("storage:deposit", dockInventoryAction(null, (inventory, message) =>
-      depositAtStation(inventory, message?.source)));
-    this.onMessage("storage:withdraw", dockInventoryAction(null, (inventory, message) =>
-      typeof message?.item === "string" && withdrawFromStation(inventory, message.item, message.destination)));
+    this.onMessage("storage:deposit", dockInventoryAction(null, (inventory, message, port) =>
+      depositAtStation(inventory, message?.source, port)));
+    this.onMessage("storage:withdraw", dockInventoryAction(null, (inventory, message, port) =>
+      typeof message?.item === "string" && withdrawFromStation(inventory, message.item, message.destination, port)));
     this.onMessage("quest:accept", dockInventoryAction("home", acceptFirstDelivery));
     this.onMessage("quest:deliver", dockInventoryAction("station", completeFirstDelivery));
     this.onMessage("quest:arid:accept", dockInventoryAction("station", acceptAridFlight));

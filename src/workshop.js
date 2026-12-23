@@ -1,3 +1,4 @@
+import { oreCapacity } from "../shared/ore-market.js";
 import { RARITIES } from "../shared/frontier.js";
 import { BUILDABLE_HULLS, ITEMS } from "../shared/inventory.js";
 import {
@@ -10,6 +11,15 @@ import "./workshop.css";
 
 export function setupWorkshop(submit) {
   const panel = document.querySelector("#workshop");
+  const sections = panel.querySelectorAll(".workshop-nav button");
+  for (const button of sections) {
+    button.addEventListener("click", () => {
+      for (const tab of sections) {
+        tab.setAttribute("aria-pressed", String(tab === button));
+        document.getElementById(tab.getAttribute("aria-controls")).hidden = tab !== button;
+      }
+    });
+  }
   const progress = document.querySelector("#pilot-progress");
   const status = document.querySelector("#workshop-status");
   const policy = document.querySelector("#ore-policy");
@@ -48,7 +58,7 @@ export function setupWorkshop(submit) {
   const recipes = Object.keys(RECIPES).map((id) => {
     const hull = BUILDABLE_HULLS[id];
     const name = ITEMS[id]?.name ?? hull.name;
-    const detail = ITEMS[id]?.description ?? `${hull.hp} HP · трюм ${hull.cargo} · ${getShipSpeed(id, engineModel().speed)} ед/с`;
+    const detail = ITEMS[id]?.description ?? `${hull.hp} HP · трюм ${hull.cargo} · руда ${oreCapacity(id)} м³ · ${getShipSpeed(id, engineModel().speed)} ед/с`;
     const action = hull ? "Построить" : "Создать";
     const list = hull ? hull.branch ? "#ship-branches" : "#vega-recipe" : "#workshop-recipes";
     const { title, hint, button } = card(document.querySelector(list), name, detail,

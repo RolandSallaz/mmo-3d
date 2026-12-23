@@ -41,3 +41,14 @@
 #port-network button[aria-pressed=true] { color:#0a1c24; background:var(--console-accent); }
 #port-network button:disabled { opacity:.5; }
 #port-network .port-row { padding:.65rem 0; border-top:1px solid var(--console-edge); }
+#port-network {
+  --console-accent:#ffcf89;
+  --console-surface:#0e1927;
+  --console-control:#192938;
+  --console-muted:#b2c5d7;
+  --console-type:"Exo 2 Variable",system-ui,sans-serif;
+  border-radius:6px;
+  font-family:var(--console-type);
+}
+#port-network #lot-summary { font-size:13px; color:#88d9c7 }
+#port-network input[readonly] { opacity:.55 }

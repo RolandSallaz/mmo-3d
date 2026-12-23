@@ -1,13 +1,16 @@
+import "./market.css";
+import { openPlayerOrders } from "./port-network.js";
 import { setupWorkshop } from "./workshop.js";
-import { catalogLevelRequirement, catalogPrice } from "../shared/workshop.js";
+import { catalogLevelRequirement, catalogPrice, MARKET_GOODS, productionCost } from "../shared/workshop.js";
 import { ITEMS, REPAIR_DROID } from "../shared/inventory.js";
 import { ENGINE_MODELS, MISSILE_MODELS } from "../shared/equipment.js";
 import { DELIVERY_PORTS } from "../shared/delivery-contracts.js";
-import { bestResale, ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
+import { bestResale, oreVolume, oreCapacity, ORE_PRODUCTION, ORE_STOCK_LIMIT, ORE_VALUES, oreOrderTotal, oreQuote } from "../shared/ore-market.js";
 import { itemIcon } from "./inventory.js";
 
 const CATALOG = ["starterLaser", "pulse", "ion", ...Object.keys(MISSILE_MODELS),
-  "shield", "scanner", REPAIR_DROID, ...Object.keys(ENGINE_MODELS)];
+  "shield", "prism", REPAIR_DROID, ...Object.keys(ENGINE_MODELS),
+  ...MARKET_GOODS.filter(id => ITEMS[id].slot === "module" && id !== REPAIR_DROID)];
 const MARKET_PORTS = Object.keys(ORE_PRODUCTION);
 const ORES = Object.keys(ORE_VALUES);
 const seconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -32,16 +35,18 @@ function itemDetail(item) {
 function catalogStats(id, item) {
   if (item.salvo) return [
     ["Ракет в залпе", item.salvo],
-    ["Урон за ракету", item.damage],
+    ["Урон за залп", item.damage * item.salvo],
+    ["Урон/с", seconds.format(item.damage * item.salvo * 1000 / item.cooldown)],
     ["Дальность", `${item.range} ед.`],
     ["Перезарядка", `${seconds.format(item.cooldown / 1000)} с`],
   ];
   if (item.slot === "weapon") return [
     ["Урон", item.damage],
+    ["Урон/с", seconds.format(item.damage * 1000 / item.cooldown)],
     ["Дальность", `${item.range} ед.`],
     ["Перезарядка", `${seconds.format(item.cooldown / 1000)} с`],
   ];
-  if (item.slot === "engine") return [["Скорость", `+${item.speedBonus} ед/с`]];
+  if (item.slot === "engine") return [["Скорость", `+${item.speedBonus} ед/с`], ["Поворот", `${item.turnSpeed} рад/с`]];
   if (item.slot === "shield") return [["Ёмкость щита", item.capacity]];
   if (id === REPAIR_DROID) return [["Ремонт корпуса", "+1 HP/с"]];
   return [];
@@ -64,29 +69,22 @@ export function setupPlanetMarket(requestInventory, trade) {
   const oreMarketEmpty = document.querySelector("#ore-market-empty");
   const exchange = document.querySelector("#ore-exchange");
   const oreQuotes = document.querySelector("#ore-market-quotes");
-  const orderTitle = document.querySelector("#ore-order-title");
-  const orderBuy = document.querySelector("#ore-order-buy");
-  const orderSell = document.querySelector("#ore-order-sell");
-  const amount = document.querySelector("#ore-quantity");
-  const slider = document.querySelector("#ore-quantity-slider");
-  const maximumButton = document.querySelector("#ore-quantity-max");
+  const space = document.querySelector("#market-space");
+  const balance = document.querySelector("#ore-balance");
   const confirm = document.querySelector("#ore-order-confirm");
   const hint = document.querySelector("#ore-order-hint");
   const tradeStatus = document.querySelector("#ore-trade-status");
   const comparison = document.querySelector("#ore-comparison-quotes");
-  const routeHint = document.querySelector("#ore-route-hint");
   const workshopButton = document.querySelector("#planet-workshop");
   const quotes = new Map();
   let port;
   let inventory;
   let pending;
   const purchaseButtons = [];
+  const cargoOffers = [];
   let repairAvailable = false;
   let missileShopAvailable = false;
   let mode;
-  let selected = ORES[0];
-  let side = "buy";
-  let orderTotal;
   let category = "all";
 
   let workshopResult;
@@ -103,55 +101,238 @@ export function setupPlanetMarket(requestInventory, trade) {
   const ownedOre = (item) => (inventory?.cargo.filter(entry => entry === item).length ?? 0) +
     (inventory?.cargoExtras?.[item] ?? 0);
 
-  function orderLimits(quote) {
-    if (!inventory || !quote) return { maximum: 0, reason: "Загружаем котировки и трюм…" };
-    const owned = ownedOre(selected);
-    if (side === "sell") {
-      const maximum = Math.min(owned, ORE_STOCK_LIMIT - quote.stock);
-      return { maximum, reason: owned ? "Склад биржи заполнен." : "Этой руды нет в трюме." };
-    }
-    if (!quote.stock) return { maximum: 0, reason: "На складе нет этой руды." };
-    if (!owned && !inventory.cargo.includes(null)) return { maximum: 0, reason: "В трюме нет свободной ячейки." };
-    let maximum = 0;
-    let total = 0;
-    for (; maximum < quote.stock; maximum++) {
-      total += oreQuote(port, selected, quote.stock - maximum).ask;
-      if (total > inventory.credits) break;
-    }
-    return { maximum, reason: "Недостаточно кредитов." };
+  const basket = new Map();
+  const lines = document.querySelector("#ore-lines");
+  const receipt = document.querySelector("#last-exchange");
+  let submitted;
+  function showReceipt() {
+    receipt.replaceChildren(...submitted.map(({ item, quantity, side, total }) => {
+      const row = document.createElement("div");
+      const sum = document.createElement("b");
+      const sold = side === "sell";
+      sum.textContent = (sold ? "+" : "−") + money(total);
+      row.append(ITEMS[item].name + " × " + quantity, sum);
+      return row;
+    }));
+    receipt.hidden = false;
   }
 
-  function updateOrder(clampAmount = false) {
-    const quote = quotes.get(`${port}:${selected}`);
-    const { maximum, reason } = orderLimits(quote);
-    amount.min = slider.min = maximum ? 1 : 0;
-    amount.max = slider.max = maximum;
-    if (clampAmount) amount.value = maximum ? Math.max(1, Math.min(amount.valueAsNumber || 1, maximum)) : 0;
-    const units = amount.valueAsNumber;
-    const valid = Number.isInteger(units) && units > 0 && units <= maximum;
-    if (valid) slider.value = units;
-    const buying = side === "buy";
-    orderTotal = valid ? oreOrderTotal(port, selected, quote.stock, side, units) : undefined;
-    const route = valid && buying && bestResale(quotes, port, selected, units);
-    routeHint.textContent = route
-      ? `Перепродажа ${units} ед. · ${DELIVERY_PORTS[route.port].name} · +${route.profit} кр. по текущим ценам`
-      : "";
-    orderBuy.setAttribute("aria-pressed", String(buying));
-    orderSell.setAttribute("aria-pressed", String(!buying));
-    orderBuy.disabled = orderSell.disabled = Boolean(pending);
-    amount.disabled = slider.disabled = maximumButton.disabled = !maximum || Boolean(pending);
-    confirm.disabled = !valid || Boolean(pending);
-    confirm.textContent = `${buying ? "Купить" : "Продать"}${valid ? ` · ${orderTotal} кр.` : ""}`;
-    hint.textContent = !maximum ? reason : valid ? `Доступно до ${maximum} ед.` : `Укажите от 1 до ${maximum} ед.`;
+  const clear = document.querySelector("#clear-order");
+  const sellAll = document.querySelector("#sell-all");
+  const book = document.querySelector("#price-book");
+  const priceItem = document.querySelector("#price-item");
+  const money = value => value.toLocaleString("ru-RU") + " кр.";
+  const quoteFor = item => quotes.get(`${port}:${item}`);
+  const available = item => Math.min(ownedOre(item), ORE_STOCK_LIMIT - (quoteFor(item)?.stock ?? ORE_STOCK_LIMIT));
+
+  function button(label, text, click) {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.setAttribute("aria-label", label);
+    control.textContent = text;
+    control.onclick = click;
+    return control;
   }
+
+  // Keep each line mounted while quotes change so keyboard focus and edits survive.
+  const rows = new Map(ORES.map(item => {
+    const name = ITEMS[item].name;
+    const row = oreQuotes.insertRow();
+    const heading = document.createElement("th");
+    heading.scope = "row";
+    const resource = document.createElement("div");
+    resource.append(itemIcon(item), name);
+    heading.append(resource);
+    row.append(heading);
+    const stock = row.insertCell();
+    const owned = row.insertCell();
+    const buyPrice = button("Купить · " + name, "", () => add(item, "buy"));
+    const sellPrice = button("Продать · " + name, "", () => add(item, "sell"));
+    row.insertCell().append(buyPrice);
+    row.insertCell().append(sellPrice);
+
+    const line = document.createElement("div");
+    line.className = "order-line";
+    const label = document.createElement("strong");
+    const sum = document.createElement("b");
+    const remove = button("Убрать · " + name, "×", () => change(item, 0));
+    remove.className = "remove-line";
+    const controls = document.createElement("div");
+    controls.className = "line-quantity";
+    const quantity = document.createElement("input");
+    quantity.type = "number";
+    quantity.inputMode = "numeric";
+    quantity.min = 1;
+    quantity.required = true;
+    quantity.setAttribute("aria-label", "Количество · " + name);
+    quantity.oninput = () => {
+      basket.get(item).quantity = quantity.valueAsNumber;
+      edited();
+    };
+    quantity.onblur = () => {
+      if (basket.has(item) && !quantity.value) change(item, 1);
+    };
+    const less = button("Меньше · " + name, "−", () => change(item, quantity.valueAsNumber - 1));
+    const more = button("Больше · " + name, "+", () => change(item, quantity.valueAsNumber + 1));
+    const max = button("Максимум · " + name, "Макс.", () => change(item, Number(max.value)));
+    controls.append(less, quantity, more, max);
+    const detail = document.createElement("small");
+    const route = document.createElement("small");
+    route.className = "line-route";
+    line.append(label, sum, remove, controls, detail, route);
+    line.hidden = true;
+    lines.append(line);
+    priceItem.add(new Option(name, item));
+    return [item, { row, stock, owned, buyPrice, sellPrice, line, label, sum, controls, quantity, less, more, max, remove, detail, route }];
+  }));
+
+  function edited() {
+    tradeStatus.textContent = "";
+    receipt.hidden = true;
+    updateOrder();
+  }
+
+  function change(item, quantity) {
+    if (pending || !basket.has(item)) return;
+    if (quantity <= 0) basket.delete(item);
+    else basket.get(item).quantity = quantity;
+    edited();
+  }
+
+  function add(item, side) {
+    if (pending) return;
+    const old = basket.get(item);
+    const quantity = old?.side === side && Number.isInteger(old.quantity) ? old.quantity + 1 : 1;
+    basket.set(item, { item, side, quantity });
+    priceItem.value = item;
+    edited();
+    const line = rows.get(item).line;
+    if (lines.scrollHeight > lines.clientHeight) lines.scrollTop = line.offsetTop - lines.offsetTop;
+  }
+
+  function updateOrder() {
+    let occupied = inventory?.cargo.filter(Boolean).length ?? 0;
+    const capacity = inventory?.cargo.length ?? 0;
+    const credits = inventory?.credits ?? 0;
+    let net = 0;
+    const volume = oreVolume(inventory);
+    const holdLimit = oreCapacity(inventory?.shipModel);
+    let projected = volume;
+    let error = "";
+    for (const entry of basket.values()) {
+      const { item, quantity, side } = entry;
+      const stock = quoteFor(item)?.stock ?? 0;
+      const buying = side === "buy";
+      const limit = buying ? stock : available(item);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > limit) {
+        error = limit ? `${ITEMS[item].name} · от 1 до ${limit} ед.` : ITEMS[item].name + " недоступна";
+        entry.total = null;
+        continue;
+      }
+      entry.total = oreOrderTotal(port, item, stock, side, quantity);
+      net += buying ? -entry.total : entry.total;
+      projected += buying ? quantity : -quantity;
+      if (buying && !ownedOre(item)) occupied++;
+      if (!buying) {
+        const extras = inventory.cargoExtras?.[item] ?? 0;
+        occupied -= Math.max(0, quantity - extras);
+      }
+    }
+    if (!error && credits + net < 0) error = "Не хватает " + money(-credits - net);
+    if (!error && projected > Math.max(volume, holdLimit)) error = "Не хватает места для руды.";
+    if (!error && occupied > capacity) error = "Освободите место в трюме.";
+    for (const [item, view] of rows) {
+      const quote = quoteFor(item);
+      view.row.hidden = !quote;
+      const entry = basket.get(item);
+      view.line.hidden = !entry || !quote;
+      if (!quote) continue;
+      const { stock, ask, bid } = quote;
+      const owned = ownedOre(item);
+      const buying = entry?.side === "buy";
+      view.row.dataset.side = entry?.side ?? "";
+      view.stock.textContent = stock;
+      view.owned.textContent = owned;
+      view.buyPrice.textContent = stock ? money(ask) : "—";
+      view.sellPrice.textContent = stock < ORE_STOCK_LIMIT ? money(bid) : "—";
+      view.buyPrice.disabled = Boolean(pending) || !stock || (buying && entry.quantity >= stock);
+      view.sellPrice.disabled = Boolean(pending) || !available(item) || (!buying && entry?.quantity >= available(item));
+      if (!entry) continue;
+      const { quantity, total } = entry;
+      const limit = buying ? stock : available(item);
+      view.line.dataset.side = entry.side;
+      view.label.textContent = (buying ? "Купить" : "Продать") + " · " + ITEMS[item].name;
+      view.sum.textContent = total == null ? "—" : (buying ? "−" : "+") + money(total);
+      if (view.quantity.valueAsNumber !== quantity && Number.isFinite(quantity)) view.quantity.value = quantity;
+      view.quantity.max = limit;
+      view.quantity.disabled = view.remove.disabled = Boolean(pending);
+      view.less.disabled = Boolean(pending) || !quantity;
+      view.more.disabled = Boolean(pending) || !quantity || quantity >= limit;
+      let max = limit;
+      if (buying) {
+        const budget = credits + net + (total ?? 0);
+        let cost = 0;
+        max = 0;
+        while (max < stock && (cost += oreQuote(port, item, stock - max).ask) <= budget) max++;
+      }
+      if (buying) max = Math.min(max, Math.max(0, holdLimit - projected + (total == null ? 0 : quantity)));
+      view.max.disabled = Boolean(pending) || !max || max === quantity;
+      view.max.value = max;
+      view.detail.textContent = total == null ? "" : "В трюме " + owned + " → " + (owned + (buying ? quantity : -quantity));
+      const route = buying && total && bestResale(quotes, port, item, quantity);
+      view.route.textContent = route ? `Перепродажа · ${DELIVERY_PORTS[route.port].name}  +${money(route.profit)}` : "";
+    }
+    space.textContent = "Руда  " + volume + (basket.size && !error ? " → " + projected : "") + " / " + holdLimit + " м³";
+    sellAll.disabled = Boolean(pending) || !ORES.some(available);
+    clear.hidden = !basket.size;
+    clear.disabled = Boolean(pending);
+    document.querySelector("#empty-order").hidden = Boolean(basket.size) || !receipt.hidden;
+    const title = basket.size ? "Ваша сделка · " + basket.size : "Ваша сделка";
+    document.querySelector("#ore-order-title").textContent = receipt.hidden ? title : "Последняя сделка";
+    if (!receipt.hidden) net = submitted.reduce((sum, line) => sum + (line.side === "buy" ? -line.total : line.total), 0);
+    const netLabel = receipt.hidden ? (net < 0 ? "К оплате" : "К получению") : (net < 0 ? "Списано" : "Получено");
+    document.querySelector("#ore-net-label").textContent = net ? netLabel : "Итого";
+    document.querySelector("#ore-net").textContent = money(Math.abs(net));
+    balance.textContent = error ? "—" : money(receipt.hidden ? credits + net : credits);
+    confirm.hidden = !receipt.hidden;
+    hint.textContent = error;
+    confirm.disabled = !basket.size || Boolean(pending || error);
+    confirm.textContent = pending === "ore" ? "Обмен…" : "Подтвердить обмен";
+  }
+
+  clear.onclick = () => { basket.clear(); edited(); };
+  sellAll.onclick = () => {
+    for (const item of ORES) {
+      const quantity = available(item);
+      if (quantity) basket.set(item, { item, side: "sell", quantity });
+    }
+    edited();
+  };
+  confirm.onclick = () => {
+    if (confirm.disabled) return;
+    pending = "ore";
+    tradeStatus.textContent = "";
+    receipt.hidden = true;
+    updateOrder();
+    updatePurchases();
+    submitted = Array.from(basket.values(), line => ({ ...line }));
+    trade({ side: "exchange", lines: submitted, revision: inventory.revision });
+  };
+  document.querySelector("#compare-ports").onclick = () => {
+    renderComparison();
+    book.showModal();
+  };
+  priceItem.onchange = renderComparison;
 
   function renderComparison() {
+    const selected = priceItem.value;
     const offers = MARKET_PORTS.filter((other) => other !== port).flatMap((other) => {
       const quote = quotes.get(`${other}:${selected}`);
       return quote ? [{ other, quote }] : [];
     });
     const lowest = Math.min(...offers.filter(({ quote }) => quote.stock > 0).map(({ quote }) => quote.ask));
     const highest = Math.max(...offers.filter(({ quote }) => quote.stock < ORE_STOCK_LIMIT).map(({ quote }) => quote.bid));
+    offers.sort((a, b) => (b.quote.stock < ORE_STOCK_LIMIT ? b.quote.bid : 0) - (a.quote.stock < ORE_STOCK_LIMIT ? a.quote.bid : 0));
     comparison.replaceChildren(...offers.map(({ other, quote }) => {
       const row = document.createElement("tr");
       const name = document.createElement("th");
@@ -168,87 +349,8 @@ export function setupPlanetMarket(requestInventory, trade) {
     }));
   }
 
-  function selectOre(item, tradeSide) {
-    if (pending) return;
-    const changed = selected !== item;
-    if (changed || side !== tradeSide) {
-      amount.value = 1;
-      tradeStatus.textContent = "";
-    }
-    selected = item;
-    side = tradeSide;
-    if (changed) renderOreHeading();
-    renderOreTable();
-    if (changed) renderComparison();
-    updateOrder(true);
-  }
-
-  function selectButton(item, label, tradeSide) {
-    const button = document.createElement("button");
-    button.type = "button";
-    if (label) button.setAttribute("aria-label", `${label} · ${ITEMS[item].name}`);
-    button.addEventListener("click", () => {
-      selectOre(item, tradeSide ?? side);
-      if (tradeSide) orderTitle.scrollIntoView({ block: "nearest" });
-    });
-    return button;
-  }
-
-  const oreRows = new Map(ORES.map((item) => {
-    const row = document.createElement("tr");
-    const name = document.createElement("th");
-    name.scope = "row";
-    const pick = selectButton(item);
-    pick.className = "ore-quote-heading";
-    pick.append(itemIcon(item), ITEMS[item].name);
-    name.append(pick);
-    const stock = document.createElement("td");
-    const owned = document.createElement("td");
-    const ask = selectButton(item, "Купить", "buy");
-    const bid = selectButton(item, "Продать", "sell");
-    const buyPrice = document.createElement("td");
-    const sellPrice = document.createElement("td");
-    buyPrice.append(ask);
-    sellPrice.append(bid);
-    row.append(name, stock, buyPrice, owned, sellPrice);
-    oreQuotes.append(row);
-    return [item, { row, pick, stock, owned, ask, bid }];
-  }));
-
-  function renderOreHeading() {
-    orderTitle.replaceChildren(itemIcon(selected), ITEMS[selected].name);
-  }
-
-  function renderOreTable() {
-    for (const [item, { row, pick, stock, owned, ask, bid }] of oreRows) {
-      const quote = quotes.get(`${port}:${item}`);
-      row.hidden = !quote;
-      if (!quote) continue;
-      pick.setAttribute("aria-pressed", String(item === selected));
-      stock.textContent = quote.stock;
-      owned.textContent = ownedOre(item);
-      ask.textContent = quote.stock ? quote.ask : "—";
-      bid.textContent = quote.stock < ORE_STOCK_LIMIT ? quote.bid : "—";
-    }
-  }
-
-  orderBuy.addEventListener("click", () => selectOre(selected, "buy"));
-  orderSell.addEventListener("click", () => selectOre(selected, "sell"));
-  amount.addEventListener("input", () => updateOrder());
-  slider.addEventListener("input", () => { amount.value = slider.value; updateOrder(); });
-  maximumButton.addEventListener("click", () => { amount.value = amount.max; updateOrder(); });
-  confirm.addEventListener("click", () => {
-    if (confirm.disabled) return;
-    pending = "ore";
-    tradeStatus.textContent = "Проводим сделку…";
-    updateOrder();
-    updatePurchases();
-    trade({ item: selected, side, quantity: amount.valueAsNumber, total: orderTotal, revision: inventory.revision });
-  });
-  renderOreHeading();
-
   function forSale(id) {
-    return ITEMS[id].price !== undefined && (id === REPAIR_DROID ? repairAvailable : missileShopAvailable);
+    return ITEMS[id].price !== undefined && (id === REPAIR_DROID ? repairAvailable : !ITEMS[id].salvo || missileShopAvailable);
   }
 
   function purchaseBlock(id, price) {
@@ -261,7 +363,32 @@ export function setupPlanetMarket(requestInventory, trade) {
     return "";
   }
 
+  function offerOre(id) {
+    if (pending || !quotes.has(`${port}:${id}`)) return;
+    show("ore");
+    priceItem.value = id;
+    basket.set(id, { item: id, side: "sell", quantity: available(id) });
+    edited();
+    rows.get(id).quantity.focus();
+  }
+
+  function updateCargoOffers() {
+    for (const { id, quantity, spec, button } of cargoOffers) {
+      const quote = quotes.get(`${port}:${id}`);
+      const available = quote && Math.min(quantity, ORE_STOCK_LIMIT - quote.stock);
+      button.hidden = !quote;
+      button.disabled = !available || Boolean(pending);
+      if (available) {
+        const revenue = oreOrderTotal(port, id, quote.stock, "sell", available);
+        spec.textContent = `За ${available} ед. · ${revenue} кр.`;
+      } else {
+        spec.textContent = quote ? "Склад биржи заполнен" : "В этом порту нет биржи";
+      }
+    }
+  }
+
   function updatePurchases() {
+    updateCargoOffers();
     workshop.update(inventory, !port || Boolean(pending));
     for (const { id, button, availability, price } of purchaseButtons) {
       const reason = purchaseBlock(id, price);
@@ -272,6 +399,7 @@ export function setupPlanetMarket(requestInventory, trade) {
 
   function showItems(items) {
     purchaseButtons.length = 0;
+    cargoOffers.length = 0;
     list.replaceChildren(...items.map(([id, quantity]) => {
       const row = document.createElement("li");
       const item = ITEMS[id];
@@ -292,6 +420,20 @@ export function setupPlanetMarket(requestInventory, trade) {
         count.className = "market-item-count";
         count.textContent = `×${quantity}`;
         row.append(count);
+        if (Object.hasOwn(ORE_VALUES, id)) {
+          const sellOre = document.createElement("button");
+          sellOre.type = "button";
+          sellOre.className = "console-action cargo-sell";
+          sellOre.textContent = "Продать";
+          sellOre.setAttribute("aria-label", "Продать · " + item.name);
+          sellOre.onclick = () => offerOre(id);
+          cargoOffers.push({ id, quantity, spec, button: sellOre });
+          row.append(sellOre);
+        } else if (MARKET_GOODS.includes(id)) {
+          const offer = button("Выставить · " + item.name, "На рынок", () => openPlayerOrders(id));
+          offer.className = "console-action cargo-sell";
+          row.append(offer);
+        }
         return row;
       }
       const stats = catalogStats(id, item);
@@ -312,6 +454,13 @@ export function setupPlanetMarket(requestInventory, trade) {
         const description = document.createElement("small");
         description.textContent = item.description;
         details.append(description);
+      }
+      const estimate = productionCost(id, inventory);
+      if (estimate) {
+        const cost = document.createElement("small");
+        cost.textContent = "Сборка ≈ " + estimate + " кр.";
+        cost.title = "Материалы по базовым ценам и работа с учётом навыка инженера";
+        details.append(cost);
       }
       const action = document.createElement("div");
       action.className = "market-card-action";
@@ -336,7 +485,10 @@ export function setupPlanetMarket(requestInventory, trade) {
         });
         purchaseButtons.push({ id, button: purchase, availability, price });
         action.append(purchase);
-      } else availability.textContent = "Нет в продаже";
+      } else availability.textContent = "Производство";
+      const orders = button("Рынок игроков · " + item.name, "Заказы игроков ↗", () => openPlayerOrders(id));
+      orders.className = "player-orders";
+      action.append(orders);
       row.append(action);
       return row;
     }));
@@ -351,6 +503,7 @@ export function setupPlanetMarket(requestInventory, trade) {
       (!inStock.checked || forSale(id)) &&
       searchKey(ITEMS[id].name).includes(query));
     if (category === "all") items.sort((a, b) => Number(forSale(b)) - Number(forSale(a)));
+    document.querySelector("#market-count").textContent = "Найдено: " + items.length;
     catalogEmpty.hidden = items.length > 0;
     showItems(items.map((id) => [id]));
   }
@@ -368,6 +521,7 @@ export function setupPlanetMarket(requestInventory, trade) {
     goods.dataset.mode = mode;
     goods.scrollTop = 0;
     purchaseButtons.length = 0;
+    cargoOffers.length = 0;
     list.replaceChildren();
     status.textContent = "";
     catalogControls.hidden = mode !== "buy";
@@ -409,6 +563,11 @@ export function setupPlanetMarket(requestInventory, trade) {
       const changedPort = location !== port;
       if (changedPort) {
         port = location;
+        document.querySelector("#ore-port-name").textContent = DELIVERY_PORTS[port]?.name ?? "Рынок руды";
+        receipt.hidden = true;
+        submitted = undefined;
+        basket.clear();
+        book.close();
         tradeStatus.textContent = "";
         updatePurchases();
       }
@@ -428,15 +587,11 @@ export function setupPlanetMarket(requestInventory, trade) {
       if (!changed) return;
       quotes.clear();
       if (active) for (const [key, { stock, ask, bid }] of active) quotes.set(key, { stock, ask, bid });
-      const first = ORES.find((item) => quotes.has(`${port}:${item}`));
-      exchange.hidden = !first;
-      oreMarketEmpty.hidden = Boolean(first);
-      if (!first) return;
-      if (!quotes.has(`${port}:${selected}`)) selected = first;
-      renderOreHeading();
-      renderOreTable();
-      renderComparison();
-      updateOrder(true);
+      updateCargoOffers();
+      exchange.hidden = !ORES.some(quoteFor);
+      oreMarketEmpty.hidden = !exchange.hidden;
+      if (book.open) renderComparison();
+      updateOrder();
     },
     tradeResult(error) {
       if (pending === "workshop") workshop.feedback(error ?? workshopResult);
@@ -444,8 +599,12 @@ export function setupPlanetMarket(requestInventory, trade) {
         const feedback = pending === "equipment" ? status : tradeStatus;
         feedback.textContent = error ?? "Сделка проведена.";
       }
+      if (!error && pending === "ore" && submitted) {
+        basket.clear();
+        showReceipt();
+      }
       pending = undefined;
-      updateOrder(true);
+      updateOrder();
       updatePurchases();
     },
     reset() {
@@ -457,14 +616,11 @@ export function setupPlanetMarket(requestInventory, trade) {
       updatePurchases();
     },
     update(snapshot) {
-      const discountChanged = inventory?.skills?.merchant !== snapshot.skills?.merchant;
+      const discountChanged = inventory?.skills?.merchant !== snapshot.skills?.merchant || inventory?.skills?.engineer !== snapshot.skills?.engineer;
       inventory = snapshot;
       if (mode === "buy" && discountChanged) showCatalog();
-      updatePurchases();
-      if (!exchange.hidden) {
-        renderOreTable();
-        updateOrder(true);
-      }
+      else if (mode !== "sell") updatePurchases();
+      updateOrder();
       if (mode !== "sell") return;
       const quantities = new Map();
       for (const id of snapshot.cargo) {

@@ -6,7 +6,7 @@ import { deliveryOffers } from "../../server/delivery-contracts.js";
 import { recordOrePickup, workshopOrder } from "../../server/workshop.js";
 import { CARGO_SIZE } from "../../shared/inventory.js";
 import { bestResale, oreOrderTotal } from "../../shared/ore-market.js";
-import { catalogPrice, pilotProgress, recipeQuote } from "../../shared/workshop.js";
+import { catalogPrice, pilotProgress, recipeQuote, productionCost, orderFee, MARKET_GOODS } from "../../shared/workshop.js";
 
 function order(state, side, item, total = 0) {
   return workshopOrder(state, { side, item, quantity: 1, total });
@@ -65,9 +65,9 @@ test("experience and skill points gate mining yields, delivery rewards and shop 
   assert.equal(pilotProgress(pilot).points, 1);
   assert.equal(deliveryOffers(pilot, "test", "planet")[0].credits, Math.floor(base.credits * 1.05));
   assert.equal(recipeQuote(pilot, "engine30").total, 14);
-  assert.equal(catalogPrice(pilot, "repairDroid"), 143);
-  pilot.credits = 143;
-  assert.equal(buyEquipment(pilot, { item: "repairDroid", quantity: 1, total: 143, side: "buy" }), undefined);
+  assert.equal(catalogPrice(pilot, "repairDroid"), 323);
+  pilot.credits = 323;
+  assert.equal(buyEquipment(pilot, { item: "repairDroid", quantity: 1, total: 323, side: "buy" }), undefined);
   assert.equal(pilot.credits, 0);
 });
 
@@ -124,4 +124,19 @@ test("Falcon has a shorter laser cooldown", () => {
   const cooldown = model => fireLasers({ x: 200, y: 200, heading: 0, model, weaponLeft: "starterLaser" },
     { x: 200, y: 150 }, [0,0,0], 1, 1000)[0].cooldown;
   assert.equal(cooldown("falcon"), Math.round(cooldown("vega") * .85));
+});
+
+test("manufacturing uses intermediate parts, skill discounts and rocket level requirements", () => {
+  const pilot = { ...createInventory(), credits: 5000, cargo: ["missile3", "cobaltOre", "iridiumOre", null],
+    cargoExtras: { cobaltOre: 3, iridiumOre: 2 } };
+  assert.ok(MARKET_GOODS.includes("ion"));
+  assert.equal(productionCost("missile4"), 1775);
+  assert.ok(productionCost("missile4", {skills: { engineer: 2 }}) < 1775);
+  assert.equal(orderFee("missile4", 2000), 60);
+  assert.equal(orderFee("ironOre", 2000), 0);
+  assert.match(order(pilot, "craft", "missile4", 240), /7-го уровня/);
+  pilot.pilotXp = 250;
+  assert.equal(order(pilot, "craft", "missile4", 240), undefined);
+  assert.deepEqual(pilot.cargo, ["missile4", null, null, null]);
+  assert.equal(pilot.credits, 4760);
 });

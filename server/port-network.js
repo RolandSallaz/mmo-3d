@@ -1,6 +1,7 @@
+import { MARKET_GOODS, catalogLevelRequirement, orderFee } from "../shared/workshop.js";
 import { randomBytes } from "node:crypto";
-import { ORE_VALUES } from "../shared/ore-market.js";
-import { tradeOre } from "./inventory.js";
+import { ORE_VALUES, oreSpace } from "../shared/ore-market.js";
+import { tradeOre, storeAtPort } from "./inventory.js";
 
 export async function initializePorts(pool) {
   await pool.query(`
@@ -29,7 +30,14 @@ function requireValue(ok, message = "Проверьте параметры оп�
   if (!ok) throw new Notice(message);
 }
 function transfer(inventory, item, quantity, receive, total = 0) {
-  const error = tradeOre(inventory, { item, quantity, side: receive ? "buy" : "sell" }, total, false);
+  if (!Object.hasOwn(ORE_VALUES, item)) {
+    requireValue(MARKET_GOODS.includes(item) && quantity === 1);
+    const slot = inventory.cargo.indexOf(receive ? null : item);
+    requireValue(slot !== -1, receive ? "Освободите ячейку в трюме." : "Предмет должен быть в трюме.");
+    inventory.cargo[slot] = receive ? item : null;
+    return;
+  }
+  const error = tradeOre(inventory, { item, quantity, side: receive ? "buy" : "sell" }, total);
   requireValue(!error, error);
 }
 function changeCredits(inventory, delta) {
@@ -39,7 +47,10 @@ function changeCredits(inventory, delta) {
 async function orders(db, pilot, port, inventory, msg) {
   const { action, item, quantity, total } = msg;
   if (action === "offer" || action === "request") {
-    requireValue(typeof item === "string" && Object.hasOwn(ORE_VALUES, item));
+    requireValue(MARKET_GOODS.includes(item));
+    requireValue(Object.hasOwn(ORE_VALUES, item) || quantity === 1, "Снаряжение и сплавы продаются поштучно.");
+    const restriction = catalogLevelRequirement(inventory, item);
+    if (action === "request") requireValue(!restriction, restriction);
     requireValue(Number.isInteger(quantity) && quantity > 0 && quantity <= 80);
     requireValue(Number.isInteger(total) && total > 0 && total <= 100000);
     const count = await db.query("SELECT 1 FROM port_orders WHERE owner=$1 LIMIT 10", [pilot]);
@@ -55,12 +66,23 @@ async function orders(db, pilot, port, inventory, msg) {
   requireValue(lot, "Заказ уже закрыт.");
   if (action === "settle") {
     requireValue(lot.owner === pilot && msg.filled === lot.filled, "Состояние заказа изменилось.");
-    if (lot.requested === lot.filled) transfer(inventory, lot.item, lot.quantity, true);
-    else changeCredits(inventory, lot.total);
+    if (lot.requested === lot.filled) {
+      if (Object.hasOwn(ORE_VALUES, lot.item) && lot.quantity > oreSpace(inventory)) {
+        storeAtPort(inventory, port, lot.item, lot.quantity);
+      } else transfer(inventory, lot.item, lot.quantity, true);
+    }
+    else changeCredits(inventory, lot.total - (lot.filled ? orderFee(lot.item, lot.total) : 0));
     await db.query("DELETE FROM port_orders WHERE id=$1", [lot.id]);
   } else {
     requireValue(action === "fill" && !lot.filled && lot.owner !== pilot, "Заказ недоступен.");
-    transfer(inventory, lot.item, lot.quantity, !lot.requested, lot.total);
+    const restriction = catalogLevelRequirement(inventory, lot.item);
+    if (!lot.requested) requireValue(!restriction, restriction);
+    if (Object.hasOwn(ORE_VALUES, lot.item)) {
+      transfer(inventory, lot.item, lot.quantity, !lot.requested, lot.total);
+    } else {
+      transfer(inventory, lot.item, lot.quantity, !lot.requested);
+      changeCredits(inventory, lot.requested ? lot.total - orderFee(lot.item, lot.total) : -lot.total);
+    }
     await db.query("UPDATE port_orders SET filled=true WHERE id=$1", [lot.id]);
   }
 }

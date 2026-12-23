@@ -1,3 +1,4 @@
+import { ORE_VALUES, oreSpace } from "../shared/ore-market.js";
 import { recordEncounter, recordSurvey } from "./career.js";
 import { recordOrePickup } from "./workshop.js";
 import { isStackableCargo } from "../shared/inventory.js";
@@ -154,8 +155,8 @@ export function applyInventoryMove(characterId, message) {
     moveInventoryItem(inventory, message.source, message.destination));
 }
 
-export function selectInventoryShip(characterId, message) {
-  return updateInventory(characterId, message, (inventory) => switchInventoryShip(inventory, message.shipId));
+export function selectInventoryShip(characterId, message, port) {
+  return updateInventory(characterId, message, (inventory) => switchInventoryShip(inventory, message.shipId, port));
 }
 
 export function updateQuest(characterId, message, change) {
@@ -189,6 +190,7 @@ export function saveEncounter(characterId, kind, sector) {
 export async function collectCargo(characterId, item, anomaly = false) {
   let collected = false;
   const inventory = await updateInventory(characterId, undefined, (state) => {
+    if (Object.hasOwn(ORE_VALUES, item) && !oreSpace(state)) return false;
     if (isStackableCargo(item) && state.cargo.includes(item)) {
       state.cargoExtras ??= {};
       state.cargoExtras[item] = (state.cargoExtras[item] ?? 0) + 1;
