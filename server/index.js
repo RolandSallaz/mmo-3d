@@ -25,7 +25,7 @@ import { WebSocketTransport } from "@colyseus/ws-transport";
 import { Player, PirateShip, Missile, Meteorite, Noctil, SlimeCharge, SpaceLoot, TradeQuote, WorldState } from "./world-state.js";
 import { engineModel, MISSILE_MODEL, MISSILE_MODELS, SHIELD_MODELS, WEAPON_MOUNTS } from "../shared/equipment.js";
 import {
-  ITEMS, NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, REPAIR_DROID, hullHp, STARTER_HULL,
+  workingEquipment, ITEMS, NOCTIL_PICKUP_RANGE, NOCTIL_SLIME, COURIER_HULL, QUEST_NOCTIL_COUNT, REPAIR_DROID, hullHp, STARTER_HULL,
 } from "../shared/inventory.js";
 import { repairHull, resetHullRepair } from "./hull-repair.js";
 import { createNoctilBrain } from "./noctil-ai.js";
@@ -36,7 +36,7 @@ import { Parties } from "./party.js";
 import { factionOf, sameFaction } from "../shared/factions.js";
 import { initializeAccounts, authenticate } from "./accounts.js";
 import { acceptDeliveryContract, cancelDeliveryContract, completeDeliveryContract, deliveryOffers } from "./delivery-contracts.js";
-import { ORE_STOCK_LIMIT } from "../shared/ore-market.js";
+import { ORE_STOCK_LIMIT, ORE_VALUES } from "../shared/ore-market.js";
 import { PirateFleet } from "./pirate-fleet.js";
 import { SecurityFleet } from "./security-fleet.js";
 import { advanceFlight, FLIGHT_TICK_MS } from "../shared/flight.js";
@@ -49,7 +49,7 @@ import {
 } from "../shared/world.js";
 
 import {
-  pool, applyInventoryMove, collectCargo, getInventory, initializeInventoryStore, loadCharacter, loseCargoOnDeath,
+  pool, applyInventoryMove, collectCargo, getInventory, initializeInventoryStore, loadCharacter, loseCargoOnDeath, wearAfterFlight,
   payPirateToll, saveEncounter, saveFlightPosition, saveLastBase, saveQuestAsteroid, saveQuestNoctil, selectInventoryShip, updateQuest,
 } from "./inventory-store.js";
 
@@ -220,10 +220,11 @@ function snapshotPosition(positions, ship) {
   position.y = ship.y;
 }
 
-function updateLoadout(characterId, { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils }) {
+function updateLoadout(characterId, { equipment: installed, wear, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils }) {
   const loadout = activeLoadouts.get(characterId);
   if (!loadout) return;
   if (revision >= loadout.revision) {
+    const equipment = workingEquipment({ equipment: installed, wear });
     loadout.revision = revision;
     loadout.shipModel = shipModel ?? "";
     loadout.activeShipId = activeShipId;
@@ -328,6 +329,15 @@ class WorldRoom extends Room {
     this.traders = new TraderFleet(this.state, (data) => new Player(data), (data) => new TradeQuote(data),
       (target) => this.dockPosition(target), performance.now());
     this.marketStore = await restoreMarket(pool, this.traders);
+    this.onMessage("market:history", (client, message) => {
+      const player = this.state.players.get(client.sessionId);
+      const item = message?.item;
+      if (player?.landing !== "landed" || typeof item !== "string" || !Object.hasOwn(ORE_VALUES, item)) return;
+      const port = player.dockTarget;
+      const key = port + ":" + item;
+      const points = this.traders.market.has(key) ? this.marketStore.history(key) : [];
+      client.send("market:history", { item, port, points });
+    });
     this.clock.setInterval(() => {
       void this.marketStore.save().catch(error => console.error("Save market:", error.message));
       for (const client of this.clients) {
@@ -426,7 +436,7 @@ class WorldRoom extends Room {
         reply("Дождитесь посадки и завершения предыдущей операции.");
         return;
       }
-      const workshop = ["craft", "train", "insure"].includes(order?.side);
+      const workshop = ["craft", "train", "insure", "repair"].includes(order?.side);
       const batch = order?.side === "exchange";
       if (!Number.isInteger(order?.revision) || (!batch && (
           (!workshop && !["buy", "sell"].includes(order.side)) || typeof order.item !== "string" ||
@@ -1231,6 +1241,13 @@ class WorldRoom extends Room {
         }
         const pilot = this.pilots.get(player);
         pilot.lastBase = player.dockTarget;
+        const loadout = activeLoadouts.get(pilot.characterId);
+        const shipId = loadout.shipIds.get(player);
+        const action = this.sendInventory(client, () => wearAfterFlight(pilot.characterId, shipId, player.hp < player.maxHp));
+        loadout.dockAction = action;
+        void action.finally(() => {
+          if (loadout.dockAction === action) loadout.dockAction = undefined;
+        });
         void saveLastBase(pilot.characterId, pilot.lastBase).catch((error) => {
           console.error("Last base:", error.message);
         });

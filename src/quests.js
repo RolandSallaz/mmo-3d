@@ -3,7 +3,7 @@ import { factionOf } from "../shared/factions.js";
 import "./quests.css";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, ITEMS,
-  QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, hasMountedLaser,
+  QUEST_NOCTIL_COUNT, hasWorkingEngine, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, hasMountedLaser,
 } from "../shared/inventory.js";
 import {
   CONTRACT_CARGO, DELIVERY_LOADS, DELIVERY_PORTS, FIRST_DELIVERY, deliveryFine, deliveryTerms,
@@ -245,7 +245,7 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
       ];
     }
     if (id === "aridFlight") {
-      const equipped = Boolean(snapshot.equipment.engine || snapshot.aridWeaponReplacement);
+      const equipped = Boolean(hasWorkingEngine(snapshot) || snapshot.aridWeaponReplacement);
       return [
         ...(snapshot.aridWeaponReplacement ? [] : [{ label: "Установить двигатель в ангаре", done: equipped }]),
         { label: "Сесть на планету", done: equipped && location === originFaction.second, target: originFaction.second },
@@ -404,7 +404,7 @@ export function setupQuests(send, inspectItem, { showTarget, targetChanged, show
     const needsCargoSlot = delivery || (flight && snapshot?.aridEngineReplacement);
     const atFinish = location === quest.finish;
     const ready = delivery ? snapshot?.cargo.includes(cargoId)
-      : flight ? snapshot?.equipment.engine || snapshot?.aridWeaponReplacement
+      : flight ? hasWorkingEngine(snapshot) || snapshot?.aridWeaponReplacement
       : selected === "materialsQuest" ? strizhObjectivesComplete(snapshot)
       : snapshot?.weaponFitmentAsteroidDestroyed && hasMountedLaser(snapshot);
     const isOffer = isOfferState(state);

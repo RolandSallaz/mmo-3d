@@ -3,7 +3,7 @@ import { catalogLevelRequirement, catalogPrice, oreCompensation } from "../share
 import { awardExperience } from "./workshop.js";
 import {
   ARID_REWARD_WEAPON, DELIVERY_CARGO, DELIVERY_REWARD_ENGINE, STARTER_CARGO_SIZE, STARTER_HULL,
-  QUEST_NOCTIL_COUNT, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
+  QUEST_NOCTIL_COUNT, hasWorkingEngine, strizhObjectivesComplete, WEAPON_FITMENT_REWARD, COURIER_CARGO_SIZE, COURIER_HULL,
   ITEMS, REPAIR_DROID, storageAt, isStackableCargo, canStoreItem, canWithdrawTo, canMoveInventoryItem, defaultInventoryDestination,
   hasMountedLaser, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
@@ -93,6 +93,18 @@ export function upgradeInventory(inventory) {
   return changed;
 }
 
+export function wearEquipment(inventory, shipId, amount) {
+  const ship = shipId === inventory.activeShipId ? inventory : inventory.ownedShips.find(({ id }) => id === shipId);
+  let changed = false;
+  for (const [slot, item] of Object.entries(ship?.equipment ?? {})) {
+    if (!item || ship.wear?.[slot] >= 100) continue;
+    ship.wear ??= {};
+    ship.wear[slot] = Math.min(100, (ship.wear[slot] ?? 0) + amount);
+    changed = true;
+  }
+  return changed;
+}
+
 export function loseShipCargo(inventory, shipId) {
   const ship = shipId === inventory.activeShipId ? inventory : inventory.ownedShips.find(({ id }) => id === shipId);
   if (!ship?.cargo) return false;
@@ -100,6 +112,7 @@ export function loseShipCargo(inventory, shipId) {
   const reserve = ship.storedCargo ?? [];
   const lost = new Set([...ship.cargo, ...reserve].filter((item) => item && !protectedCargo(item)));
   if (!lost.size) return false;
+  for (const i of ship.cargo.keys()) if (lost.has(ship.cargo[i])) delete ship.wear?.[i];
   const payout = inventory.orePolicies?.includes(shipId) && oreCompensation(ship);
   if (payout) {
     inventory.lastOrePayout = payout;
@@ -143,6 +156,10 @@ export function switchInventoryShip(inventory, shipId, port) {
   }
   current.cargo = inventory.cargo;
   current.equipment = inventory.equipment;
+  if (inventory.wear) current.wear = inventory.wear;
+  if (next.wear) inventory.wear = next.wear;
+  else delete inventory.wear;
+  delete next.wear;
   current.cargoExtras = inventory.cargoExtras;
   if (inventory.storedCargo?.length) current.storedCargo = inventory.storedCargo;
   inventory.activeShipId = next.id;
@@ -193,7 +210,7 @@ export function acceptAridFlight(inventory) {
 
 export function completeAridFlight(inventory) {
   const slot = inventory.cargo.indexOf(null);
-  if (inventory.aridFlight !== "accepted" || (!inventory.equipment.engine && !inventory.aridWeaponReplacement) || slot < 0) return false;
+  if (inventory.aridFlight !== "accepted" || (!hasWorkingEngine(inventory) && !inventory.aridWeaponReplacement) || slot < 0) return false;
   inventory.cargo[slot] = ARID_REWARD_WEAPON;
   inventory.aridFlight = "completed";
   delete inventory.aridWeaponReplacement;
@@ -307,10 +324,19 @@ export function storeAtPort(inventory, port, item, quantity) {
   storage[item] = (storage[item] ?? 0) + quantity;
 }
 
+function storeWear(inventory, item, position) {
+  if (!inventory.wear?.[position]) return;
+  inventory.storageWear ??= {};
+  (inventory.storageWear[item] ??= []).push(inventory.wear[position]);
+  delete inventory.wear[position];
+}
+
 export function unloadToStation(inventory, port) {
   const items = [...inventory.cargo, ...(inventory.storedCargo ?? []), ...Object.values(inventory.equipment)]
     .filter((item) => item && item !== CONTRACT_CARGO);
   if (!items.length) return false;
+  inventory.cargo.forEach((item, i) => storeWear(inventory, item, i));
+  for (const [slot, item] of Object.entries(inventory.equipment)) storeWear(inventory, item, slot);
   for (const item of items) storeAtPort(inventory, port, item, 1);
   for (const [item, count] of Object.entries(inventory.cargoExtras ?? {})) {
     if (items.includes(item)) storeAtPort(inventory, port, item, count);
@@ -330,6 +356,7 @@ export function depositAtStation(inventory, source, port) {
   const fromCargo = Number.isInteger(source);
   const stack = fromCargo && inventory.cargo.indexOf(item) === source;
   const amount = 1 + (stack ? inventory.cargoExtras?.[item] ?? 0 : 0);
+  storeWear(inventory, item, source);
   storeAtPort(inventory, port, item, amount);
   if (stack && inventory.cargoExtras) delete inventory.cargoExtras[item];
   const slots = fromCargo ? inventory.cargo : inventory.equipment;
@@ -351,6 +378,8 @@ export function withdrawFromStation(inventory, item, destination, port) {
   // Stacks share a single extras counter. Move the existing stack to the chosen empty cell.
   if (existing >= 0 && inventory.cargo[slot] === null) inventory.cargo[existing] = null;
   inventory.cargo[slot] = item;
+  const wear = inventory.storageWear?.[item]?.pop();
+  if (wear) (inventory.wear ??= {})[slot] = wear;
   const extras = amount - (existing >= 0 ? 0 : 1);
   if (extras) {
     inventory.cargoExtras ??= {};
@@ -377,6 +406,11 @@ export function moveInventoryItem(inventory, source, requestedDestination) {
   const swapped = inventoryItemAt(inventory, destination);
   const sourceSlots = typeof source === "number" ? inventory.cargo : inventory.equipment;
   const destinationSlots = typeof destination === "number" ? inventory.cargo : inventory.equipment;
+  const from = inventory.wear?.[source], to = inventory.wear?.[destination];
+  delete inventory.wear?.[source];
+  delete inventory.wear?.[destination];
+  if (from) inventory.wear[destination] = from;
+  if (to) inventory.wear[source] = to;
   sourceSlots[source] = swapped;
   destinationSlots[destination] = item;
   return true;

@@ -196,9 +196,10 @@
         </button>
       </nav>
       <dialog id="port-network" aria-labelledby="port-title">
-        <header><h2 id="port-title">Портовая сеть</h2><form method="dialog"><button>Закрыть</button></form></header>
+        <header><h2 id="port-title">Рынок игроков</h2><form method="dialog"><button aria-label="Закрыть">×</button></form></header>
         <nav aria-label="Сеть пилотов">
-          <button type="button" data-page="orders" aria-pressed="true">Заказы пилотов</button>
+          <button type="button" data-page="orders" aria-pressed="true">Заявки</button>
+          <button type="button" data-page="history" aria-pressed="false">История сделок</button>
           <button type="button" data-page="corp" aria-pressed="false">Корпорация</button>
           <button type="button" data-action="list">Обновить</button>
         </nav>
@@ -240,7 +241,8 @@
               <section class="ore-table-wrap">
                 <header>
                   <h3 id="ore-port-name">Рынок руды</h3>
-                  <button type="button" id="compare-ports">Цены в других портах <span aria-hidden="true">↗</span></button>
+                  <button type="button" id="compare-ports">Другие порты</button>
+                  <button type="button" id="open-history">История цен ↗</button>
                 </header>
                 <table class="ore-table" aria-label="Котировки руды в этом порту">
                   <thead><tr><th>Ресурс</th><th>В порту</th><th>В трюме</th><th>Купить</th><th>Продать</th></tr></thead>
@@ -259,17 +261,7 @@
                 <div id="ore-lines"></div>
                 <div id="last-exchange" hidden></div>
                 <div id="empty-order">
-                  <svg viewBox="0 0 180 106" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
-                    <path opacity=".26" d="m5 62 85 41 85-41M5 47l85 41 85-41M23 38l85 41M157 38 72 79M5 76l85-41 85 41M20 84l70-34 70 34"/>
-                    <path fill="#192b39" d="m52 28 38-19 38 19v43L90 90 52 71z"/>
-                    <path fill="#263d4e" d="m52 28 38-19 38 19-38 19z"/>
-                    <path fill="#10212e" d="M90 47l38-19v43L90 90z"/>
-                    <path d="m63 23 38 19v42m16-8V34L79 15M63 76V34l38-19m16 8L79 42v42"/>
-                    <path stroke="#ffc979" stroke-width="3" d="m68 48 6 3"/>
-                    <path stroke-width="1.6" d="m20 37 18 9-8 3m8-3-3-8m125-1-18 9 8 3m-8-3 3-8"/>
-                  </svg>
-                  <strong>Выберите руду</strong>
-                  <p>Нажмите на цену, чтобы добавить руду. Можно купить и продать разные ресурсы за один раз.</p>
+                  <p>Нажмите на цену в таблице, чтобы добавить позицию.</p>
                 </div>
                 <div class="ore-settlement">
                   <p id="ore-trade-status" role="status"></p>
@@ -287,7 +279,12 @@
                 <h3 id="price-book-title">Цены в других портах</h3>
                 <form method="dialog"><button aria-label="Закрыть сравнение">×</button></form>
               </header>
+              <div class="price-tabs">
+                <button type="button" aria-pressed="true" id="price-ports">Другие порты</button>
+                <button type="button" aria-pressed="false" id="price-history">История цен</button>
+              </div>
               <select id="price-item" aria-label="Сравнить цены на руду"></select>
+              <section id="price-plot" hidden></section>
               <table class="ore-table">
                 <thead><tr><th>Порт</th><th>Купить, кр.</th><th>Продать, кр.</th></tr></thead>
                 <tbody id="ore-comparison-quotes"></tbody>
@@ -300,6 +297,7 @@
               <button type="button" aria-pressed="true" aria-controls="yard">Верфь</button>
               <button type="button" aria-pressed="false" aria-controls="manufacturing">Производство</button>
               <button type="button" aria-pressed="false" aria-controls="training">Навыки пилота</button>
+              <button type="button" aria-pressed="false" aria-controls="maintenance">Ремонт</button>
               <button type="button" aria-pressed="false" aria-controls="insurance">Страхование</button>
             </div>
             <section id="yard">
@@ -310,15 +308,23 @@
               <p id="branch-status"></p>
               <ul id="ship-branches" aria-label="Выбор специализации"></ul>
             </section>
+            <section id="maintenance" hidden>
+              <div class="repair-heading">
+                <h3>Ремонт оборудования</h3>
+                <button type="button" id="repair-all" class="console-action"></button>
+              </div>
+              <p id="repair-note"></p>
+              <ul id="repair-list"></ul>
+              <details><summary>Правила износа</summary><p>За рейс установленные модули теряют 1% прочности, при посадке с повреждённым корпусом — 3%, при гибели — 12%. На нуле модуль отключается. Стартовый лазер и двигатель +20 ремонтируются бесплатно.</p></details>
+            </section>
             <section id="training" hidden>
               <h3 id="pilot-progress">Подготовка пилота</h3>
-              <p>За первую доставку +10 опыта, за контракт +20, за производство +5, за сбор руды +2, за продажу единицы руды +1. Каждый уровень даёт одно очко навыка.</p>
-              <p id="pilot-standing"></p>
+              <details><summary>Опыт и репутация</summary><p>За первую доставку +10 опыта, за контракт +20, за производство +5, за сбор руды +2. Каждый уровень даёт одно очко навыка.</p>
+              <p id="pilot-standing"></p></details>
               <ul id="pilot-skills" aria-label="Навыки пилота"></ul>
             </section>
             <section id="manufacturing" hidden>
-              <h3>Производство</h3>
-              <p>Материалы берутся из трюма. Числа рядом с ними показывают запас и расход на одно изделие.</p>
+              <p>Материалы в трюме / требуется · прочность деталей 100%</p>
               <ul id="workshop-recipes" aria-label="Чертежи"></ul>
             </section>
             <section id="insurance" hidden>
@@ -444,6 +450,7 @@
           <section class="ship-panel" aria-labelledby="ship-title">
             <div class="ship-brief">
               <h3 id="ship-title">Лёгкий разведчик</h3>
+              <button type="button" id="repair-open" hidden>Ремонт</button>
               <dl class="ship-stats">
                 <div><dt>Пилот</dt><dd id="inventory-pilot"></dd></div>
                 <div><dt>Прочность корпуса</dt><dd id="ship-hull"></dd></div>

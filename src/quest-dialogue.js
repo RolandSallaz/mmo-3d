@@ -1,4 +1,4 @@
-import { QUEST_NOCTIL_COUNT } from "../shared/inventory.js";
+import { QUEST_NOCTIL_COUNT, hasWorkingEngine } from "../shared/inventory.js";
 import { deliveryFine, DELIVERY_PORTS } from "../shared/delivery-contracts.js";
 
 const crew = {
@@ -41,7 +41,7 @@ export function conversation(id, quest, faction, snapshot) {
       speaker: "engineer",
       offer: snapshot.aridEngineReplacement ? "Потеряли двигатель? У меня остался запасной. Освободите для него ячейку и забирайте заказ."
         : `Двигатель уже в трюме. Проверим, как он тянет? Жду вас в космопорту на планете ${faction.destination}.`,
-      active: snapshot.equipment.engine || snapshot.aridWeaponReplacement
+      active: hasWorkingEngine(snapshot) || snapshot.aridWeaponReplacement
         ? `Жду вас в космопорту. Курс на ${faction.destination}.` : "Не вижу новый двигатель в системах корабля. Загляните в ангар перед вылетом.",
       questions: [
         ["Где установить двигатель?", "Зайдите в ангар, выберите двигатель в трюме и установите его на активный корабль."],

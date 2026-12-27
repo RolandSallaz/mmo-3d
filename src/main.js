@@ -313,6 +313,7 @@ document.querySelector("#inventory-party").addEventListener("click", () => {
 const market = setupPlanetMarket(
   () => activeRoom?.send("inventory:get"),
   (order) => activeRoom?.send("market:trade", order),
+  item => activeRoom?.send("market:history", { item }),
 );
 const quests = setupQuests(
   (type, message) => activeRoom?.send(type, message),
@@ -2677,6 +2678,7 @@ async function connect(nickname, reconnectionToken) {
       market.tradeResult("");
       hideReconnect();
     });
+    room.onMessage("market:history", market.history);
     room.onMessage("market:result", ({ error }) => {
       if (activeRoom === room) market.tradeResult(error);
     });

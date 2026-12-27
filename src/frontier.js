@@ -46,7 +46,7 @@ export function setupFrontier(selection, pilot, stop) {
   form.append(select, amount, price, element("button","Выставить",()=>send("list",{
     item:select.value,amount:amount.valueAsNumber,price:price.valueAsNumber,
   })));
-  market.append(balance,element("p","Со склада на 30 минут · количество и цена за весь лот в кредитах. Ставка резервируется до перебития или покупки. Товар поступит на склад."),
+  market.append(balance,element("p","Только товары без износа. Со склада на 30 минут · количество и цена за весь лот в кредитах. Ставка резервируется до перебития или покупки. Товар поступит на склад."),
     form,element("button","Обновить",()=>send("read")),status,rows);
   function renderLots() {
     rows.replaceChildren();
@@ -112,7 +112,7 @@ export function setupFrontier(selection, pilot, stop) {
   });
   function updateClock() {
     const now = performance.now();
-    const module = ACTIVE_MODULES[snapshot?.equipment?.module];
+    const module = snapshot?.wear?.module >= 100 ? null : ACTIVE_MODULES[snapshot?.equipment?.module];
     button.hidden = !room || !module || !pilot()?.hp || !!pilot()?.landing;
     if (!button.hidden) {
       button.disabled = ready > now;
@@ -146,7 +146,8 @@ export function setupFrontier(selection, pilot, stop) {
       balance.textContent = "Баланс · "+data.credits+" кр.";
       const previous = select.value;
       select.replaceChildren();
-      for (const [id,count] of Object.entries(data.stationStorage ?? {})) {
+      for (const [id,stock] of Object.entries(data.stationStorage ?? {})) {
+        const count = stock - (data.storageWear?.[id]?.length ?? 0);
         if (count && ITEMS[id] && !ITEMS[id].questItem) select.add(new Option(ITEMS[id].name+" × "+count,id));
       }
       if ([...select.options].some(option=>option.value === previous)) select.value = previous;

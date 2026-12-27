@@ -2,10 +2,11 @@ import { oreCapacity } from "../shared/ore-market.js";
 import { RARITIES } from "../shared/frontier.js";
 import { BUILDABLE_HULLS, ITEMS } from "../shared/inventory.js";
 import {
-  INSURANCE_COST, INSURANCE_CAP, MAX_RANK, MULTI_BRANCH_LEVEL, shipProgress, RECIPES, SKILLS, oreCompensation, pilotProgress, recipeQuote,
+  repairRows, INSURANCE_COST, INSURANCE_CAP, MAX_RANK, MULTI_BRANCH_LEVEL, shipProgress, RECIPES, SKILLS, oreCompensation, pilotProgress, recipeQuote,
 } from "../shared/workshop.js";
 import { getShipSpeed } from "../shared/flight.js";
 import { engineModel } from "../shared/equipment.js";
+import { itemIcon } from "./inventory.js";
 import { shipProfile } from "./ship-profile.js";
 import "./workshop.css";
 
@@ -44,6 +45,36 @@ export function setupWorkshop(submit) {
     return { title, hint, button };
   }
 
+  const repairAll = panel.querySelector("#repair-all");
+  const list = panel.querySelector("#repair-list");
+  function showRepairs(inventory, blocked) {
+    const rows = repairRows(inventory);
+    const total = rows.reduce((sum, row) => sum + row.price, 0);
+    const cost = price => price ? price + " кр." : "бесплатно";
+    repairAll.hidden = rows.length < 2;
+    repairAll.textContent = "Починить всё · " + cost(total);
+    repairAll.disabled = blocked || total > inventory?.credits;
+    repairAll.onclick = () => submit("repair", "all", total, "Всё оборудование восстановлено.");
+    panel.querySelector("#repair-note").textContent = !rows.length
+      ? "На борту нет повреждённого оборудования."
+      : total > inventory.credits ? "Для полного ремонта не хватает " + (total - inventory.credits) + " кр." : "";
+    list.replaceChildren();
+    for (const { position, item, location, wear, price } of rows) {
+      const name = ITEMS[item].name;
+      const { hint, button } = card(list, name, location, "Починить · " + name + " · " + cost(price),
+        () => submit("repair", position, price, "Восстановлено · " + name));
+      hint.parentElement.prepend(itemIcon(item));
+      hint.textContent = wear === 100 ? "Отключено" : (100 - wear) + "%";
+      const amount = document.createElement("b");
+      amount.textContent = cost(price);
+      hint.after(amount);
+      hint.style.setProperty("--condition", 100 - wear + "%");
+      hint.dataset.level = wear >= 80 ? "low" : wear >= 50 ? "mid" : "high";
+      button.textContent = "Починить";
+      button.disabled = blocked || price > inventory.credits;
+    }
+  }
+
   const skills = Object.entries(SKILLS).map(([id, { name, bonus }]) => {
     const { title, button } = card(document.querySelector("#pilot-skills"), name, bonus + " за ранг",
       "Повысить навык «" + name + "»", () => submit("train", id, 0, "Навык «" + name + "» повышен."));
@@ -63,6 +94,7 @@ export function setupWorkshop(submit) {
     const list = hull ? hull.branch ? "#ship-branches" : "#vega-recipe" : "#workshop-recipes";
     const { title, hint, button } = card(document.querySelector(list), name, detail,
       action + " · " + name, () => submit("craft", id, Number(button.dataset.cost), "Готово · " + name));
+    if (!hull) title.before(itemIcon(id));
     const rarity = RARITIES[ITEMS[id]?.rarity];
     if (rarity) {
       title.style.color = rarity[1];
@@ -92,6 +124,7 @@ export function setupWorkshop(submit) {
     },
     update(inventory, blocked) {
       if (panel.hidden) return;
+      showRepairs(inventory, blocked);
       const { courier, vega, branches, multi } = shipProgress(inventory);
       panel.querySelector("#ship-path").textContent = vega
         ? "«Вега М‑3» в ангаре. Для постройки можно использовать трюм любого корабля."

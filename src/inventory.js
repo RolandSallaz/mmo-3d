@@ -8,7 +8,7 @@ import { shipProfile } from "./ship-profile.js";
 import courierProfileUrl from "./courier-profile.webp";
 import { resourceIcon } from "./resource-sprites.js";
 import {
-  ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, BUILDABLE_HULLS, hullHp,
+  workingEquipment, ITEMS, COURIER_CARGO_SIZE, COURIER_HULL, REPAIR_DROID, SCOUT_HP, STARTER_HULL, BUILDABLE_HULLS, hullHp,
   canStoreItem, canWithdrawTo, storageAt, canMoveInventoryItem, defaultInventoryDestination, isStackableCargo, inventoryItemAt, inventorySlots,
 } from "../shared/inventory.js";
 
@@ -249,6 +249,8 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
       button.className = "inventory-item";
       button.type = "button";
       button.title = `${ITEMS[item].name} ×${amount} · Забрать в трюм`;
+      const nextWear = inventory.storageWear?.[item]?.at(-1);
+      if (nextWear) button.title += " · Прочность " + (100 - nextWear) + "%";
       button.setAttribute("aria-label", button.title);
       button.disabled = pending || (Object.hasOwn(ORE_VALUES, item) && !oreSpace(inventory)) || (!inventory.cargo.includes(null) &&
         !(isStackableCargo(item) && inventory.cargo.includes(item)));
@@ -342,6 +344,13 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     dropTargets.set(position, element);
   }
 
+  const repairOpen = document.querySelector("#repair-open");
+  repairOpen.onclick = () => {
+    document.querySelector("#dock-tab-trade").click();
+    document.querySelector("#planet-workshop").click();
+    document.querySelector('[aria-controls="maintenance"]').click();
+  };
+
   function showSelection() {
     const id = inspectedItem?.id ?? inventoryItemAt(inventory, selection);
     const item = id === courierReward.id ? courierReward : ITEMS[id];
@@ -356,6 +365,10 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     title.textContent = item?.name ?? selectedSlot?.name ?? "";
     description.textContent = item?.description ??
       (selectedSlot ? "Свободный слот" : inventory ? "" : "Загружаем инвентарь…");
+    if (!inspectedItem && item?.slot) {
+      const health = 100 - (inventory.wear?.[selection] ?? 0);
+      description.textContent += " Прочность " + health + "%." + (health ? "" : " Отключено до ремонта.");
+    }
     const isWeapon = item?.slot === "weapon";
     weaponStats.hidden = !isWeapon;
     if (isWeapon) {
@@ -440,7 +453,15 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     button.className = "inventory-item";
     button.classList.toggle("slot-empty", !itemId);
     button.append(itemIcon(itemId ?? emptyIcon));
-    button.title = label;
+    const wear = inventory.wear?.[position];
+    if (wear) {
+      const bar = document.createElement("span");
+      bar.className = "item-condition";
+      bar.style.setProperty("--condition", 100 - wear + "%");
+      bar.dataset.level = wear >= 80 ? "low" : wear >= 50 ? "mid" : "high";
+      button.append(bar);
+    }
+    button.title = label + (wear ? " · Прочность " + (100 - wear) + "%" : "");
     button.setAttribute("aria-label", label);
     button.addEventListener("click", (event) => {
       if (pending) return;
@@ -472,8 +493,12 @@ export function setupInventory(beforeOpen, onSnapshot, onError, onJournalOpen) {
     previewImage.src = shipProfile(inventory.shipModel);
     previewImage.alt = name;
     dialog.querySelector("#ship-hull").textContent = String(hullHp(inventory.shipModel));
-    const engine = engineModel(inventory.equipment.engine);
-    shipSpeed.textContent = `${getShipSpeed(inventory.shipModel, engine.speed, inventory.equipment["engine-secondary"])} ед/с`;
+    const damaged = Object.keys(inventory.wear ?? {}).length;
+    repairOpen.hidden = !damaged;
+    repairOpen.textContent = "Ремонт · " + damaged;
+    const equipment = workingEquipment(inventory);
+    const engine = engineModel(equipment.engine);
+    shipSpeed.textContent = `${getShipSpeed(inventory.shipModel, engine.speed, equipment["engine-secondary"])} ед/с`;
     pending = false;
     if (!fleet.hidden) renderFleet();
     itemButtons.clear();

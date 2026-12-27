@@ -52,7 +52,7 @@ export async function tradeLot(pool, actor, order) {
     if (action === "list") {
       if (typeof item !== "string" || !Object.hasOwn(ITEMS,item) || ITEMS[item].questItem ||
           !Number.isInteger(amount) || amount < 1 || amount > 100 ||
-          !(self.inventory.stationStorage?.[item] >= amount)) fail("Проверьте количество предметов на складе.");
+          !(self.inventory.stationStorage?.[item] - (self.inventory.storageWear?.[item]?.length ?? 0) >= amount)) fail("Проверьте количество предметов на складе.");
       const count = await db.query("SELECT count(*) FROM pilot_auction WHERE seller=$1",[actor]);
       if (+count.rows[0].count >= 8) fail("Можно выставить до восьми лотов.");
       if (!(self.inventory.stationStorage[item] -= amount)) delete self.inventory.stationStorage[item];

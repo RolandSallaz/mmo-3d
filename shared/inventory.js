@@ -109,9 +109,19 @@ export function inventorySlots(inventory) {
   return inventory?.shipModel === STARTER_HULL ? CAPSULE_SLOTS : SHIP_SLOTS;
 }
 
+export function workingEquipment({ equipment, wear }) {
+  const active = { ...equipment };
+  for (const slot of Object.keys(active)) if (wear?.[slot] >= 100) active[slot] = null;
+  return active;
+}
+
+export function hasWorkingEngine(inventory) {
+  return Boolean(inventory?.equipment.engine && !(inventory.wear?.engine >= 100));
+}
+
 export function hasMountedLaser(inventory) {
   return inventorySlots(inventory).some(({ type, id }) =>
-    type === "weapon" && Object.hasOwn(LASER_MODELS, inventory?.equipment[id]));
+    type === "weapon" && !(inventory?.wear?.[id] >= 100) && Object.hasOwn(LASER_MODELS, inventory?.equipment[id]));
 }
 
 function shipSlot(inventory, position) {

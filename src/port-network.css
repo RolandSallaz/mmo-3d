@@ -52,3 +52,55 @@
 }
 #port-network #lot-summary { font-size:13px; color:#88d9c7 }
 #port-network input[readonly] { opacity:.55 }
+#port-network label[hidden] { display:none }
+#port-sales { border-block:1px solid var(--console-edge); color:var(--console-muted); font-variant-numeric:tabular-nums }
+
+#port-sales div { font-size:13px; padding-bottom:6px }
+#port-network {
+  --edge:#a6c2da26;
+  width:min(940px,96vw);
+  padding:0;
+  background:#0b1420;
+  border:1px solid #354353;
+  border-radius:4px;
+  font-variant-numeric:tabular-nums;
+}
+#port-network header { padding:9px 18px 0 }
+#port-network header button { font-size:22px; border:none; background:none; padding:0 6px }
+#port-network nav { margin:0; padding-inline:18px; gap:20px; border-bottom:1px solid var(--edge) }
+#port-network nav button {
+  border:0; border-bottom:2px solid transparent; border-radius:0;
+  padding:0; color:var(--console-muted); background:none; font-size:14px;
+}
+#port-network nav button[aria-pressed=true] { color:var(--console-accent); border-color:currentColor }
+#port-network nav [data-action] { margin-left:auto; font-size:13px }
+#port-network :is(button,input,select) { min-height:32px; padding:6px 9px; border-color:var(--edge); border-radius:3px }
+#port-network #port-body:not(:has(.order-layout)), #port-result:not(:empty) { padding:12px 18px }
+#port-network #port-result { margin:0 }
+.order-layout { display:grid; grid-template-columns:minmax(0,1fr) 300px }
+.order-board { padding:10px 18px; min-width:0 }
+
+#order-rows, #port-sales { color:#9db1c3; font-size:13px; border:none }
+#order-rows, #port-sales > div { max-height:46vh; overflow:auto; scrollbar-width:thin }
+#order-rows { padding-block:4px }
+.order-ticket { padding:18px; border-left:1px solid var(--edge); background:#ffffff03 }
+#port-network .order-ticket h3 { margin:0 0 14px; color:#eef4fb }
+#port-network .order-ticket form { display:grid; grid-template-columns:1fr 1.35fr; gap:12px }
+#port-network .order-ticket :is(input,select,label) { width:100%; min-width:0 }
+#port-network .order-ticket :is(input,select) { color:#edf5ff; font-size:14px; background:#0a121d }
+.order-ticket :is(label:first-child,#lot-summary,#lot-condition) { grid-column:1 / -1 }
+#port-network #lot-summary { display:grid; grid-template-columns:1fr auto; gap:4px; color:#a6bbd1 }
+#lot-summary b { text-align:right; color:#eef4fb; font-weight:500 }
+#port-network .order-ticket button { font-size:13px; color:#83ddc4; background:#14302f }
+#port-network .order-ticket [value=request] { color:#ffd392; background:#342a21 }
+.order-ticket details { margin-top:12px; color:#a6bbd1; font-size:13px }
+.order-ticket summary { cursor:pointer }
+.order-row { display:grid; grid-template-columns:1fr auto 92px; align-items:center; gap:12px; border-top:1px solid var(--edge); padding-block:10px }
+.order-row span+span { text-align:right; color:#ffd392 }
+.order-row strong { font-weight:500; font-size:14px; color:white }
+.order-row small { display:block; font-size:12px; color:#9db1c3 }
+#port-sales b { color:#83ddc4; font-weight:500 }
+@media (max-width:740px) {
+  .order-layout { grid-template-columns:1fr }
+  .order-ticket { border-top:1px solid var(--edge); border-left:none }
+}

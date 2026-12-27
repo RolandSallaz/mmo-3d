@@ -5,7 +5,7 @@ import { isStackableCargo } from "../shared/inventory.js";
 import { WORLD_SIZE } from "../shared/world.js";
 import { Pool } from "pg";
 import {
-  createInventory, loseShipCargo, moveInventoryItem, recordQuestAsteroid, recordQuestNoctil, switchInventoryShip, upgradeInventory,
+  wearEquipment, createInventory, loseShipCargo, moveInventoryItem, recordQuestAsteroid, recordQuestNoctil, switchInventoryShip, upgradeInventory,
 } from "./inventory.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -113,8 +113,8 @@ export async function loadCharacter(characterId, nickname) {
   const { rows: [row] } = await pool.query(
     "SELECT nickname, last_base, flight_position FROM player_inventory WHERE character_id = $1", [characterId],
   );
-  const { equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils } = state;
-  return { piratePassUntil: state.piratePassUntil, faction: state.faction ?? "dawn", nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
+  const { equipment, wear, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils } = state;
+  return { piratePassUntil: state.piratePassUntil, faction: state.faction ?? "dawn", nickname: row.nickname, lastBase: row.last_base, flightPosition: row.flight_position, equipment, wear, revision, shipModel, activeShipId, aridFlight, weaponFitment, weaponFitmentAsteroidDestroyed, materialsQuest, materialsQuestAsteroidDestroyed, materialsQuestNoctils };
 }
 
 function queuePositionSave(characterId, write) {
@@ -171,8 +171,13 @@ export function saveQuestAsteroid(characterId) {
   return updateInventory(characterId, undefined, recordQuestAsteroid, { authoritative: true });
 }
 
+export function wearAfterFlight(characterId, shipId, damaged) {
+  return updateInventory(characterId, undefined, inv => wearEquipment(inv, shipId, damaged ? 3 : 1), { authoritative: true });
+}
+
 export function loseCargoOnDeath(characterId, shipId) {
   return updateInventory(characterId, undefined, (inventory) => {
+    wearEquipment(inventory, shipId, 12);
     loseShipCargo(inventory, shipId);
     // Invalidate inventory moves sent before death, including when the hold was already empty.
     return true;

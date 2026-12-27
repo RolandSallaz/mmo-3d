@@ -1,5 +1,5 @@
 import { MODULE_RECIPES } from "./frontier.js";
-import { BUILDABLE_HULLS, COURIER_HULL, ITEMS } from "./inventory.js";
+import { BUILDABLE_HULLS, COURIER_HULL, inventorySlots, ITEMS } from "./inventory.js";
 import { ORE_VALUES } from "./ore-market.js";
 
 export const RECIPES = {
@@ -33,7 +33,7 @@ export const RECIPES = {
 export const SKILLS = {
   explorer: { name: "Исследователь", bonus: "+2 опыта за образец из аномалии" },
   defender: { name: "Защитник", bonus: "+20% к наградам Дозора за пиратов и Ноктилов" },
-  engineer: { name: "Инженер", bonus: "−10% к плате за производство" },
+  engineer: { name: "Инженер", bonus: "−10% к плате за производство и ремонт" },
   merchant: { name: "Торговец", bonus: "−5% к ценам каталога" },
   courier: { name: "Курьер", bonus: "+5% к награде новых межсистемных контрактов" },
   miner: { name: "Шахтёр", bonus: "+10% к добыче руды при сборе в космосе" },
@@ -96,7 +96,7 @@ export function recipeQuote(inventory, item) {
   const recipe = RECIPES[item];
   const total = Math.ceil(recipe.cost * (100 - 10 * (inventory?.skills?.engineer ?? 0)) / 100);
   const ingredients = Object.entries(recipe.needs).map(([id, needed]) => {
-    const slots = inventory?.cargo.filter((entry) => entry === id).length ?? 0;
+    const slots = inventory?.cargo.filter((entry, i) => entry === id && !inventory.wear?.[i]).length ?? 0;
     const extras = inventory?.cargoExtras?.[id] ?? 0;
     return { id, needed, owned: slots + extras, slotsUsed: Math.max(0, needed - extras) };
   });
@@ -133,4 +133,19 @@ export function productionCost(item, inventory) {
 
 export function orderFee(item, total) {
   return Object.hasOwn(ORE_VALUES, item) ? 0 : Math.floor(total * .03);
+}
+
+// Wear is sparse and follows the position of each individual item.
+export function repairRows(inventory) {
+  if (!inventory) return [];
+  const locations = new Map(inventorySlots(inventory).map(slot => [slot.id, slot.name]));
+  return Object.entries(inventory.wear ?? {}).flatMap(([position, wear]) => {
+    const item = locations.has(position) ? inventory.equipment[position] : inventory.cargo[position];
+    if (!ITEMS[item]?.slot || !wear) return [];
+    const base = productionCost(item) ?? ITEMS[item].price ?? (RECIPES[item]?.cost ?? 100) * 5;
+    const rate = 100 - 10 * (inventory.skills?.engineer ?? 0);
+    const price = ["starterLaser", "engine20"].includes(item) ? 0 : Math.ceil(base * wear * 30 * rate / 1_000_000);
+    const location = locations.get(position) ?? "Трюм · ячейка " + (Number(position) + 1);
+    return [{ position, item, location, wear, price }];
+  }).sort((a, b) => b.wear - a.wear);
 }

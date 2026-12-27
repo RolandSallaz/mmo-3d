@@ -106,3 +106,32 @@ test("pilot-made equipment trades settle in both directions with a single seller
   assert.ok((await pilots[0].inventory()).cargo.includes("ion"));
   assert.equal((await pilots[0].inventory()).credits,1955);
 });
+
+test("worn equipment keeps its condition in escrow and only completed trades enter local history", async t => {
+  const game = await startGame();
+  const inventory = createInventory();
+  inventory.cargo[0] = "ion";
+  inventory.wear = { 0: 45 };
+  const seller = await connectPilot(game, await createPilot(game, { nickname:"Механик", inventory }));
+  const buyer = await connectPilot(game, await createPilot(game, { nickname:"Техник", inventory:{ ...createInventory(), credits:2000 } }));
+  t.after(async () => {
+    await Promise.allSettled([seller.room.leave(), buyer.room.leave()]);
+    await game.close();
+  });
+  const a = network(seller), b = network(buyer);
+  const order = { item:"ion", quantity:1, total:800 };
+  assert.ok((await a("offer", order)).error);
+  const request = (await b("request", order)).orders[0];
+  assert.ok((await a("fill", { id:request.id })).error);
+  await b("settle", request);
+  const lot = (await a("offer", { ...order, wear:45 })).orders[0];
+  assert.equal(lot.wear, 45);
+  assert.deepEqual((await a("settle", lot)).sales, []);
+  assert.equal((await seller.inventory()).wear[0], 45);
+  const { id } = (await a("offer", { ...order, wear:45 })).orders[0];
+  const { sales } = await b("fill", { id });
+  assert.equal(sales.length, 1);
+  assert.deepEqual(sales[0], { ...order, wear:45, time:sales[0].time });
+  assert.equal((await buyer.inventory()).wear[0], 45);
+  assert.equal((await a("settle", { id, filled:true })).sales.length, 1);
+});

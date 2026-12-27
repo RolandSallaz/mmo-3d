@@ -1,5 +1,6 @@
 import "./market.css";
 import { openPlayerOrders } from "./port-network.js";
+import { plotPrices } from "./price-history.js";
 import { setupWorkshop } from "./workshop.js";
 import { catalogLevelRequirement, catalogPrice, MARKET_GOODS, productionCost } from "../shared/workshop.js";
 import { ITEMS, REPAIR_DROID } from "../shared/inventory.js";
@@ -13,7 +14,7 @@ const CATALOG = ["starterLaser", "pulse", "ion", ...Object.keys(MISSILE_MODELS),
   ...MARKET_GOODS.filter(id => ITEMS[id].slot === "module" && id !== REPAIR_DROID)];
 const MARKET_PORTS = Object.keys(ORE_PRODUCTION);
 const ORES = Object.keys(ORE_VALUES);
-const seconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const seconds = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 
 function searchKey(text) {
   return text.toLocaleLowerCase("ru-RU").replaceAll("ё", "е").replace(/[‐‑‒–—−\s-]+/g, "");
@@ -52,7 +53,7 @@ function catalogStats(id, item) {
   return [];
 }
 
-export function setupPlanetMarket(requestInventory, trade) {
+export function setupPlanetMarket(requestInventory, trade, requestHistory) {
   const ore = document.querySelector("#planet-ore");
   const buy = document.querySelector("#planet-buy");
   const sell = document.querySelector("#planet-sell");
@@ -318,11 +319,38 @@ export function setupPlanetMarket(requestInventory, trade) {
     submitted = Array.from(basket.values(), line => ({ ...line }));
     trade({ side: "exchange", lines: submitted, revision: inventory.revision });
   };
+  const plot = book.querySelector("#price-plot");
+  const historyTab = book.querySelector("#price-history");
+  const portsTab = book.querySelector("#price-ports");
+  function switchPrices(history) {
+    book.querySelector(":scope > table").hidden = history;
+    plot.hidden = !history;
+    portsTab.setAttribute("aria-pressed", String(!history));
+    historyTab.setAttribute("aria-pressed", String(history));
+    book.querySelector("h3").textContent = history ? "История · " + (DELIVERY_PORTS[port]?.name ?? "Порт") : "Цены в других портах";
+    if (!history) return renderComparison();
+    plot.textContent = "Загрузка котировок…";
+    requestHistory(priceItem.value);
+  }
+  document.querySelector("#open-history").onclick = () => {
+    book.showModal();
+    switchPrices(true);
+  };
+  portsTab.onclick = () => switchPrices(false);
+  historyTab.onclick = () => switchPrices(true);
   document.querySelector("#compare-ports").onclick = () => {
-    renderComparison();
+    switchPrices(false);
     book.showModal();
   };
-  priceItem.onchange = renderComparison;
+  let refresh;
+  book.addEventListener("close", () => clearInterval(refresh));
+  book.addEventListener("toggle", () => {
+    clearInterval(refresh);
+    if (book.open) refresh = setInterval(() => {
+      if (!plot.hidden) requestHistory(priceItem.value);
+    }, 30_000);
+  });
+  priceItem.onchange = () => switchPrices(!plot.hidden);
 
   function renderComparison() {
     const selected = priceItem.value;
@@ -486,7 +514,7 @@ export function setupPlanetMarket(requestInventory, trade) {
         purchaseButtons.push({ id, button: purchase, availability, price });
         action.append(purchase);
       } else availability.textContent = "Производство";
-      const orders = button("Рынок игроков · " + item.name, "Заказы игроков ↗", () => openPlayerOrders(id));
+      const orders = button("Рынок игроков · " + item.name, "Рынок ↗", () => openPlayerOrders(id));
       orders.className = "player-orders";
       action.append(orders);
       row.append(action);
@@ -553,6 +581,9 @@ export function setupPlanetMarket(requestInventory, trade) {
   show("ore");
 
   return {
+    history(data) {
+      if (book.open && !plot.hidden && data.port === port && data.item === priceItem.value) plotPrices(plot, data.points);
+    },
     setEquipmentAvailability(repair, missiles) {
       if (repairAvailable === repair && missileShopAvailable === missiles) return;
       repairAvailable = repair;

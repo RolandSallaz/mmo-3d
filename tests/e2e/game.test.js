@@ -375,6 +375,8 @@ test("a browser player trades ore at a remote port with the balance and cargo pe
     assert.equal(await page.locator("#inventory-credits").innerText(), String(300 - cost + revenue - ironCost));
     await page.click("#compare-ports");
     assert.equal(await page.locator("#ore-comparison-quotes tr").count(), 8);
+    await page.click("#price-history");
+    await page.locator("#price-plot").getByText("Сейчас").waitFor();
     await page.getByRole("button", { name: "Закрыть сравнение" }).click();
 
     const { rows: [{ inventory }] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE character_id = $1", [pilot.id]);
@@ -550,7 +552,9 @@ test("the game server launches, docks and pays the first delivery after a real f
   client.room.send("station:dock", FIRST_DELIVERY.finish);
   await waitFor(() => client.player?.landing === "landed" && client.player.dockTarget === FIRST_DELIVERY.finish,
     "arrival at the freight station", 25_000);
-  const completed = await client.inventory("quest:deliver", { revision: accepted.revision });
+  const arrived = await client.inventory();
+  assert.equal(arrived.wear.module, 1);
+  const completed = await client.inventory("quest:deliver", { revision: arrived.revision });
   assert.equal(completed.firstDelivery, "completed");
   assert.equal(completed.credits, FIRST_DELIVERY.credits);
   assert.ok(completed.cargo.includes(DELIVERY_REWARD_ENGINE));
@@ -669,7 +673,7 @@ test("a pilot creates a corporation and a reserved ore order in port", { timeout
     const dialog = page.locator("#port-network");
     await dialog.getByLabel("Сумма за лот, K").fill("25");
     await dialog.getByRole("button", { name: "Заказать поставку" }).click();
-    await dialog.getByText(/Ваш заказ.*25 K/).waitFor();
+    await dialog.locator(".order-row").filter({ hasText: /Ваш заказ[\s\S]*25 K/ }).waitFor();
     assert.equal(await page.locator("#inventory-credits").innerText(), "15");
     await dialog.getByRole("button", { name:"Отменить" }).click();
     await dialog.getByText("Открытых заказов пока нет.").waitFor();
@@ -1177,5 +1181,28 @@ test("frontier panel lists stored cargo and Q activates a fitted module", { time
     await page.waitForSelector("#module-q");
     await page.keyboard.press("q");
     await page.waitForSelector("#module-q:disabled");
+  });
+});
+
+test("hangar opens repairs and the order ticket survives a history check", { timeout: 60_000 }, async () => {
+  const inventory = { ...createInventory(), credits: 200, wear: { module: 100, 0: 30 } };
+  inventory.cargo[0] = "starterLaser";
+  const pilot = await createPilot(game, { nickname: "Бортмеханик", inventory });
+  await inBrowser("maintenance", pilot, async page => {
+    await page.click("#repair-open");
+    await page.locator("#repair-list").getByText("Отключено").waitFor();
+    await page.click("#repair-all");
+    await page.getByText("На борту нет повреждённого оборудования.").waitFor();
+    const { rows: [saved] } = await game.pool.query("SELECT inventory FROM player_inventory WHERE character_id=$1", [pilot.id]);
+    assert.deepEqual(saved.inventory.wear, {});
+    assert.equal(saved.inventory.credits, 134);
+    await page.click("#port-open");
+    const ticket = page.locator("#port-body");
+    await ticket.locator("select[name=item]").selectOption("starterLaser");
+    await ticket.locator("input[name=total]").fill("74");
+    await page.click('[data-page="history"]');
+    await ticket.getByText("Сделок в этом порту пока нет.").waitFor();
+    await page.click('[data-page="orders"]');
+    assert.equal(await ticket.locator("input[name=total]").inputValue(), "74");
   });
 });

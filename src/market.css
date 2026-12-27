@@ -398,3 +398,79 @@
   .planet-trade-actions { justify-content:space-between }
   #market-goods[data-mode=buy] .market-card-action { flex-wrap:wrap }
 }
+.price-tabs, .price-values { display:flex; gap:8px; margin-top:14px }
+.price-tabs button { flex:1; color:var(--console-muted); background:#192939; padding:8px; border:1px solid var(--line); border-radius:4px; cursor:pointer }
+.price-tabs button[aria-pressed=true] { color:var(--buy); border-color:currentColor }
+.price-values { justify-content:space-between; color:var(--buy); font-variant-numeric:tabular-nums }
+.price-values b+b { color:var(--sell) }
+#price-plot p { color:var(--console-muted); font-size:13px; line-height:1.5 }
+#price-plot svg { display:block; width:100%; fill:#a7bbce; font:13px system-ui; margin:16px 0 }
+#price-plot .ore-table { width:100%; table-layout:auto }
+.inventory-item:has(.item-condition) { position:relative }
+
+#planet-market :is(.market-categories,.workshop-nav) { gap:16px; border-bottom:1px solid var(--line) }
+#planet-market :is(.market-categories,.workshop-nav) button {
+  padding:0 2px; border:0; border-radius:0; min-height:34px; font-weight:500; background:none;
+}
+#planet-market :is(.market-categories,.workshop-nav) button[aria-pressed=true] {
+  color:var(--buy); box-shadow:inset 0 -2px; background:none;
+}
+#planet-market #port-open { color:var(--console-muted) }
+#planet-market #port-open:hover { color:white }
+#planet-market-items { display:block }
+#planet-market-items li {
+  padding:8px 4px;
+  border:0;
+  border-top:1px solid var(--line);
+  background:none;
+  font-size:14px;
+}
+#planet-market-items li:hover, .ore-table tbody tr:hover { background:#91bef609 }
+.market-item-icon { background:none; width:40px; height:40px }
+.market-item-icon .inventory-icon { width:38px; height:38px }
+.market-card-action { grid-template-columns:1fr 80px; align-items:center; gap:4px 12px }
+.market-card-action .market-item-availability:not(:last-child):has(+ .market-buy-button) { grid-column:1 / -1; text-align:left; font-size:12px }
+#inventory .market-card-action .market-buy-button, #inventory .cargo-sell {
+  min-height:32px; padding:5px 10px; color:var(--buy); border:1px solid #ffcf8935;
+  border-radius:3px; background:#ffcf8908; font-size:13px;
+}
+#inventory .market-card-action .market-buy-button:disabled { color:#91a2b4; background:none; border-color:transparent }
+#inventory .market-card-action .market-buy-button:hover:enabled { background:#ffcf8920; border-color:var(--buy) }
+#inventory .cargo-sell { color:var(--sell); border-color:#7de1c737 }
+@media (min-width:900px) {
+  #market-goods[data-mode=buy] li {
+    grid-template-columns:40px minmax(150px,.9fr) 1.65fr 224px;
+    grid-template-areas:"icon name stats action";
+    min-height:48px;
+  }
+  #market-goods[data-mode=buy] .market-item-details, .market-card-stats { align-self:center }
+  #market-goods[data-mode=buy] li:not(:has(.market-card-stats)) .market-item-details { grid-column:2 / 4 }
+  .market-card-stats { gap:4px 16px }
+  .market-card-stats div { flex-direction:column; gap:2px }
+  .market-card-stats dt { font-size:12px }
+}
+@media (max-width:899px) {
+  .market-card-action { grid-template-columns:1fr; gap:1px }
+  #planet-market :is(.market-categories,.workshop-nav) { gap:8px }
+}
+#ore-market .price-tabs button { padding:9px 0; border-bottom:1px solid var(--line) }
+#ore-market .price-tabs button[aria-pressed=true] { color:var(--buy); border-color:currentColor }
+#ore-market .ore-table-wrap header h3 { margin-right:auto; min-width:0 }
+#ore-market :is(#compare-ports,#open-history) { font-size:13px; white-space:nowrap }
+#ore-market #open-history { color:var(--sell); margin-left:6px }
+#ore-market .ore-table button:not(:hover):not(:focus-visible) { border-color:transparent; background:#ffffff04 }
+@media (min-height:661px) and (min-width:900px) {
+  #planet-market { --bar:48px; --market-pad:18px }
+  #ore-exchange:not([hidden]) { min-height:380px }
+  #ore-market h3 { font-size:17px }
+  .ore-table-wrap tbody tr { height:56px }
+  .ore-table .inventory-icon { width:36px; height:36px; box-shadow:none }
+  .ore-table-wrap th div, .ore-table { font-size:14px }
+  #ore-market .ore-table button { min-height:34px }
+  .ore-table-wrap { gap:12px }
+  #ore-market #ore-order-confirm { min-height:38px; font-size:14px }
+}
+@media (max-width:899px) {
+  #ore-market :is(#compare-ports,#open-history) { font-size:12px }
+  .ore-table-wrap header h3 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+}
